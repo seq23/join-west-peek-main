@@ -802,8 +802,10 @@ try {
     check('forms: the preview sample never sends', smp.status === 400 && smp.body.error === 'sample_form' && fw.nos.responses.length === 1);
     fw.nos.forms[FORM.slug] = { ...FORM, status: 'closed' };
     const mailsBefore = allMail(fw).length;
+    const postsBefore = fw.nos.calls.filter((c) => c.path === '/api/intake/form-response').length;
     const cl = await submit(fw, { body });
     check('forms: a closed form takes nothing in (410), and its earlier answers stay', cl.status === 410 && cl.body.error === 'form_closed' && fw.nos.responses.length === 1 && allMail(fw).length === mailsBefore);
+    check('forms: this site refuses a closed form itself, before posting anything to Network OS', fw.nos.calls.filter((c) => c.path === '/api/intake/form-response').length === postsBefore);
     fw.nos.forms[FORM.slug] = FORM;
     fw.nos.down = true;
     const dn = await submit(fw, { body });
