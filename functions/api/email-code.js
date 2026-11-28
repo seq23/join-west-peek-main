@@ -7,14 +7,18 @@
  * site's existing mail channels (Cloudflare email first, Resend as backup).
  *
  * Gates, in order: joinwestpeek.com only; purpose give_take is CLOSED while Give and Take is closed
- * (410, before anything is counted, stored or sent); same-origin only; one valid address; the code
- * store set up; at most 3 codes an hour per address, 10 per connection, 300 a day site-wide (429).
+ * (410, before anything is counted, stored or sent); same-origin only; one valid address; the SAME
+ * Turnstile check /api/lead runs, and here it must PASS (no token, a forged or spent token, or a
+ * token from another site is 400; the bot check not set up or siteverify unreachable is 503), before
+ * anything is counted, stored or sent, so a script cannot make us email codes to strangers or use up
+ * the daily cap real people need (review, 28 Nov 2026); the code store set up; at most 3 codes an
+ * hour per address, 10 per connection, 300 a day site-wide (429).
  * Only a keyed hash of the code is kept (functions/_lib/email-code.mjs). A code that could not be
  * emailed is deleted. On a PREVIEW deployment only (mayReturnTestCode: the preview environment's own
  * flag AND a branch host) the code also comes back in the answer, so `npm run first-run` can finish
  * a TEST submission.
  */
-import { siteForHost, isLocalHost, sameOrigin, looksLikeEmail, sendViaResend, mayReturnTestCode } from './lead.js';
+import { siteForHost, isLocalHost, sameOrigin, looksLikeEmail, sendViaResend, mayReturnTestCode, turnstileState, verifyTurnstile } from './lead.js';
 import { giveTakeOpen } from '../_lib/give-take.mjs';
 import { codeStoreReady, issueCode, dropCode, codeMail, CODE_TTL_MINUTES } from '../_lib/email-code.mjs';
 
@@ -33,6 +37,15 @@ export async function onRequestPost({ request, env }) {
   if (!sameOrigin(request, host)) return json({ ok: false, error: 'forbidden' }, 403);
   const email = String(body?.email ?? '').trim();
   if (!looksLikeEmail(email)) return json({ ok: false, error: 'invalid_email' }, 400);
+  // Unlike /api/lead (which delivers a tokenless lead on its capped unchecked lane), a code is only
+  // ever sent on a PASS: an unchecked code email is exactly the abuse this gate exists to stop.
+  if (turnstileState(env, host) !== 'ok') {
+    console.error('email code refused NAMED_STOP=TURNSTILE_KEYS_MISSING', JSON.stringify({ host }));
+    return json({ ok: false, error: 'bot_check_not_configured' }, 503);
+  }
+  const bot = await verifyTurnstile(String(body?.['cf-turnstile-response'] ?? '').slice(0, 4096).trim(), env, request);
+  if (bot === 'unavailable') return json({ ok: false, error: 'bot_check_unavailable' }, 503);
+  if (bot !== 'ok') return json({ ok: false, error: 'bot_check_failed' }, 400);
   if (!codeStoreReady(env)) {
     console.error('email code NAMED_STOP=EMAIL_CODE_STORE_NOT_SET_UP: run npm run give-take:setup for this environment');
     return json({ ok: false, error: 'code_unavailable' }, 503);

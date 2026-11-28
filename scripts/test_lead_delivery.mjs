@@ -582,11 +582,13 @@ try {
     await env.GIVE_TAKE_DB.prepare('DELETE FROM gt_email_code WHERE email = ?').bind(email).run().catch(() => {});
     return (await issueCode(env, email, '198.51.100.9')).code;
   };
-  const codeReq = async (w, email, { host = 'joinwestpeek.com', origin, env, purpose = 'give_take', ip = '198.51.100.7' } = {}) => {
+  const codeReq = async (w, email, { host = 'joinwestpeek.com', origin, env, purpose = 'give_take', ip = '198.51.100.7', token = 'pass' } = {}) => {
     const real = globalThis.fetch;
     globalThis.fetch = w.fetchStub;
+    w.setHost(host);
     try {
-      const r = await gtCode.onRequestPost({ request: new Request(`https://${host}/api/email-code`, { method: 'POST', headers: { origin: origin || `https://${host}`, 'content-type': 'application/json', 'cf-connecting-ip': ip }, body: JSON.stringify({ email, purpose }) }), env: env || w.pagesEnv });
+      const body = { email, purpose, ...(token === null ? {} : { 'cf-turnstile-response': token }) };
+      const r = await gtCode.onRequestPost({ request: new Request(`https://${host}/api/email-code`, { method: 'POST', headers: { origin: origin || `https://${host}`, 'content-type': 'application/json', 'cf-connecting-ip': ip }, body: JSON.stringify(body) }), env: env || w.pagesEnv });
       return { status: r.status, body: await r.json() };
     } finally { globalThis.fetch = real; }
   };
@@ -601,6 +603,26 @@ try {
     check('email code: a 6-digit code is emailed to the address typed, and only there', r1.status === 200 && /^\d{6}$/.test(c1 || '') && cw.sent.resend.every((m) => m.to[0] === 'coder@example.test') && !r1.body.test_code, JSON.stringify(r1.body));
     const kept = await C.GIVE_TAKE_DB.prepare('SELECT code_hash FROM gt_email_code').first();
     check('email code: only a hash is stored', kept && !String(kept.code_hash).includes(c1));
+    // The bot check (review, 28 Nov 2026): a script must not make us email codes to strangers or use
+    // up the daily cap. Every refusal here is before anything is counted, stored or sent.
+    {
+      const B = store({ GIVE_TAKE_TEST_OPEN: true });
+      const bw = world({ pages: B });
+      const noTok = await codeReq(bw, 'bot1@example.test', { purpose: 'form', token: null });
+      const forged = await codeReq(bw, 'bot2@example.test', { purpose: 'form', token: 'forged' });
+      const spent = await codeReq(bw, 'bot3@example.test', { purpose: 'form', token: 'spent' });
+      const other = await codeReq(bw, 'bot4@example.test', { purpose: 'form', token: 'other-site' });
+      const rows = await B.GIVE_TAKE_DB.prepare('SELECT COUNT(*) AS n FROM gt_email_code').first().catch(() => ({ n: 0 }));
+      check('email code: no token, a forged, spent or other-site token is refused 400, nothing stored or emailed', [noTok, forged, spent, other].every((x) => x.status === 400 && x.body.error === 'bot_check_failed') && Number(rows?.n || 0) === 0 && allMail(bw).length === 0, JSON.stringify([noTok.body, forged.body, spent.body, other.body, rows]));
+      const sd = world({ siteverify: 'down', pages: B });
+      const sdr = await codeReq(sd, 'bot5@example.test', { purpose: 'form' });
+      check('email code: siteverify unreachable is refused 503, never a code sent unchecked', sdr.status === 503 && sdr.body.error === 'bot_check_unavailable' && allMail(sd).length === 0, JSON.stringify(sdr.body));
+      const nk = world({ pages: { ...B, TURNSTILE_SITE_KEY: '', TURNSTILE_SECRET_KEY: '' } });
+      const nkr = await codeReq(nk, 'bot6@example.test', { purpose: 'form' });
+      check('email code: no bot-check keys is refused 503, nothing sent', nkr.status === 503 && nkr.body.error === 'bot_check_not_configured' && allMail(nk).length === 0, JSON.stringify(nkr.body));
+      const real = await codeReq(world({ pages: { ...B, TURNSTILE_SECRET_KEY: '1x0000000000000000000000000000000AA', TURNSTILE_SITE_KEY: '1x00000000000000000000AA' } }), 'bot7@example.test', { purpose: 'form', token: 'test-key' });
+      check("email code: Cloudflare's always-pass test key is no pass on the live site", real.status === 503 && real.body.error === 'bot_check_not_configured', JSON.stringify(real.body));
+    }
     check('email code: a cross-site request is refused', (await codeReq(cw, 'coder@example.test', { origin: 'https://evil.example' })).status === 403);
     const bad = await codeReq(cw, 'a@example.test, b@example.test');
     check('email code: a list or a bad address is refused', bad.status === 400 && bad.body.error === 'invalid_email');

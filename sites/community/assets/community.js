@@ -665,7 +665,10 @@
     code_rate_limited: 'We have sent this address several codes in the last hour. Use the newest one, or try again later.',
     code_not_emailed: 'We could not email a code just now. Try again in a minute.',
     give_take_closed: 'Give and Take is opening soon. Nothing was sent.',
-    code_unavailable: 'We could not send a code just now. Try again in a minute.'
+    code_unavailable: 'We could not send a code just now. Try again in a minute.',
+    bot_check_failed: 'We could not check this browser just now. Reload the page and press the button again.',
+    bot_check_unavailable: 'We could not send a code just now. Try again in a minute.',
+    bot_check_not_configured: 'We could not send a code just now. Email os@joinwestpeek.com and we will help.'
   };
   Array.prototype.forEach.call(document.querySelectorAll('[data-email-code-send]'), function (btn) {
     var box = btn.closest('[data-email-code]');
@@ -693,7 +696,10 @@
       }
       btn.disabled = true;
       if (say) say.textContent = 'Sending your code…';
-      fetch('/api/email-code', { method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json' }, body: JSON.stringify({ email: email, purpose: purpose }) })
+      // The same bot check as the form itself (forms.js gives this form's widget a fresh token).
+      var token = form && typeof form.westpeekBotToken === 'function' ? form.westpeekBotToken() : Promise.resolve('');
+      token
+        .then(function (t) { return fetch('/api/email-code', { method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json' }, body: JSON.stringify({ email: email, purpose: purpose, 'cf-turnstile-response': t || '' }) }); })
         .then(function (r) { return r.json().catch(function () { return null; }).then(function (b) { return { ok: r.ok, b: b }; }); })
         .then(function (res) {
           if (res.ok && res.b && res.b.ok) {

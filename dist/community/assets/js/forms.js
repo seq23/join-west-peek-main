@@ -335,6 +335,10 @@
     if (typeof form.querySelectorAll === 'function') wireUrlFields(form);
 
     var botCheck = wireBotCheck(form);
+    // The "Email me a code" button (sites/community/assets/community.js) needs its own token from
+    // this form's widget: /api/email-code sends a code only on a Turnstile pass. A token works once,
+    // so the submit below mints a fresh one.
+    form.westpeekBotToken = function () { return tokenFor(botCheck); };
     var button = form.querySelector('button[type="submit"], input[type="submit"]');
     var busy = false;
 

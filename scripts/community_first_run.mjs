@@ -137,7 +137,7 @@ if (!GIVE_TAKE_OPEN) {
     ok("a posted ask is refused while closed (nothing sent or kept)", a.status === 410 && a.body.error === "give_take_closed", JSON.stringify(a));
     const o = await postLead({ lead_type: "give_and_take_offer", ask_id: "AAAAAAAAAAAAAAAA", name: "TEST Helper", email: `first-run-helper-${stamp}@example.test`, offer: "TEST offer", share_consent: "yes" });
     ok("a posted offer is refused while closed", o.status === 410 && o.body.error === "give_take_closed", JSON.stringify(o));
-    const cr = await fetch(base + "/api/email-code", { method: "POST", headers: { origin: base, "content-type": "application/json" }, body: JSON.stringify({ email: `first-run-asker-${stamp}@example.test`, purpose: "give_take" }) });
+    const cr = await fetch(base + "/api/email-code", { method: "POST", headers: { origin: base, "content-type": "application/json" }, body: JSON.stringify({ email: `first-run-asker-${stamp}@example.test`, purpose: "give_take", "cf-turnstile-response": "XXXX.DUMMY.TOKEN.XXXX" }) });
     ok("no email code is sent while closed", cr.status === 410, cr.status);
   } else {
     console.log("  note: not a preview host, so no TEST ask is posted here");
@@ -151,7 +151,7 @@ if (!GIVE_TAKE_OPEN) {
   if (isPreview) {
     const stamp = Date.now().toString(36);
     const email = `first-run-asker-${stamp}@example.test`;
-    const c = await fetch(base + "/api/email-code", { method: "POST", headers: { origin: base, "content-type": "application/json" }, body: JSON.stringify({ email, purpose: "give_take" }) });
+    const c = await fetch(base + "/api/email-code", { method: "POST", headers: { origin: base, "content-type": "application/json" }, body: JSON.stringify({ email, purpose: "give_take", "cf-turnstile-response": "XXXX.DUMMY.TOKEN.XXXX" }) });
     let cb = {}; try { cb = await c.json(); } catch {}
     ok("a 6-digit code is sent (and handed back on this preview)", c.status === 200 && /^\d{6}$/.test(cb.test_code || ""), JSON.stringify(cb));
     const askWords = `TEST ask ${stamp}: looking for a warm intro to a food-safety consultant.`;
@@ -176,11 +176,15 @@ if (!GIVE_TAKE_OPEN) {
     ok("/f/preview-sample: the bot check, the honeypot and forms.js are there", /data-bot-check="turnstile"/.test(s.text) && /name="website"[^>]*tabindex="-1"/.test(s.text) && /\/assets\/js\/forms\.js/.test(s.text));
     const sent = await postLead({ lead_type: "site_form", form_slug: "preview-sample", name: "TEST Former", email: `first-run-former-${Date.now().toString(36)}@example.test`, q_stage: "Idea" });
     ok("the sample never sends (nothing kept or emailed)", sent.status === 400 && sent.body.error === "sample_form", JSON.stringify(sent));
-    const fc = await fetch(base + "/api/email-code", { method: "POST", headers: { origin: base, "content-type": "application/json" }, body: JSON.stringify({ email: "not an address", purpose: "form" }) });
+    const fc = await fetch(base + "/api/email-code", { method: "POST", headers: { origin: base, "content-type": "application/json" }, body: JSON.stringify({ email: "not an address", purpose: "form", "cf-turnstile-response": "XXXX.DUMMY.TOKEN.XXXX" }) });
     ok("the email-code door answers (a bad address is refused 400)", fc.status === 400, fc.status);
     // The code store every published form needs when the newsletter box is ticked (review, 28 Nov
     // 2026): on this preview a code is issued, emailed (to Resend's own test inbox) and handed back.
-    const nc = await fetch(base + "/api/email-code", { method: "POST", headers: { origin: base, "content-type": "application/json" }, body: JSON.stringify({ email: "delivered@resend.dev", purpose: "form" }) });
+    // The door's bot check: no token is refused and nothing is sent.
+    const nt = await fetch(base + "/api/email-code", { method: "POST", headers: { origin: base, "content-type": "application/json" }, body: JSON.stringify({ email: "delivered@resend.dev", purpose: "form" }) });
+    let ntb = {}; try { ntb = await nt.json(); } catch {}
+    ok("the email-code door refuses a request with no bot-check token (nothing emailed)", nt.status === 400 && ntb.error === "bot_check_failed", `${nt.status} ${JSON.stringify(ntb)}`);
+    const nc = await fetch(base + "/api/email-code", { method: "POST", headers: { origin: base, "content-type": "application/json" }, body: JSON.stringify({ email: "delivered@resend.dev", purpose: "form", "cf-turnstile-response": "XXXX.DUMMY.TOKEN.XXXX" }) });
     let ncb = {}; try { ncb = await nc.json(); } catch {}
     ok("the newsletter box's code store is set up: a ticked box gets a 6-digit code (never 503 code_unavailable)", nc.status === 200 && /^\d{6}$/.test(ncb.test_code || ""), `${nc.status} ${JSON.stringify(ncb)}`);
   }

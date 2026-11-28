@@ -179,7 +179,7 @@ where is declared in `shared/forms-register.json` and enforced by rule FORM-10.
   before the bot check, any count, email or Network OS call, and `/api/email-code` sends no Give and
   Take code. Only code opens it (the tests' `GIVE_TAKE_TEST_OPEN` must be the boolean `true`, which no
   Pages variable can be). **To open it** (only on his words): `GIVE_TAKE_OPEN = true` in a PR, first-run
-  on the preview. (The code store it needs is already set up on production: see the 6-digit email code below.)
+  on the preview. (The code store it needs is set up on production before the Forms merge: see the 6-digit email code below.)
 - **Give and Take and Forms are run from Network OS** (Scooter, 28 Nov 2026: "I want to manage
   everything from Network OS (network.joinwestpeek.com), not a separate tool"). This repo is the
   public half; `west-peek-network-os` holds the records, the review, the export and the deletion.
@@ -223,7 +223,10 @@ where is declared in `shared/forms-register.json` and enforced by rule FORM-10.
     paid); only an HMAC is kept in the small D1 bound as `GIVE_TAKE_DB` with key `GIVE_TAKE_SIGNING_KEY`
     (names kept from PR #44; set by `give-take:setup`); 15 minutes, works once, newest only, 5 wrong
     tries lock it, 3 an hour per address / 10 per connection / 300 a day site-wide, deleted after a
-    day. It is spent only once Network OS has kept the record, so a Network OS outage never burns it.
+    day. The door runs the same Turnstile check as `/api/lead` and sends a code only on a PASS (no
+    token, a bad token or another site's token is 400; no keys or siteverify down is 503), before
+    anything is counted, stored or sent; the code button asks the form's own widget for a token
+    (`form.westpeekBotToken`, set by `shared/assets/js/forms.js`). It is spent only once Network OS has kept the record, so a Network OS outage never burns it.
     **The code store is needed by Forms, not only Give and Take**: Forms are not behind `GIVE_TAKE_OPEN`,
     so every published form's ticked newsletter box needs it the moment Forms lands. Without it a ticked
     box is refused 503 with "untick the news box to send without it". So `give-take:setup -- --env
