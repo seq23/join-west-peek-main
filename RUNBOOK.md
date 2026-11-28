@@ -203,7 +203,14 @@ where is declared in `shared/forms-register.json` and enforced by rule FORM-10.
   **Retention** (Scooter, 28 Nov 2026: "keep 12 months after an ask is introduced, declined or taken
   down"): `purgeExpired` deletes such an ask, its offers and its log lines 12 calendar months after
   that action, and email codes after a day; it runs at most hourly on a board read, an ask or a code
-  request. A waiting or approved ask is kept. **Export** (his "let me export the gives and the asks at
+  request. A waiting or approved ask is kept. **Form answers** (Scooter, 28 Nov 2026: "keep 24
+  months after a form closes, then delete"): this site keeps NO copy of a Join, homepage sign-up or
+  Update answer. It emails Scooter and posts to Network OS, and the 24-month clock runs there (the
+  Network OS Forms and Give and Take screens are card wc_e1d13d5c, repo west-peek-network-os). The
+  contact itself stays in the network list until the person asks to be removed (his words). Pinned
+  by test:lead "form answers (<form>)": every community `sheet` form in the forms register is
+  submitted with a store and KV bound and must leave nothing carrying the answer. A change that
+  keeps a copy here must add its own 24-month deletion first. **Export** (his "let me export the gives and the asks at
   any time"): `npm run give-take:export -- --env production` writes two private CSVs (names and
   emails; deliverables `private: true`). **The gate he set** ("the review queue, saving, email code,
   export, privacy words and consent box all work in a test with fake entries"): `npm run
