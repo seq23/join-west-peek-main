@@ -99,7 +99,7 @@ gtag("js",new Date());gtag("set",{page_location:l.origin+l.pathname+(q?"?"+q:"")
 <body class="wpc-body">
 <nav class="wpc-nav" aria-label="Main navigation">
   <div class="wpc-nav__inner">
-    <a class="wpc-nav__logo" href="/"><img src="/assets/img/community-monogram.png" alt="West Peek"><span>West Peek</span></a>
+    <a class="wpc-nav__logo" href="/" aria-label="West Peek, home"><img src="/assets/img/community-monogram.png" alt=""><span class="wpc-nav__mark">west peek<span class="wpc-dot">.</span></span></a>
     <button class="wpc-nav__toggle" aria-label="Toggle menu" aria-expanded="false"><span></span><span></span><span></span></button>
     <div class="wpc-nav__links">
       <a href="/episodes">Podcast</a>
@@ -123,7 +123,31 @@ gtag("js",new Date());gtag("set",{page_location:l.origin+l.pathname+(q?"?"+q:"")
     <span class="wpc-hero__static" id="hero-line">Good people should meet good people.</span>
     <span class="wpc-hero__live" id="hero-live" aria-hidden="true" hidden><span class="wpc-hero__sizer" id="hero-sizer"></span><span class="wpc-hero__typed"><span id="hero-rotor"></span><span class="wpc-hero__caret"></span></span></span>
   </p>
-  <a class="wpc-btn wpc-hero__cta" href="/join">Join the community</a>
+  <!-- Sign up right here (Scooter, 28 Nov 2026: "Put the sign-up form right at the top, under the
+       'west peek.' line: first name, last name, company, email, city, and a Join button. People
+       should be able to join without leaving the front page"). It posts to /api/lead like /join:
+       emailed to Scooter and added to the master network sheet (contacts tab) through the Network
+       OS intake door, registered as community_join_home in shared/forms-register.json. -->
+  <form class="wpc-signup" data-westpeek-form data-bot-check="turnstile" action="/api/lead" method="POST"
+        data-fallback-email="os@joinwestpeek.com"
+        data-success-panel="true"
+        data-success-title="You&rsquo;re in."
+        data-success="Welcome to West Peek. We&rsquo;ll be in touch when there&rsquo;s something real to share."
+        data-success-link="/#about" data-success-link-label="About West Peek">
+    <input type="hidden" name="site" value="community">
+    <input type="hidden" name="lead_type" value="community_join_home">
+    <!-- Bot trap. Genuinely hidden: no label, display:none, not focusable. -->
+    <input type="text" name="website" autocomplete="off" tabindex="-1" aria-hidden="true" style="display:none">
+    <div class="wpc-signup__grid">
+      <div class="wpc-signup__field"><label for="su-first">First name</label><input id="su-first" name="first_name" autocomplete="given-name" maxlength="80" required></div>
+      <div class="wpc-signup__field"><label for="su-last">Last name</label><input id="su-last" name="last_name" autocomplete="family-name" maxlength="80" required></div>
+      <div class="wpc-signup__field"><label for="su-company">Company</label><input id="su-company" name="company" autocomplete="organization" maxlength="120"></div>
+      <div class="wpc-signup__field"><label for="su-email">Email</label><input id="su-email" name="email" type="email" autocomplete="email" maxlength="200" required></div>
+      <div class="wpc-signup__field wpc-signup__city"><label for="su-city">City</label><input id="su-city" name="city" autocomplete="address-level2" maxlength="80"></div>
+      <button type="submit" class="wpc-btn wpc-signup__join">Join</button>
+    </div>
+    <div class="small" data-form-status role="status" aria-live="polite"></div>
+  </form>
   <!-- Hidden until assets/data/hero.json names a photo (Scooter, 27 Sep 2026:
        an event/dinner photo, not in hand yet). No empty placeholder ships. -->
   <img class="wpc-hero__photo" id="hero-photo" alt="" loading="lazy">
@@ -140,7 +164,8 @@ gtag("js",new Date());gtag("set",{page_location:l.origin+l.pathname+(q?"?"+q:"")
     <h2 class="wpc-tile__head"><button type="button" class="wpc-tile__btn" aria-expanded="true" aria-controls="tile-about"><span>About</span><span class="wpc-dot" aria-hidden="true">.</span></button></h2>
     <div class="wpc-tile__panel" id="tile-about">
       <div class="wpc-tile__inner">
-        <p class="wpc-rise">Started in 2020, during the global pandemic. West Peek began when 5,000 people virtually gathered on Sunday, March 22, 2020, to come together, learn, partner, and connect with one another. We saw then the power of community while building your dreams. West Peek is the continuation of that.</p>
+        <!-- His words, 28 Nov 2026 ("what West Peek is today ... Take out the 2020 story"). -->
+        <p class="wpc-rise">West Peek is a community for creatives, professionals and entrepreneurs. We run tactical workshops, host pitch competitions with Sengo, and make a podcast, Good People Should Meet Good People, where every episode is an introduction.</p>
         <p class="wpc-rise"><a class="wpc-btn" href="/about">Read more</a></p>
       </div>
     </div>
@@ -150,12 +175,13 @@ gtag("js",new Date());gtag("set",{page_location:l.origin+l.pathname+(q?"?"+q:"")
     <h2 class="wpc-tile__head"><button type="button" class="wpc-tile__btn" aria-expanded="true" aria-controls="tile-values"><span>Core Values</span><span class="wpc-dot" aria-hidden="true">.</span></button></h2>
     <div class="wpc-tile__panel" id="tile-values">
       <div class="wpc-tile__inner">
-        <!-- His four values, word for word (Scooter, 28 Nov 2026). -->
+        <!-- His four values, his words (Scooter, 28 Nov 2026, 12:48 UTC): only the first sentence of
+             each, and the third is "Progress Over Perfection". -->
         <dl class="wpc-values">
-          <div class="wpc-rise"><dt>Integrity First</dt><dd>We operate with honesty, transparency, and accountability. We do the right thing even when no one is watching.</dd></div>
-          <div class="wpc-rise"><dt>Authentic Connection</dt><dd>We prioritize genuine human relationships over transactional networking. We value who people are, not just what they do or who they know.</dd></div>
-          <div class="wpc-rise"><dt>Action Over Perfection</dt><dd>We believe in taking initiative, embracing experimentation, and learning through doing. Progress matters more than perfection.</dd></div>
-          <div class="wpc-rise"><dt>Community Over Competition</dt><dd>We believe there is enough opportunity for everyone. We actively support one another, share resources, and celebrate each other&rsquo;s success.</dd></div>
+          <div class="wpc-rise"><dt>Integrity First</dt><dd>We operate with honesty, transparency, and accountability.</dd></div>
+          <div class="wpc-rise"><dt>Authentic Connection</dt><dd>We prioritize genuine human relationships over transactional networking.</dd></div>
+          <div class="wpc-rise"><dt>Progress Over Perfection</dt><dd>We believe in taking initiative, embracing experimentation, and learning through doing.</dd></div>
+          <div class="wpc-rise"><dt>Community Over Competition</dt><dd>We believe there is enough opportunity for everyone.</dd></div>
         </dl>
       </div>
     </div>
@@ -200,6 +226,12 @@ gtag("js",new Date());gtag("set",{page_location:l.origin+l.pathname+(q?"?"+q:"")
         <p class="wpc-rise">We host pitch competitions in partnership with Sengo, so you can get access to non-dilutive capital. This is a great way to practice your pitch &mdash; pitch in front of real investors to get real feedback, and in front of a live audience, which can lead to more opportunities and more awareness.</p>
         <p class="wpc-rise"><strong>Prize: a $1,000 cash prize, along with a $500 Audience Choice Award.</strong></p>
         <p class="wpc-rise"><a class="wpc-btn" href="/pitch">See Pitch Competition</a></p>
+        <!-- The newest winners from assets/data/winners.json, newest first by month (community.js,
+             pitchTile). A new winner is one row in that file; the tile and /pitch both grow. -->
+        <div class="wpc-rise">
+          <h3 class="wpc-tile__sub">Latest winners</h3>
+          <ul class="wpc-winners" id="tile-winners" aria-live="polite"><li class="wpc-tile__note">Loading the latest winners&hellip;</li></ul>
+        </div>
       </div>
     </div>
   </section>
@@ -217,6 +249,17 @@ gtag("js",new Date());gtag("set",{page_location:l.origin+l.pathname+(q?"?"+q:"")
           <ul class="wpc-tile__list" id="tile-upcoming" aria-live="polite"><li class="wpc-tile__note">Checking the calendar&hellip;</li></ul>
         </div>
       </div>
+    </div>
+  </section>
+
+  <!-- FAQs after Workshops, in the same style (Scooter, 28 Nov 2026). The questions and answers are
+       his to send; they live in assets/data/faqs.json and community.js (faqTile) renders them. Until
+       there is at least one, the live site does not show this tile at all; a preview shows it with a
+       marked "to come" note so its place and style can be seen. -->
+  <section class="wpc-tile" data-tile="faq" id="faqs" hidden>
+    <h2 class="wpc-tile__head"><button type="button" class="wpc-tile__btn" aria-expanded="true" aria-controls="tile-faq"><span>FAQs</span><span class="wpc-dot" aria-hidden="true">.</span></button></h2>
+    <div class="wpc-tile__panel" id="tile-faq">
+      <div class="wpc-tile__inner" id="tile-faq-inner"></div>
     </div>
   </section>
 </main>

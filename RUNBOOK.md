@@ -136,7 +136,17 @@ where is declared in `shared/forms-register.json` and enforced by rule FORM-10.
   Over Competition (the three proposed on 27 Nov are gone). The Give and Take line is exactly "Ask
   for what you need. Give what you can." followed by his description (28 Nov 2026) word for word;
   the description proposed on 27 Nov was NOT approved and must not ship. The Update left the homepage and stays in the nav and at
-  `/update`. `/podcast` and `/history` 301 to `/episodes` and `/about` (`sites/community/_redirects`).
+  `/update`. **28 Nov 2026, 12:48 UTC (Scooter):** Core Values keep only the FIRST sentence of each,
+  and the third is "Progress Over Perfection"; About is his paragraph ("West Peek is a community for
+  creatives, professionals and entrepreneurs ...") with no 2020 story; a seventh tile, **FAQs**, follows
+  Workshops, rendered from `assets/data/faqs.json` (`[{ "q", "a" }]`, his words only): with no rows the
+  live site hides the tile and a preview host shows a marked "Preview only" note; the Pitch
+  Competitions tile keeps its copy and adds "Latest winners" (the four newest in `winners.json`, sorted
+  by `winDate` "<Month> <year>", never row order; a new winner is one row plus a webp in
+  `assets/img/pitch-winners/`). The hero's "Join the community" button is replaced by the **sign-up
+  form** under the line (first name, last name, company, email, city, Join; `lead_type`
+  `community_join_home`, emailed to Scooter and written to the network sheet like `/join`). Every page's
+  top bar carries the same "west peek." wordmark next to the logo (`.wpc-nav__mark`). `/podcast` and `/history` 301 to `/episodes` and `/about` (`sites/community/_redirects`).
   Guard: `npm run validate:community-site`.
 - **The hero is live** (Scooter, 27 Nov 2026, corrected screenshot): the wordmark stays
   fixed and ONE line under it types, backspaces and rotates through the four phrases in the line's

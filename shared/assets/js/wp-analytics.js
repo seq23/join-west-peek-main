@@ -27,6 +27,11 @@
     },
     community: {
       'join the community': 'cta_join_community',
+      // The footer's "Join" link (the hero's "Join the community" button became the sign-up form
+      // itself, Scooter 28 Nov 2026) and the nav's "Give and Take" (the board link is not shown
+      // while Give and Take is closed) carry the same two events.
+      'join': 'cta_join_community',
+      'give and take': 'cta_give_and_take',
       'view episodes': 'cta_view_episodes',
       'submit update': 'cta_submit_update',
       'see pitch competition': 'cta_pitch_competition',
@@ -41,7 +46,10 @@
 
   var FORMS = {
     productions: { productions_start_a_project: 'form_submit_inquiry' },
-    community: {},
+    community: {
+      community_join: 'form_submit_join',
+      community_join_home: 'form_submit_join'
+    },
     ventures: {
       founder_apply: 'form_submit_application',
       founder_pitch: 'form_submit_application',

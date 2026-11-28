@@ -721,9 +721,108 @@
       });
     }).catch(function () { note('The board could not be loaded just now. Try again in a minute; you can still send an ask above.'); });
   }
+  // Winners, newest first by the month they won ("October 2026"), never by row order.
+  var MONTHS = ['january', 'february', 'march', 'april', 'may', 'june', 'july', 'august', 'september', 'october', 'november', 'december'];
+  function winKey(w) {
+    var parts = String((w && w.winDate) || '').trim().toLowerCase().split(/\s+/);
+    var m = MONTHS.indexOf(parts[0]);
+    var y = parseInt(parts[1], 10);
+    return (isNaN(y) || m < 0) ? -1 : y * 12 + m;
+  }
+  function loadWinners() {
+    return fetch('/assets/data/winners.json').then(function (r) {
+      if (!r.ok) throw new Error('winners ' + r.status);
+      return r.json();
+    }).then(function (list) {
+      return (Array.isArray(list) ? list : []).slice().sort(function (a, b) { return winKey(b) - winKey(a); });
+    });
+  }
+
+  // Homepage Pitch Competitions tile: the four newest winners, each with their photo.
+  var tileWinners = document.getElementById('tile-winners');
+  if (tileWinners) {
+    loadWinners().then(function (winners) {
+      tileWinners.textContent = '';
+      if (!winners.length) {
+        var none = document.createElement('li');
+        none.className = 'wpc-tile__note';
+        none.textContent = 'Winners show here after each pitch competition.';
+        tileWinners.appendChild(none);
+        return;
+      }
+      winners.slice(0, 4).forEach(function (w) {
+        var li = document.createElement('li');
+        li.className = 'wpc-winner';
+        if (w.headshot) {
+          var img = document.createElement('img');
+          img.src = '/' + String(w.headshot).replace(/^\//, '');
+          img.alt = w.headshotAlt || w.founder || '';
+          img.loading = 'lazy';
+          img.width = 400; img.height = 600;
+          li.appendChild(img);
+        }
+        var text = document.createElement('div');
+        text.className = 'wpc-winner__text';
+        var name = document.createElement('span');
+        name.className = 'wpc-winner__name';
+        name.textContent = w.founder || w.company || '';
+        var sub = document.createElement('span');
+        sub.className = 'wpc-winner__sub';
+        sub.textContent = [w.company, w.winDate].filter(Boolean).join(' \u00b7 ');
+        text.appendChild(name);
+        text.appendChild(sub);
+        li.appendChild(text);
+        tileWinners.appendChild(li);
+      });
+    }).catch(function () {
+      tileWinners.textContent = '';
+      var li = document.createElement('li');
+      li.className = 'wpc-tile__note';
+      li.innerHTML = 'The winners could not be loaded just now. <a href="/pitch">See every winner on the pitch page</a>.';
+      tileWinners.appendChild(li);
+    });
+  }
+
+  // FAQs tile (after Workshops). The questions and answers are Scooter's to send; they live in
+  // assets/data/faqs.json ([{ "q": "...", "a": "..." }]). With none yet, the live site does not show
+  // the tile at all; a preview (pages.dev, localhost) shows it with a marked "to come" note so its
+  // place and style can be reviewed. Never an invented question.
+  var faqTile = document.getElementById('faqs');
+  var faqInner = document.getElementById('tile-faq-inner');
+  if (faqTile && faqInner) {
+    var isPreviewHost = /(^|\.)pages\.dev$|^localhost$|^127\.0\.0\.1$/.test(window.location.hostname);
+    fetch('/assets/data/faqs.json').then(function (r) { return r.ok ? r.json() : []; }).catch(function () { return []; }).then(function (faqs) {
+      faqs = (Array.isArray(faqs) ? faqs : []).filter(function (f) { return f && f.q && f.a; });
+      if (!faqs.length && !isPreviewHost) return;
+      if (!faqs.length) {
+        var p = document.createElement('p');
+        p.className = 'wpc-rise wpc-placeholder-line';
+        p.textContent = 'Preview only: the questions and answers go here once Scooter sends them. The live site hides this section until then.';
+        faqInner.appendChild(p);
+      } else {
+        var dl = document.createElement('dl');
+        dl.className = 'wpc-faq';
+        faqs.forEach(function (f) {
+          var row = document.createElement('div');
+          row.className = 'wpc-rise';
+          var dt = document.createElement('dt');
+          dt.textContent = f.q;
+          var dd = document.createElement('dd');
+          dd.textContent = f.a;
+          row.appendChild(dt);
+          row.appendChild(dd);
+          dl.appendChild(row);
+        });
+        faqInner.appendChild(dl);
+      }
+      Array.prototype.forEach.call(faqInner.querySelectorAll('.wpc-rise'), function (el, n) { el.style.setProperty('--i', String(n)); });
+      faqTile.hidden = false;
+    });
+  }
+
   var winnerGrid = document.getElementById('winner-grid');
   if (winnerGrid) {
-    fetch('assets/data/winners.json').then(function (r) { return r.json(); }).then(function (winners) {
+    loadWinners().then(function (winners) {
       if (!winners.length) {
         var empty = document.createElement('div');
         empty.className = 'wpc-placeholder--empty';

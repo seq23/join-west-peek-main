@@ -56,6 +56,16 @@
     {
       "repo": "join-west-peek-main",
       "site": "community",
+      "file": "sites/community/index.html",
+      "form": "community_join_home",
+      "host": "joinwestpeek.com",
+      "description": "Sign-up form at the top of the community homepage (first name, last name, company, email, city; Scooter, 28 Nov 2026)",
+      "destination": "sheet",
+      "via": "functions/api/lead.js -> west-peek-network-os /api/intake/site-form"
+    },
+    {
+      "repo": "join-west-peek-main",
+      "site": "community",
       "file": "sites/community/update.html",
       "form": "the_update",
       "host": "joinwestpeek.com",

@@ -47,16 +47,38 @@ const text = (h) => h.replace(/<script[\s\S]*?<\/script>/g, " ").replace(/<[^>]*
 const home = await get("/");
 ok("homepage 200", home.status === 200, home.status);
 const tiles = [...home.text.matchAll(/data-tile="([a-z]+)"/g)].map((m) => m[1]);
-ok("six tiles in his order", tiles.join() === "about,values,give,podcasts,pitch,workshops", tiles.join());
-ok("each tile title is a button with aria-expanded", (home.text.match(/class="wpc-tile__btn"[^>]*aria-expanded=/g) || []).length === 6);
+ok("six tiles in his order, then FAQs", tiles.join() === "about,values,give,podcasts,pitch,workshops,faq", tiles.join());
+ok("each tile title is a button with aria-expanded", (home.text.match(/class="wpc-tile__btn"[^>]*aria-expanded=/g) || []).length === 7);
 ok("one rotating line with his four phrases", (home.text.match(/data-phrases=/g) || []).length === 1 && /less lonely building companies/.test(home.text) && /new ideas, opportunities, and relationships/.test(home.text));
 ok('wordmark is "west peek." lowercase with the olive period (his image)', /<h1 class="wpc-hero__mark">west peek<span class="wpc-dot">\.<\/span><\/h1>/.test(home.text));
-ok("a coloured period after each of the six tile titles", (home.text.match(/<\/span><span class="wpc-dot" aria-hidden="true">\.<\/span><\/button>/g) || []).length === 6);
+ok("a coloured period after each tile title", (home.text.match(/<\/span><span class="wpc-dot" aria-hidden="true">\.<\/span><\/button>/g) || []).length === 7);
+ok('the top bar carries the "west peek." wordmark next to the logo', /<span class="wpc-nav__mark">west peek<span class="wpc-dot">\.<\/span><\/span>/.test(home.text));
+const heroHtml = (/<header class="wpc-hero"[\s\S]*?<\/header>/.exec(home.text) || [""])[0];
+const signupHtml = (/<form class="wpc-signup"[\s\S]*?<\/form>/.exec(heroHtml) || [""])[0];
+const signupFields = [...signupHtml.matchAll(/<input[^>]*name="([a-z_]+)"/g)].map((m) => m[1]).filter((n) => !["site", "lead_type", "website"].includes(n));
+ok("sign-up form in the hero: first name, last name, company, email, city, Join", signupFields.join() === "first_name,last_name,company,email,city" && />Join<\/button>/.test(signupHtml) && /value="community_join_home"/.test(signupHtml), signupFields.join());
+ok('no red "Join the community" button in the hero', !/>Join the community</.test(heroHtml));
+ok("About is his paragraph and the 2020 story is gone", home.text.includes("West Peek is a community for creatives, professionals and entrepreneurs. We run tactical workshops, host pitch competitions with Sengo, and make a podcast, Good People Should Meet Good People, where every episode is an introduction.") && !/Started in 2020/.test(home.text));
+const winRes = await get("/assets/data/winners.json");
+let winners = [];
+try { winners = JSON.parse(winRes.text); } catch {}
+for (const [who, file] of [["Nekia Boone", "tudys-kitchen"], ["Jai Fletcher", "pawgone-good"]]) {
+  const w = winners.find((x) => x.founder === who);
+  const photo = w ? await get("/" + w.headshot) : { status: 0 };
+  ok(`winner ${who} listed with a photo that loads`, !!w && w.headshot.includes(file) && photo.status === 200, photo.status);
+}
+ok("the Pitch tile has a Latest winners list", /id="tile-winners"/.test(home.text));
+const ilaRec = (await get("/assets/data/episodes.json"));
+let ilaHead = null;
+try { ilaHead = JSON.parse(ilaRec.text).find((e) => e.slug === "ila-corcoran")?.headshot; } catch {}
+const ilaImg = ilaHead ? await get("/" + ilaHead) : { status: 0 };
+ok("Ila's square headshot loads", ilaImg.status === 200, `${ilaHead} ${ilaImg.status}`);
 const css = await get("/assets/community.css");
 ok("the period is olive and the motion is off under reduced motion", /--wpc-mark-olive: #868b5f/.test(css.text) && /prefers-reduced-motion: reduce/.test(css.text) && /@keyframes wpc-pop/.test(css.text));
 const values = [...home.text.matchAll(/<dt>([^<]+)<\/dt><dd>([^<]+)<\/dd>/g)].map((m) => m[1]);
-ok("Core Values: his four, in his order", values.join("|") === "Integrity First|Authentic Connection|Action Over Perfection|Community Over Competition", values.join("|"));
-for (const line of ["We operate with honesty, transparency, and accountability. We do the right thing even when no one is watching.", "We prioritize genuine human relationships over transactional networking. We value who people are, not just what they do or who they know.", "We believe in taking initiative, embracing experimentation, and learning through doing. Progress matters more than perfection.", "We believe there is enough opportunity for everyone. We actively support one another, share resources, and celebrate each other&rsquo;s success."]) ok(`Core Values: "${line.slice(0, 30)}…"`, home.text.includes(line));
+ok("Core Values: his four, in his order", values.join("|") === "Integrity First|Authentic Connection|Progress Over Perfection|Community Over Competition", values.join("|"));
+const ddText = [...home.text.matchAll(/<dt>[^<]+<\/dt><dd>([^<]+)<\/dd>/g)].map((m) => m[1]);
+ok("Core Values: only the first sentence of each, word for word", JSON.stringify(ddText) === JSON.stringify(["We operate with honesty, transparency, and accountability.", "We prioritize genuine human relationships over transactional networking.", "We believe in taking initiative, embracing experimentation, and learning through doing.", "We believe there is enough opportunity for everyone."]), ddText.join(" | "));
 ok("Give and Take line", home.text.includes("Ask for what you need. Give what you can."));
 const GT_DESCRIPTION = "Tell us one thing you could use help with. We read every ask, post it anonymously, and introduce you to someone who can help, only if you both say yes.";
 ok("Give and Take description, word for word", home.text.includes(GT_DESCRIPTION));

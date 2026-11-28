@@ -1,11 +1,27 @@
 [
   {
+    "company": "PawGone Good",
+    "founder": "Jai Fletcher",
+    "winDate": "October 2026",
+    "headshot": "assets/img/pitch-winners/pawgone-good.webp",
+    "headshotAlt": "Jai Fletcher, founder of PawGone Good, October 2026 pitch competition winner",
+    "description": "Jai Fletcher of PawGone Good won the October 2026 pitch competition."
+  },
+  {
     "company": "Nibble Foods",
     "founder": "Josh Van Tassel and Alex Pope",
     "winDate": "August 2026",
     "headshot": "assets/img/pitch-winners/nibble-foods.webp",
     "headshotAlt": "Josh Van Tassel and Alex Pope, founders of Nibble Foods, August 2026 pitch competition winners",
     "description": "Josh Van Tassel and Alex Pope, founders of Nibble Foods, won the August 2026 pitch competition with their frozen cheesecake bites."
+  },
+  {
+    "company": "Tudy’s Kitchen",
+    "founder": "Nekia Boone",
+    "winDate": "July 2026",
+    "headshot": "assets/img/pitch-winners/tudys-kitchen.webp",
+    "headshotAlt": "Nekia Boone, founder of Tudy’s Kitchen, July 2026 pitch competition winner",
+    "description": "Nekia Boone of Tudy’s Kitchen won the July 2026 pitch competition."
   },
   {
     "company": "My Block Skin",
