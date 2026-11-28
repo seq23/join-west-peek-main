@@ -13,10 +13,13 @@ import { signProbe } from '../functions/_lib/lead-delivery.mjs';
 import worker from '../workers/forms-mailer/src/index.js';
 import { readFileSync, readdirSync } from 'node:fs';
 import { fakeD1 } from './lib/fake_d1.mjs';
-import { MIGRATIONS as GT_MIGRATIONS, resetGiveTakeSchemaMemo, resetGiveTakePurgeMemo, GIVE_TAKE_OPEN as GT_OPEN, issueCode, purgeExpired, exportRows, toCsv, EXPORT_ASK_COLUMNS, monthsBefore, NEWSLETTER_LABEL } from '../functions/_lib/give-take.mjs';
-import * as gtCode from '../functions/api/give-take/code.js';
+import { GIVE_TAKE_OPEN as GT_OPEN } from '../functions/_lib/give-take.mjs';
+import { MIGRATIONS as GT_MIGRATIONS, resetCodeSchemaMemo, resetCodePurgeMemo, issueCode, purgeCodes } from '../functions/_lib/email-code.mjs';
+import { NEWSLETTER_LABEL, renderForm, normalizeForm, sampleForm, pageFor, readAnswers } from '../functions/_lib/site-forms.mjs';
+import * as gtCode from '../functions/api/email-code.js';
 import * as gtBoard from '../functions/api/give-take/board.js';
-import * as gtReview from '../functions/api/give-take/review.js';
+import * as formRoute from '../functions/f/[slug].js';
+import * as updateRoute from '../functions/update.js';
 
 const handlerPath = resolve(process.env.LEAD_HANDLER || 'functions/api/lead.js');
 const lead = await import(pathToFileURL(handlerPath).href);
@@ -60,6 +63,7 @@ function world({ cloudflare = 'up', resend = 'up', kv = memKV(), unverified = []
   const sent = { cloudflare: [], resend: [] };
   const verify = [];
   const sheet = [];
+  const nos = { forms: {}, update: null, responses: [], gt: [], board: [], calls: [], down: false };
   let currentHost = '';
   const workerEnv = {
     FORMS_MAILER_SECRET: 'mailer-secret',
@@ -94,8 +98,41 @@ function world({ cloudflare = 'up', resend = 'up', kv = memKV(), unverified = []
       return Response.json(answer ? answer(currentHost) : TOKENS.forged());
     }
     if (u.startsWith('https://intake.example.test/')) {
-      sheet.push(JSON.parse(init.body));
-      return Response.json({ ok: true, contact_id: 'c1', result: 'created' });
+      const path = new URL(u).pathname;
+      const hdr = (k) => (init.headers || {})[k];
+      if (path === '/api/intake/site-form') {
+        sheet.push(JSON.parse(init.body));
+        return Response.json({ ok: true, contact_id: 'c1', result: 'created' });
+      }
+      // The fake Network OS: the doors functions/_lib/network-os.mjs is written against.
+      nos.calls.push({ path, method: init.method || 'GET', secret: hdr('x-wp-network-os-intake-secret'), submission: hdr('x-wp-network-os-submission-id') });
+      if (nos.down) throw new TypeError('fetch failed');
+      if (hdr('x-wp-network-os-intake-secret') !== 'intake-secret') return Response.json({ ok: false, error_code: 'UNAUTHORIZED' }, { status: 401 });
+      if (path === '/api/intake/forms/current-update') return nos.update ? Response.json({ ok: true, form: nos.update }) : Response.json({ ok: false, error_code: 'NOT_FOUND' }, { status: 404 });
+      if (path.startsWith('/api/intake/forms/')) {
+        const f = nos.forms[decodeURIComponent(path.split('/').pop())];
+        return f ? Response.json({ ok: true, form: f }) : Response.json({ ok: false, error_code: 'NOT_FOUND' }, { status: 404 });
+      }
+      if (path === '/api/intake/form-response') {
+        const body = JSON.parse(init.body);
+        if (nos.forms[body.form_slug]?.status === 'closed') return Response.json({ ok: false, error_code: 'FORM_CLOSED' }, { status: 410 });
+        nos.responses.push(body);
+        return Response.json({ ok: true, response_id: `resp_${nos.responses.length}` });
+      }
+      if (path === '/api/intake/give-take/board') return Response.json({ ok: true, asks: nos.board });
+      if (path === '/api/intake/give-take') {
+        const body = JSON.parse(init.body);
+        if (body.kind === 'offer') {
+          const ask = nos.gt.find((r) => r.kind === 'ask' && r.id === body.ask_id && r.status === 'approved');
+          if (!ask) return Response.json({ ok: false, error_code: 'ASK_NOT_FOUND' }, { status: 404 });
+          if (ask.email === body.email) return Response.json({ ok: false, error_code: 'OWN_ASK' }, { status: 409 });
+          if (nos.gt.some((r) => r.kind === 'offer' && r.ask_id === body.ask_id && r.email === body.email)) return Response.json({ ok: false, error_code: 'ALREADY_OFFERED' }, { status: 409 });
+        }
+        const id = `gt${String(nos.gt.length + 1).padStart(6, '0')}`;
+        nos.gt.push({ ...body, id, status: 'waiting' });
+        return Response.json({ ok: true, id });
+      }
+      return Response.json({ ok: false, error_code: 'NOT_FOUND' }, { status: 404 });
     }
     throw new Error(`unexpected fetch ${u}`);
   };
@@ -113,7 +150,7 @@ function world({ cloudflare = 'up', resend = 'up', kv = memKV(), unverified = []
     WP_NETWORK_OS_INTAKE_SECRET: 'intake-secret',
     ...pages
   };
-  return { sent, workerEnv, pagesEnv, fetchStub: (u, i) => fetchStub(u, i), kv, verify, sheet, setHost: (h) => { currentHost = h; } };
+  return { sent, workerEnv, pagesEnv, fetchStub: (u, i) => fetchStub(u, i), kv, verify, sheet, nos, setHost: (h) => { currentHost = h; } };
 }
 
 /**
@@ -533,257 +570,301 @@ try {
     check('get in touch: title, service and event dates in his order', gAt.every((i, n) => i >= 0 && (n === 0 || i > gAt[n - 1])), JSON.stringify(gAt) + (gm.text || ''));
     check('get in touch: no raw field names in his email', !/first_name|last_name|job_title|event_start|event_end/.test(`${gm.text}${gm.html}`));
   }
-  // Give and Take (joinwestpeek.com, Scooter 27 Nov 2026). These cases run with the forms OPEN
-  // (GIVE_TAKE_TEST_OPEN, the test-only boolean; the closed launch is proven after them). An ask is saved as waiting and emailed to
-  // Scooter with signed review links; it is NEVER added to the network list; it is on the board only
-  // after he approves it, and the board carries words only. Offers need the giver's consent, are
-  // private, and follow his spec's rules (no own ask, one per giver per ask, approved asks only).
+  // ======================================================================================
+  // Give and Take, the 6-digit email code, and forms made in Network OS (Scooter, 28 Nov 2026).
+  // Network OS is the store and the review queue: functions/_lib/network-os.mjs, faked in world().
+  // ======================================================================================
+  const testKeys = { TURNSTILE_SITE_KEY: '1x00000000000000000000AA', TURNSTILE_SECRET_KEY: '1x0000000000000000000000000000000AA' };
+  const store = (extra = {}) => ({ GIVE_TAKE_DB: fakeD1(), GIVE_TAKE_SIGNING_KEY: 'k'.repeat(43), ...extra });
+  const allMail = (x) => [...x.sent.cloudflare, ...x.sent.resend];
+  // A fresh code for this address, the way /api/email-code makes one (earlier codes for it retired).
+  const codeFor = async (env, email) => {
+    await env.GIVE_TAKE_DB.prepare('DELETE FROM gt_email_code WHERE email = ?').bind(email).run().catch(() => {});
+    return (await issueCode(env, email, '198.51.100.9')).code;
+  };
+  const codeReq = async (w, email, { host = 'joinwestpeek.com', origin, env, purpose = 'give_take', ip = '198.51.100.7' } = {}) => {
+    const real = globalThis.fetch;
+    globalThis.fetch = w.fetchStub;
+    try {
+      const r = await gtCode.onRequestPost({ request: new Request(`https://${host}/api/email-code`, { method: 'POST', headers: { origin: origin || `https://${host}`, 'content-type': 'application/json', 'cf-connecting-ip': ip }, body: JSON.stringify({ email, purpose }) }), env: env || w.pagesEnv });
+      return { status: r.status, body: await r.json() };
+    } finally { globalThis.fetch = real; }
+  };
+
+  // ---- the email code
   {
-    resetGiveTakeSchemaMemo();
-    const GT = { GIVE_TAKE_DB: fakeD1(), GIVE_TAKE_SIGNING_KEY: 'k'.repeat(43), GIVE_TAKE_TEST_OPEN: true };
-    // Every ask and offer now carries the 6-digit email code (Scooter, 28 Nov 2026). This helper sends
-    // one for the submission's address the way /api/give-take/code does (earlier codes for that address
-    // cleared, so the hourly cap never trips the older cases), unless the case brings its own.
-    const gtSubmit = async (wd, opts) => {
-      const e = opts.env || wd.pagesEnv;
-      if (!e.GIVE_TAKE_DB || 'email_code' in opts.body) return submit(wd, opts);
-      const addr = String(opts.body.email || '').trim().toLowerCase();
-      await e.GIVE_TAKE_DB.prepare('DELETE FROM gt_email_code WHERE email = ?').bind(addr).run().catch(() => {});
-      const c = await issueCode(e, addr, '');
-      return submit(wd, { ...opts, body: { ...opts.body, email_code: c.code } });
-    };
+    resetCodeSchemaMemo();
+    const C = store({ GIVE_TAKE_TEST_OPEN: true });
+    const cw = world({ pages: C });
+    const r1 = await codeReq(cw, 'coder@example.test');
+    const c1 = (/Your code is (\d{6})/.exec(String(cw.sent.resend.at(-1)?.text || '')) || [])[1];
+    check('email code: a 6-digit code is emailed to the address typed, and only there', r1.status === 200 && /^\d{6}$/.test(c1 || '') && cw.sent.resend.every((m) => m.to[0] === 'coder@example.test') && !r1.body.test_code, JSON.stringify(r1.body));
+    const kept = await C.GIVE_TAKE_DB.prepare('SELECT code_hash FROM gt_email_code').first();
+    check('email code: only a hash is stored', kept && !String(kept.code_hash).includes(c1));
+    check('email code: a cross-site request is refused', (await codeReq(cw, 'coder@example.test', { origin: 'https://evil.example' })).status === 403);
+    const bad = await codeReq(cw, 'a@example.test, b@example.test');
+    check('email code: a list or a bad address is refused', bad.status === 400 && bad.body.error === 'invalid_email');
+    check('email code: an unknown purpose is refused', (await codeReq(cw, 'coder@example.test', { purpose: 'x' })).status === 400);
+    await codeReq(cw, 'flood@example.test'); await codeReq(cw, 'flood@example.test'); await codeReq(cw, 'flood@example.test');
+    const fourth = await codeReq(cw, 'flood@example.test');
+    check('email code: at most 3 codes an hour per address (nobody floods an inbox through us)', fourth.status === 429 && fourth.body.error === 'code_rate_limited', JSON.stringify(fourth.body));
+    const onPreview = await codeReq(cw, 'preview@example.test', { host: 'work-x.west-peek-community.pages.dev', env: { ...cw.pagesEnv, ...testKeys, GIVE_TAKE_PREVIEW_LINKS: 'on' } });
+    const onAlias = await codeReq(cw, 'alias@example.test', { host: 'west-peek-community.pages.dev', env: { ...cw.pagesEnv, ...testKeys, GIVE_TAKE_PREVIEW_LINKS: 'on' } });
+    const noFlag = await codeReq(cw, 'noflag@example.test', { host: 'work-x.west-peek-community.pages.dev', env: { ...cw.pagesEnv, ...testKeys } });
+    check('email code: only a flagged branch preview returns the code to the browser (first-run), never the live site', /^\d{6}$/.test(onPreview.body.test_code || '') && onAlias.status === 200 && !onAlias.body.test_code && noFlag.status === 200 && !noFlag.body.test_code, JSON.stringify([onPreview.body, onAlias.body, noFlag.body]));
+    const mailDown = world({ resend: 'down', pages: C });
+    const md = await codeReq(mailDown, 'nomail@example.test');
+    check('email code: a code that could not be emailed is refused and not kept', md.status === 503 && !(await C.GIVE_TAKE_DB.prepare("SELECT id FROM gt_email_code WHERE email = 'nomail@example.test'").first()));
+    const nostore = await codeReq(world(), 'x@example.test', { purpose: 'form' });
+    check('email code: no code store means refused 503, never a code that cannot be checked', nostore.status === 503 && nostore.body.error === 'code_unavailable');
+    const shutEnv = store();
+    const shut = await codeReq(world({ pages: shutEnv }), 'x@example.test');
+    const formCode = await codeReq(world({ pages: shutEnv }), 'x@example.test', { purpose: 'form' });
+    const t = await shutEnv.GIVE_TAKE_DB.prepare("SELECT COUNT(*) AS n FROM gt_email_code WHERE email = 'x@example.test'").first();
+    check('email code: while Give and Take is closed no Give and Take code is sent; a form newsletter code still is', shut.status === 410 && formCode.status === 200 && Number(t.n) === 1, JSON.stringify([shut.body, formCode.body, t]));
+    resetCodePurgeMemo();
+    const purged = await purgeCodes(C.GIVE_TAKE_DB, Date.now() + 25 * 3600 * 1000);
+    check('email code: codes are deleted after a day', purged > 0 && !(await C.GIVE_TAKE_DB.prepare('SELECT id FROM gt_email_code').first()));
+  }
+
+  // ---- Give and Take, open (GIVE_TAKE_TEST_OPEN, the test-only boolean; the shipped switch is proven closed below)
+  {
+    resetCodeSchemaMemo();
+    const GT = store({ GIVE_TAKE_TEST_OPEN: true });
     const w = world({ pages: GT });
-    const gtMails = (x) => [...x.sent.cloudflare, ...x.sent.resend].filter((m) => /^(TEST: )?Give and Take/.test(m.subject));
+    const gtMails = () => allMail(w).filter((m) => /^(TEST: )?Give and Take/.test(m.subject));
     const ask = { lead_type: 'give_and_take_ask', site: 'community', name: 'Asker Person', email: 'asker@example.test', ask: 'Looking for a warm intro to a food-safety consultant.', help_kind: 'Introduction' };
-    const a = await gtSubmit(w, { body: ask });
-    const row = await GT.GIVE_TAKE_DB.prepare('SELECT * FROM gt_ask').first();
-    check('give and take: an ask is saved as waiting', a.status === 200 && a.body.give_take === 'saved' && row?.status === 'waiting' && row?.help_kind === 'Introduction', JSON.stringify(a.body));
-    check('give and take: an ask never reaches the network list', w.sheet.length === 0 && a.body.sheet === 'not_applicable', JSON.stringify(w.sheet));
-    const mail = gtMails(w)[0] || {};
-    const mailText = String(mail.text || '');
-    check('give and take: Scooter gets the ask with three signed review links', /Approve for the board.*\/api\/give-take\/review\?t=/.test(mailText) && /Decline: /.test(mailText) && /Take down/.test(mailText) && /NOT added to the network list/.test(mailText), mailText.slice(0, 400));
-    check('give and take: production never returns the review links to the browser', !a.body.review);
-    // The live site's own pages.dev addresses serve production with the production store: an ask sent
-    // there must NOT get its approve link back, or the sender could put it on the live board himself.
-    const testKeys = { TURNSTILE_SITE_KEY: '1x00000000000000000000AA', TURNSTILE_SECRET_KEY: '1x0000000000000000000000000000000AA' };
-    for (const [label, host, extra] of [
-      ['the production alias west-peek-community.pages.dev, even with the preview flag', 'west-peek-community.pages.dev', { GIVE_TAKE_PREVIEW_LINKS: 'on' }],
-      ['a production deployment URL <hash>.west-peek-community.pages.dev (no preview flag)', 'a1b2c3d4.west-peek-community.pages.dev', {}]
-    ]) {
-      const r = await gtSubmit(w, { host, body: { ...ask, email: `alias-${host.length}@example.test`, ask: `Alias ask ${host}` }, token: 'test-key', env: { ...w.pagesEnv, ...testKeys, ...extra } });
-      check(`give and take: ${label} never returns the review links`, r.status === 200 && r.body.give_take === 'saved' && !r.body.review, JSON.stringify(r.body));
-    }
-    await GT.GIVE_TAKE_DB.prepare("DELETE FROM gt_ask WHERE ask LIKE 'Alias ask %'").run();
-    const prev = await gtSubmit(w, { host: 'work-x.west-peek-community.pages.dev', body: { ...ask, email: 'asker2@example.test', ask: 'Second ask, preview host.' }, token: 'test-key', env: { ...w.pagesEnv, ...testKeys, GIVE_TAKE_PREVIEW_LINKS: 'on' } });
-    check('give and take: a preview returns the review links (first-run approves its own TEST ask)', prev.status === 200 && /\/api\/give-take\/review\?t=/.test(prev.body.review?.approve || ''), JSON.stringify(prev.body));
+    const none = await submit(w, { body: ask });
+    const wrong = await submit(w, { body: { ...ask, email_code: '000000' } });
+    check('give and take: an ask with no code or a wrong code is refused, nothing kept in Network OS or emailed', none.status === 400 && none.body.error === 'code_missing' && ['code_not_sent', 'code_wrong'].includes(wrong.body.error) && w.nos.gt.length === 0 && gtMails().length === 0, JSON.stringify([none.body, wrong.body]));
+    const code = await codeFor(GT, 'asker@example.test');
+    const a = await submit(w, { body: { ...ask, email_code: code } });
+    const kept = w.nos.gt[0] || {};
+    check('give and take: the ask is kept in Network OS as waiting, with the confirmed time', a.status === 200 && a.body.give_take === 'saved' && a.body.kept === 'network_os' && kept.kind === 'ask' && kept.words === ask.ask && kept.help_kind === 'Introduction' && /^\d{4}-/.test(kept.email_confirmed_at) && kept.newsletter === 'no', JSON.stringify([a.body, kept]));
+    const call = w.nos.calls.find((c) => c.path === '/api/intake/give-take');
+    check('give and take: the door is called with the shared secret and one submission id', call?.secret === 'intake-secret' && call?.submission === kept.submission_id && /^sub_/.test(kept.submission_id || ''));
+    check('give and take: an ask never reaches the contacts tab', w.sheet.length === 0 && a.body.sheet === 'not_applicable');
+    const mailText = String(gtMails()[0]?.text || '');
+    check('give and take: Scooter is told it waits in Network OS, with no action links', /Review it in Network OS/.test(mailText) && !/\/api\/give-take\/review|\?t=/.test(mailText) && /NOT added to the network list/.test(mailText), mailText.slice(0, 400));
+    check('give and take: the browser gets no review links and no name back', !a.body.review && !JSON.stringify(a.body).includes('Asker'));
+    const again = await submit(w, { body: { ...ask, ask: 'Second try with the same code.', email_code: code } });
+    check('give and take: a code works once', again.status === 400 && again.body.error === 'code_not_sent' && w.nos.gt.length === 1, JSON.stringify(again.body));
+    const nc = await codeFor(GT, 'news@example.test');
+    const nr = await submit(w, { body: { ...ask, email: 'news@example.test', newsletter: 'yes', email_code: nc } });
+    check('give and take newsletter: ticked, the consent travels with the record to review; nothing is written to contacts directly', nr.status === 200 && w.nos.gt.at(-1).newsletter === 'yes' && w.sheet.length === 0, JSON.stringify(nr.body));
+    check("give and take newsletter: Scooter's email says the box was ticked", /added to the network list \(name and email only\)/.test(String(gtMails().at(-1)?.text || '')));
 
-    const boardRead = async () => { const r = await gtBoard.onRequestGet({ request: new Request('https://joinwestpeek.com/api/give-take/board'), env: w.pagesEnv }); return { status: r.status, text: await r.text() }; };
-    check('give and take: a waiting ask is not on the board', JSON.parse((await boardRead()).text).asks.length === 0);
+    // Network OS down / not configured: refused, nothing emailed, and the code is NOT spent (the visitor retries).
+    const dc = await codeFor(GT, 'down@example.test');
+    w.nos.down = true;
+    const down = await submit(w, { body: { ...ask, email: 'down@example.test', email_code: dc } });
+    w.nos.down = false;
+    const retry = await submit(w, { body: { ...ask, email: 'down@example.test', email_code: dc } });
+    check('give and take: Network OS down means refused 503, nothing emailed, and the same code works on retry', down.status === 503 && down.body.error === 'give_take_unavailable' && retry.status === 200, JSON.stringify([down.body, retry.body]));
+    const unc = world({ pages: { ...GT, WP_NETWORK_OS_INTAKE_URL: '' } });
+    const ucode = await codeFor(GT, 'unc@example.test');
+    const u = await submit(unc, { body: { ...ask, email: 'unc@example.test', email_code: ucode } });
+    check('give and take: no Network OS configured means refused 503, nothing emailed', u.status === 503 && allMail(unc).length === 0);
 
-    const link = /Approve for the board[^:]*: (\S+)/.exec(mailText)?.[1] || '';
-    const tok = new URL(link || 'https://x/').searchParams.get('t') || '';
-    const getPage = await gtReview.onRequestGet({ request: new Request(link || 'https://joinwestpeek.com/api/give-take/review'), env: w.pagesEnv });
-    const after = await GT.GIVE_TAKE_DB.prepare('SELECT status FROM gt_ask WHERE public_id = ?').bind(row.public_id).first();
-    check('give and take: opening a review link changes nothing (a mail scanner approves nothing)', getPage.status === 200 && after.status === 'waiting' && /<form method="POST"/.test(await getPage.text()));
-    const post = (t, origin = 'https://joinwestpeek.com') => gtReview.onRequestPost({ request: new Request('https://joinwestpeek.com/api/give-take/review', { method: 'POST', headers: { origin, 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ t }) }), env: w.pagesEnv });
-    // Two forgeries: a changed character in the middle of the signature (always different bytes), and
-    // the last character swapped for a sibling that decodes to the same bytes (A/B/C/D share data
-    // bits), which only the canonical-spelling check refuses.
-    const sigAt = tok.lastIndexOf('.') + 10;
-    const forged = await post(tok.slice(0, sigAt) + (tok[sigAt] === 'A' ? 'B' : 'A') + tok.slice(sigAt + 1));
-    const last = tok.at(-1);
-    const sibling = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_'[('ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_'.indexOf(last) ^ 1)];
-    const respelled = await post(tok.slice(0, -1) + sibling);
-    const crossSite = await post(tok, 'https://evil.example');
-    check('give and take: a forged or cross-site approval is refused', forged.status === 400 && respelled.status === 400 && crossSite.status === 403 && (await GT.GIVE_TAKE_DB.prepare('SELECT status FROM gt_ask WHERE public_id = ?').bind(row.public_id).first()).status === 'waiting');
-    const ok = await post(tok);
-    const board = await boardRead();
-    const asks = JSON.parse(board.text).asks;
-    check('give and take: approving puts the words on the board', ok.status === 200 && asks.length === 1 && asks[0].ask === ask.ask && asks[0].help === 'Introduction', board.text);
-    check('give and take: the board carries no name, email or row id', !/Asker|asker@|"name"|"email"|"id":\d/.test(board.text) && Object.keys(asks[0]).sort().join() === 'approved,ask,help,id', board.text);
-    const log = await GT.GIVE_TAKE_DB.prepare('SELECT action, result FROM gt_review_log').all();
-    check('give and take: every review action is logged', log.results.some((r) => r.action === 'approve' && r.result === 'done'), JSON.stringify(log.results));
-
-    const offer = { lead_type: 'give_and_take_offer', site: 'community', ask_id: asks[0].id, name: 'Giver Person', email: 'giver@example.test', offer: 'I know two consultants and can introduce you.', help_kind: 'Introduction', share_consent: 'yes' };
-    const noConsent = await gtSubmit(w, { body: { ...offer, share_consent: '' } });
-    check('give and take: an offer without the giver\'s consent is refused', noConsent.status === 400 && noConsent.body.error === 'missing_consent');
-    const badKind = await gtSubmit(w, { body: { ...offer, help_kind: 'Money' } });
+    // Offers.
+    w.nos.gt[0].status = 'approved';
+    const approvedId = w.nos.gt[0].id;
+    const offer = { lead_type: 'give_and_take_offer', site: 'community', ask_id: approvedId, name: 'Giver Person', email: 'giver@example.test', offer: 'I know two consultants and can introduce you.', help_kind: 'Introduction', share_consent: 'yes' };
+    const noConsent = await submit(w, { body: { ...offer, share_consent: '' } });
+    check("give and take: an offer without the giver's consent is refused", noConsent.status === 400 && noConsent.body.error === 'missing_consent');
+    const badKind = await submit(w, { body: { ...offer, help_kind: 'Money' } });
     check('give and take: an unknown kind of help is refused, not guessed', badKind.status === 400 && badKind.body.error === 'invalid_help_kind');
-    const waitingId = (await GT.GIVE_TAKE_DB.prepare("SELECT public_id FROM gt_ask WHERE status = 'waiting'").first())?.public_id || 'AAAAAAAAAAAAAAAA';
-    const onWaiting = await gtSubmit(w, { body: { ...offer, ask_id: waitingId } });
-    check('give and take: an ask that is not approved takes no offer', onWaiting.status === 400 && onWaiting.body.error === 'ask_not_found');
-    const own = await gtSubmit(w, { body: { ...offer, email: 'ASKER@example.test' } });
-    check('give and take: nobody offers on their own ask', own.status === 409 && own.body.error === 'own_ask');
-    const before = gtMails(w).length;
-    const o = await gtSubmit(w, { body: offer });
-    const orow = await GT.GIVE_TAKE_DB.prepare('SELECT * FROM gt_offer').first();
-    const omail = String((gtMails(w)[before] || {}).text || '');
-    check('give and take: an offer is saved with the consent time', o.status === 200 && orow?.offer === offer.offer && Number(orow?.consent_at) > 0, JSON.stringify(o.body));
-    check('give and take: the offer email carries both people for the intro, by hand', /asker@example\.test/.test(omail) && /giver@example\.test/.test(omail) && /by hand/.test(omail), omail.slice(0, 300));
-    check('give and take: an offer never reaches the network list or the board', w.sheet.length === 0 && !/Giver|giver@|consultants/.test((await boardRead()).text));
-    const again = await gtSubmit(w, { body: { ...offer, offer: 'Second try.' } });
-    check('give and take: one offer per giver per ask', again.status === 409 && again.body.error === 'already_offered');
+    const waiting = await submit(w, { body: { ...offer, ask_id: w.nos.gt[1].id, email_code: await codeFor(GT, 'giver@example.test') } });
+    check('give and take: an ask that is not approved takes no offer (Network OS says so)', waiting.status === 404 && waiting.body.error === 'ask_not_found', JSON.stringify(waiting.body));
+    const own = await submit(w, { body: { ...offer, email: 'asker@example.test', email_code: await codeFor(GT, 'asker@example.test') } });
+    check('give and take: nobody offers on their own ask', own.status === 409 && own.body.error === 'own_ask', JSON.stringify(own.body));
+    const o = await submit(w, { body: { ...offer, email_code: await codeFor(GT, 'giver@example.test') } });
+    const orow = w.nos.gt.at(-1);
+    check('give and take: an offer is kept in Network OS with the consent time, never on the contacts tab', o.status === 200 && orow.kind === 'offer' && orow.ask_id === approvedId && /^\d{4}-/.test(orow.share_consent_at) && w.sheet.length === 0, JSON.stringify(orow));
+    check('give and take: the offer email says intros are by hand', /by hand/.test(String(gtMails().at(-1)?.text || '')));
+    const twice = await submit(w, { body: { ...offer, offer: 'Again', email_code: await codeFor(GT, 'giver@example.test') } });
+    check('give and take: one offer per giver per ask', twice.status === 409 && twice.body.error === 'already_offered');
 
-    // Board order: the fewest offers first, then the newest.
-    const t2 = prev.body.review ? new URL(prev.body.review.approve).searchParams.get('t') : '';
-    await post(t2);
-    const order = JSON.parse((await boardRead()).text).asks.map((x) => x.ask);
-    check('give and take: the ask with no offers comes first', order[0] === 'Second ask, preview host.' && order[1] === ask.ask, JSON.stringify(order));
+    // Email down on both channels: the ask is already kept in Network OS, so the visitor is not told to resend, and the alarm fires.
+    const both = world({ cloudflare: 'down', resend: 'down', pages: GT });
+    const bc = await codeFor(GT, 'both@example.test');
+    const br = await submit(both, { body: { ...ask, email: 'both@example.test', email_code: bc } });
+    check('give and take: both mail channels down, the ask is still kept in Network OS and the visitor is not asked to send twice', br.status === 200 && br.body.kept === 'network_os' && both.nos.gt.length === 1, JSON.stringify(br.body));
 
-    // No store on this deployment: refused before anything is sent.
-    const bare = world({ pages: { GIVE_TAKE_TEST_OPEN: true } });
-    const nostore = await gtSubmit(bare, { body: ask });
-    check('give and take: no store means refused, nothing emailed', nostore.status === 503 && nostore.body.error === 'give_take_unavailable' && gtMails(bare).length === 0);
-    // Not the community site: not here.
-    const v = await gtSubmit(world({ pages: GT }), { host: 'westpeek.ventures', body: ask });
+    // The board: four fields only, whatever Network OS sends.
+    const bw = world({ pages: GT });
+    bw.nos.board = [
+      { id: 'gt000001', ask: 'Need a pitch deck review.', help: 'Feedback', approved: '2026-11-28', name: 'Leak Name', email: 'leak@example.test', row_number: 7 },
+      { id: 'bad id!', ask: 'Bad id row' },
+      { id: 'gt000002', ask: '' }
+    ];
+    const boardRead = async (wd) => { const real = globalThis.fetch; globalThis.fetch = wd.fetchStub; try { const r = await gtBoard.onRequestGet({ request: new Request('https://joinwestpeek.com/api/give-take/board'), env: wd.pagesEnv }); return { status: r.status, text: await r.text() }; } finally { globalThis.fetch = real; } };
+    const br1 = await boardRead(bw);
+    const asks = JSON.parse(br1.text).asks;
+    check('give and take board: only id, ask, help and approved day reach the page; never a name or email', br1.status === 200 && asks.length === 1 && Object.keys(asks[0]).sort().join() === 'approved,ask,help,id' && !/Leak|leak@|row_number/.test(br1.text), br1.text);
+    bw.nos.down = true;
+    const br2 = await boardRead(bw);
+    check('give and take board: Network OS down answers 503 with no asks (the page says so)', br2.status === 503 && JSON.parse(br2.text).asks.length === 0);
+    const v = await submit(world({ pages: GT }), { host: 'westpeek.ventures', body: { ...ask, email_code: '123456' } });
     check('give and take: only joinwestpeek.com takes an ask', v.status === 404);
-    // Both mail channels down: the ask is not kept to sit unseen.
-    resetGiveTakeSchemaMemo();
-    const GT2 = { GIVE_TAKE_DB: fakeD1(), GIVE_TAKE_SIGNING_KEY: 'k'.repeat(43), GIVE_TAKE_TEST_OPEN: true };
-    const down = world({ cloudflare: 'down', resend: 'down', pages: GT2 });
-    const dr = await gtSubmit(down, { body: ask });
-    check('give and take: an ask nobody was told about is not kept', dr.status >= 500 && !(await GT2.GIVE_TAKE_DB.prepare('SELECT id FROM gt_ask').first()));
-    const missing = await gtSubmit(w, { body: { ...ask, ask: '   ' } });
+    const missing = await submit(w, { body: { ...ask, ask: '' } });
     check('give and take: an empty ask is refused', missing.status === 400 && missing.body.error === 'missing_ask');
+    // Five wrong tries lock the code; an old code is refused.
+    const lc = await codeFor(GT, 'lock@example.test');
+    let lastErr = '';
+    for (let i = 0; i < 5; i += 1) lastErr = (await submit(w, { body: { ...ask, email: 'lock@example.test', email_code: lc === '111111' ? '222222' : '111111' } })).body.error;
+    const afterLock = await submit(w, { body: { ...ask, email: 'lock@example.test', email_code: lc } });
+    check('give and take code: five wrong tries lock the code, even the right one after', lastErr === 'code_locked' && afterLock.body.error === 'code_locked', `${lastErr} ${afterLock.body.error}`);
+    const ec = await codeFor(GT, 'late@example.test');
+    await GT.GIVE_TAKE_DB.prepare("UPDATE gt_email_code SET expires_at = ? WHERE email = 'late@example.test'").bind(Date.now() - 1000).run();
+    check('give and take code: a code older than 15 minutes is refused', (await submit(w, { body: { ...ask, email: 'late@example.test', email_code: ec } })).body.error === 'code_expired');
+  }
 
-    // The 6-digit email code (Scooter, 28 Nov 2026: "Verified email: yes, by a 6-digit email code.
-    // Use it for Give and Take and the newsletter box").
-    {
-      resetGiveTakeSchemaMemo();
-      const C = { GIVE_TAKE_DB: fakeD1(), GIVE_TAKE_SIGNING_KEY: 'k'.repeat(43), GIVE_TAKE_TEST_OPEN: true };
-      const cw = world({ pages: C });
-      const codeReq = async (email, { host = 'joinwestpeek.com', origin, env, ip = '198.51.100.7' } = {}) => {
-        const real = globalThis.fetch; globalThis.fetch = cw.fetchStub;
-        try {
-          const r = await gtCode.onRequestPost({ request: new Request(`https://${host}/api/give-take/code`, { method: 'POST', headers: { origin: origin || `https://${host}`, 'content-type': 'application/json', 'cf-connecting-ip': ip }, body: JSON.stringify({ email }) }), env: env || cw.pagesEnv });
-          return { status: r.status, body: await r.json() };
-        } finally { globalThis.fetch = real; }
-      };
-      const lastCode = (to) => /Your code is (\d{6})/.exec([...cw.sent.resend].reverse().find((m) => m.to[0] === to && /Your West Peek code/.test(m.subject))?.text || '')?.[1];
-      const r1 = await codeReq('coder@example.test');
-      const c1 = lastCode('coder@example.test');
-      check('give and take code: a 6-digit code is emailed to the address typed, and only there', r1.status === 200 && /^\d{6}$/.test(c1 || '') && cw.sent.resend.every((m) => m.to[0] === 'coder@example.test') && !r1.body.test_code, JSON.stringify(r1.body));
-      const kept = await C.GIVE_TAKE_DB.prepare('SELECT code_hash FROM gt_email_code').first();
-      check('give and take code: only a hash is stored', kept && !String(kept.code_hash).includes(c1));
-      const cross = await codeReq('coder@example.test', { origin: 'https://evil.example' });
-      check('give and take code: a cross-site request is refused', cross.status === 403);
-      const bad = await codeReq('a@b, c@d');
-      check('give and take code: a list or a bad address is refused', bad.status === 400 && bad.body.error === 'invalid_email');
-      await codeReq('coder@example.test'); await codeReq('coder@example.test');
-      const fourth = await codeReq('coder@example.test');
-      check('give and take code: at most 3 codes an hour per address (nobody floods an inbox through us)', fourth.status === 429 && fourth.body.error === 'code_rate_limited', JSON.stringify(fourth.body));
-      const testKeys = { TURNSTILE_SITE_KEY: '1x00000000000000000000AA', TURNSTILE_SECRET_KEY: '1x0000000000000000000000000000000AA' };
-      const onPreview = await codeReq('preview@example.test', { host: 'work-x.west-peek-community.pages.dev', env: { ...cw.pagesEnv, ...testKeys, GIVE_TAKE_PREVIEW_LINKS: 'on' } });
-      const onAlias = await codeReq('alias@example.test', { host: 'west-peek-community.pages.dev', env: { ...cw.pagesEnv, ...testKeys, GIVE_TAKE_PREVIEW_LINKS: 'on' } });
-      check('give and take code: only a branch preview returns the code to the browser (first-run), never the live site', /^\d{6}$/.test(onPreview.body.test_code || '') && onAlias.status === 200 && !onAlias.body.test_code, JSON.stringify([onPreview.body, onAlias.body]));
-      const mailDown = world({ resend: 'down', pages: C });
-      const realF = globalThis.fetch; globalThis.fetch = mailDown.fetchStub;
-      const md = await gtCode.onRequestPost({ request: new Request('https://joinwestpeek.com/api/give-take/code', { method: 'POST', headers: { origin: 'https://joinwestpeek.com', 'content-type': 'application/json' }, body: JSON.stringify({ email: 'nomail@example.test' }) }), env: mailDown.pagesEnv });
-      globalThis.fetch = realF;
-      check('give and take code: a code that could not be emailed is refused and not kept', md.status === 503 && !(await C.GIVE_TAKE_DB.prepare("SELECT id FROM gt_email_code WHERE email = 'nomail@example.test'").first()));
-      const askBody = { lead_type: 'give_and_take_ask', site: 'community', name: 'Coder Person', email: 'coder@example.test', ask: 'Coded ask.' };
-      const none = await submit(cw, { body: askBody });
-      const wrongCode = await submit(cw, { body: { ...askBody, email_code: c1 === '000000' ? '111111' : '000000' } });
-      check('give and take code: an ask with no code or a wrong code is refused, nothing saved or emailed to Scooter', none.status === 400 && none.body.error === 'code_missing' && wrongCode.body.error === 'code_wrong' && !(await C.GIVE_TAKE_DB.prepare('SELECT id FROM gt_ask').first()) && ![...cw.sent.cloudflare, ...cw.sent.resend].some((m) => /Give and Take: a new ask/.test(m.subject)));
-      const theirs = await submit(cw, { body: { ...askBody, email: 'someone@example.test', email_code: c1 } });
-      check("give and take code: one address's code does not work for another", theirs.body.error === 'code_not_sent');
-      const newest = lastCode('coder@example.test');
-      const good = await submit(cw, { body: { ...askBody, email_code: newest } });
-      const again = await submit(cw, { body: { ...askBody, ask: 'Second coded ask.', email_code: newest } });
-      const row = await C.GIVE_TAKE_DB.prepare('SELECT email_verified_at, newsletter_at FROM gt_ask').first();
-      check('give and take code: the right code saves the ask with the confirmed time, and works once', good.status === 200 && Number(row?.email_verified_at) > 0 && again.body.error === 'code_not_sent', JSON.stringify([good.body, again.body]));
-      check('give and take newsletter: unticked, nobody reaches the network list', cw.sheet.length === 0 && row.newsletter_at === null && good.body.sheet === 'not_applicable');
-      await C.GIVE_TAKE_DB.prepare("DELETE FROM gt_email_code WHERE email = 'lock@example.test'").run();
-      const lc = await issueCode(cw.pagesEnv, 'lock@example.test', '');
-      let lastErr = '';
-      for (let i = 0; i < 5; i++) lastErr = (await submit(cw, { body: { ...askBody, email: 'lock@example.test', email_code: lc.code === '000000' ? '111111' : '000000' } })).body.error;
-      const afterLock = await submit(cw, { body: { ...askBody, email: 'lock@example.test', email_code: lc.code } });
-      check('give and take code: five wrong tries lock the code, even the right one after', lastErr === 'code_locked' && afterLock.body.error === 'code_locked', `${lastErr} ${afterLock.body.error}`);
-      const ec = await issueCode(cw.pagesEnv, 'late@example.test', '', Date.now() - 16 * 60 * 1000);
-      const late = await submit(cw, { body: { ...askBody, email: 'late@example.test', email_code: ec.code } });
-      check('give and take code: a code older than 15 minutes is refused', late.body.error === 'code_expired');
-      // The newsletter box, ticked: name and email only reach the network list, after Scooter's email went.
-      await C.GIVE_TAKE_DB.prepare("DELETE FROM gt_email_code WHERE email = 'news@example.test'").run();
-      const nc = await issueCode(cw.pagesEnv, 'news@example.test', '');
-      const nr = await submit(cw, { body: { ...askBody, email: 'news@example.test', ask: 'A newsletter ask with a secret detail.', newsletter: 'yes', email_code: nc.code } });
-      const srow = cw.sheet[0] || {};
-      check('give and take newsletter: ticked, the name and email (never the ask) reach the network list', nr.status === 200 && nr.body.sheet === 'ok' && cw.sheet.length === 1 && srow.email === 'news@example.test' && srow.form === 'give_and_take_newsletter' && !JSON.stringify(srow).includes('secret detail') && !('email_code' in srow), JSON.stringify(srow));
-      const nm = [...cw.sent.cloudflare, ...cw.sent.resend].filter((m) => /Give and Take: a new ask/.test(m.subject)).map((m) => String(m.text || ''));
-      check("give and take newsletter: Scooter's email says whether the box was ticked and the email confirmed", /added to the network list/.test(nm.at(-1) || '') && /NOT added to the network list/.test(nm[0] || '') && /Email confirmed with a 6-digit code/.test(nm.at(-1) || ''));
-      const label = readFileSync('sites/community/give-and-take.html', 'utf8');
-      const boxes = [...label.matchAll(/<input[^>]*name="newsletter"[^>]*>/g)].map((m) => m[0]);
-      check('give and take newsletter: the box is separate, unchecked and carries his words', boxes.length === 2 && boxes.every((b) => !/checked|required/.test(b)) && label.split(NEWSLETTER_LABEL).length === 3);
-    }
-    // "Mark introduced", retention and the export (Scooter, 28 Nov 2026).
-    {
-      resetGiveTakeSchemaMemo(); resetGiveTakePurgeMemo();
-      const R = { GIVE_TAKE_DB: fakeD1(), GIVE_TAKE_SIGNING_KEY: 'k'.repeat(43), GIVE_TAKE_TEST_OPEN: true };
-      const rw = world({ pages: R });
-      const mk = async (email, text) => {
-        await R.GIVE_TAKE_DB.prepare('DELETE FROM gt_email_code WHERE email = ?').bind(email).run().catch(() => {});
-        const c = await issueCode(rw.pagesEnv, email, '');
-        const r = await submit(rw, { host: 'work-x.west-peek-community.pages.dev', token: 'test-key', env: { ...rw.pagesEnv, TURNSTILE_SITE_KEY: '1x00000000000000000000AA', TURNSTILE_SECRET_KEY: '1x0000000000000000000000000000000AA', GIVE_TAKE_PREVIEW_LINKS: 'on' }, body: { lead_type: 'give_and_take_ask', site: 'community', name: 'R Person', email, ask: text, email_code: c.code } });
-        return r.body.review;
-      };
-      const press = (link) => gtReview.onRequestPost({ request: new Request('https://joinwestpeek.com/api/give-take/review', { method: 'POST', headers: { origin: 'https://joinwestpeek.com', 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ t: new URL(link).searchParams.get('t') }) }), env: rw.pagesEnv });
-      const l1 = await mk('r1@example.test', '=HYPERLINK("http://evil.example","click")');
-      const l2 = await mk('r2@example.test', 'Declined ask.');
-      const l3 = await mk('r3@example.test', 'Still waiting.');
-      await press(l1.approve);
-      const waitIntro = await press(l3.introduce);
-      const intro = await press(l1.introduce);
-      await press(l2.decline);
-      const st = async (t) => (await R.GIVE_TAKE_DB.prepare('SELECT status FROM gt_ask WHERE ask = ?').bind(t).first())?.status;
-      check('give and take: "Mark introduced" takes an approved ask off the board; a waiting ask cannot be marked', intro.status === 200 && (await st('=HYPERLINK("http://evil.example","click")')) === 'introduced' && waitIntro.status === 409 && (await st('Still waiting.')) === 'waiting');
-      const { asks } = await exportRows(R.GIVE_TAKE_DB);
-      const csv = toCsv(asks, EXPORT_ASK_COLUMNS);
-      check('give and take export: every ask with name, email, status and its deletion date', asks.length === 3 && /r1@example\.test/.test(csv) && /kept until introduced/.test(csv) && /,\d{4}-\d\d-\d\d\r\n/.test(csv), csv.slice(0, 300));
-      check('give and take export: a cell that starts with = is defused for spreadsheets', csv.includes(`"'=HYPERLINK(""http://evil.example"",""click"")"`), csv.split('\r\n')[1]);
-      const at = Number((await R.GIVE_TAKE_DB.prepare("SELECT reviewed_at FROM gt_ask WHERE status = 'introduced'").first()).reviewed_at);
-      const yearOn = at + (at - monthsBefore(at));
-      const early = await purgeExpired(R.GIVE_TAKE_DB, yearOn - 3600 * 1000);
-      const late = await purgeExpired(R.GIVE_TAKE_DB, yearOn + 24 * 3600 * 1000);
-      const left = (await R.GIVE_TAKE_DB.prepare('SELECT ask, status FROM gt_ask').all()).results;
-      check('give and take retention: introduced and declined asks are deleted 12 months on, not a day sooner; a waiting ask is kept', early.asks === 0 && late.asks === 2 && left.length === 1 && left[0].status === 'waiting', JSON.stringify({ early, late, left }));
-      // Mutation guard for the gate: the export script reads a local copy end to end.
-      check('give and take: the rehearsal script exists and is in validate', /give-take:rehearse/.test(readFileSync('package.json', 'utf8')));
-    }
-    // Closed: the code endpoint takes nothing either.
-    {
-      const shutEnv = { GIVE_TAKE_DB: fakeD1(), GIVE_TAKE_SIGNING_KEY: 'k'.repeat(43) };
-      const r = await gtCode.onRequestPost({ request: new Request('https://joinwestpeek.com/api/give-take/code', { method: 'POST', headers: { origin: 'https://joinwestpeek.com', 'content-type': 'application/json' }, body: JSON.stringify({ email: 'x@example.test' }) }), env: shutEnv });
-      const t = await shutEnv.GIVE_TAKE_DB.prepare("SELECT name FROM sqlite_master WHERE name = 'gt_email_code'").first();
-      check('give and take closed: no code is sent or stored', r.status === 410 && !t);
-    }
-
-    // The migration files are the same statements the code applies.
+  // ---- migrations mirror (the code store's schema, additive only)
+  {
     const fileSql = readdirSync('migrations/give-take').sort().map((f) => readFileSync(`migrations/give-take/${f}`, 'utf8').split('\n').filter((l) => !l.startsWith('--')).join('\n')).join('\n');
     const norm = (x) => x.replace(/\s+/g, ' ').replace(/;\s*/g, ';').trim();
-    check('give and take: migrations/ and MIGRATIONS match', norm(fileSql) === norm(GT_MIGRATIONS.flatMap((m) => m.sql).map((q) => `${q};`).join('\n')), norm(fileSql).slice(0, 120));
+    check('email code store: migrations/ and MIGRATIONS match', norm(fileSql) === norm(GT_MIGRATIONS.flatMap((m) => m.sql).map((q) => `${q};`).join('\n')), norm(fileSql).slice(0, 120));
+  }
 
-    // CLOSED for the first launch (Scooter, 28 Nov 2026: "Nothing should collect names, emails or
-    // asks yet, and nothing should be added to any list"). The shipped switch is closed; an ask or an
-    // offer is refused 410 before the bot check, with no email, no sheet row and no store write, even
-    // on a deployment whose store is set up. A Pages variable (always a string) cannot open it.
-    check('give and take: the shipped switch is closed for the first launch', GT_OPEN === false);
-    resetGiveTakeSchemaMemo();
+  // ---- Give and Take CLOSED (the shipped switch; Scooter, 28 Nov 2026: "Give and Take stays on
+  // "Opening soon" until ... Then I'll tell you to open it."). Refused 410 before anything is
+  // checked, counted, sent or kept; a Pages variable (always a string) cannot open it.
+  {
+    check('give and take: the shipped switch is closed', GT_OPEN === false);
+    const ask = { lead_type: 'give_and_take_ask', site: 'community', name: 'Asker Person', email: 'asker@example.test', ask: 'Closed check.' };
     for (const [label, flag] of [['the shipped switch', undefined], ['a Pages variable "true"', 'true'], ['a Pages variable "on"', 'on']]) {
-      const GT3 = { GIVE_TAKE_DB: fakeD1(), GIVE_TAKE_SIGNING_KEY: 'k'.repeat(43), ...(flag === undefined ? {} : { GIVE_TAKE_TEST_OPEN: flag }) };
-      const shut = world({ pages: GT3 });
+      const shut = world({ pages: store(flag === undefined ? {} : { GIVE_TAKE_TEST_OPEN: flag }) });
       const ca = await submit(shut, { body: ask });
-      const co = await submit(shut, { body: { lead_type: 'give_and_take_offer', site: 'community', ask_id: 'AAAAAAAAAAAAAAAA', name: 'Giver Person', email: 'giver@example.test', offer: 'I can help.', share_consent: 'yes' } });
-      const stored = await GT3.GIVE_TAKE_DB.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE 'gt_%'").first().catch(() => null);
-      const sentAny = [...shut.sent.cloudflare, ...shut.sent.resend].length;
-      check(`give and take closed (${label}): an ask and an offer are refused, nothing emailed, listed or stored`,
-        ca.status === 410 && ca.body.error === 'give_take_closed' && co.status === 410 && co.body.error === 'give_take_closed' && sentAny === 0 && shut.sheet.length === 0 && !stored,
-        JSON.stringify({ ca: ca.body, co: co.body, sentAny, sheet: shut.sheet.length, stored }));
+      const co = await submit(shut, { body: { lead_type: 'give_and_take_offer', site: 'community', ask_id: 'gt000001', name: 'Giver Person', email: 'giver@example.test', offer: 'I can help.', share_consent: 'yes' } });
+      check(`give and take closed (${label}): an ask and an offer are refused, nothing emailed, listed or sent to Network OS`,
+        ca.status === 410 && ca.body.error === 'give_take_closed' && co.status === 410 && allMail(shut).length === 0 && shut.sheet.length === 0 && shut.nos.calls.length === 0,
+        JSON.stringify({ ca: ca.body, co: co.body, calls: shut.nos.calls.length }));
     }
-    // Closing Give and Take closes only Give and Take: the Join form still goes through.
+    const shut = world();
+    const j = await submit(shut, { body: { lead_type: 'community_join', site: 'community', name: 'Join Person', email: 'join@example.test' } });
+    check('give and take closed: other community forms still deliver to contacts as before', j.status === 200 && j.body.ok === true && shut.sheet.length === 1, JSON.stringify(j.body));
+  }
+
+  // ---- forms made in Network OS
+  {
+    const FORM = {
+      slug: 'founder-check-in', status: 'open', kind: 'standard', updated_at: '2026-11-28T12:00:00Z', title: 'Founder check-in', intro: 'Two minutes.',
+      questions: [
+        { id: 'company', type: 'short', label: 'Company', required: true },
+        { id: 'stage', type: 'choice', label: 'Stage', required: true, options: ['Idea', 'Revenue'] },
+        { id: 'needs', type: 'checkboxes', label: 'What would help?', required: false, options: ['Intros', 'Feedback', 'Events'] },
+        { id: 'work_email', type: 'email', label: 'Work email', required: false },
+        { id: 'note', type: 'long', label: 'Anything else?', required: false }
+      ]
+    };
+    // The record is read strictly: anything this site cannot draw is refused whole.
+    const bads = [
+      ['an unknown question type', { ...FORM, questions: [{ id: 'x', type: 'file', label: 'X' }] }],
+      ['a reserved id', { ...FORM, questions: [{ id: 'email', type: 'short', label: 'X' }] }],
+      ['two questions with one id', { ...FORM, questions: [{ id: 'a', type: 'short', label: 'A' }, { id: 'a', type: 'short', label: 'B' }] }],
+      ['a choice with no options', { ...FORM, questions: [{ id: 'a', type: 'choice', label: 'A', options: [] }] }],
+      ['no questions', { ...FORM, questions: [] }],
+      ['a bad slug', { ...FORM, slug: '../admin' }],
+      ['an unknown status', { ...FORM, status: 'draft' }]
+    ];
+    for (const [label, f] of bads) check(`forms: a record with ${label} is refused, not guessed`, Boolean(normalizeForm(f).error), JSON.stringify(normalizeForm(f)));
+    const nf = normalizeForm(FORM).form;
+    const html = renderForm(nf);
+    const box = html.match(/<input[^>]*name="newsletter"[^>]*>/g) || [];
+    check('forms: every form carries ONE newsletter box, unticked, optional, in his words', box.length === 1 && !/\bchecked\b|\brequired\b/.test(box[0]) && html.includes(NEWSLETTER_LABEL) && html.split(NEWSLETTER_LABEL).length === 2, box.join(' '));
+    check('forms: the drawn form posts to /api/lead with the bot check, its slug and the OS-inbox fallback', /data-westpeek-form data-bot-check="turnstile" action="\/api\/lead"/.test(html) && /name="lead_type" value="site_form"/.test(html) && /name="form_slug" value="founder-check-in"/.test(html) && /data-fallback-email="os@joinwestpeek.com"/.test(html));
+    check('forms: each question type is drawn (text, choice radios, checkboxes, email, long)', /name="q_company"[^>]*required/.test(html) && (html.match(/type="radio" [^>]*name="q_stage"/g) || []).length === 2 && (html.match(/type="checkbox" [^>]*name="q_needs"/g) || []).length === 3 && /name="q_work_email" type="email"/.test(html) && /<textarea[^>]*name="q_note"/.test(html));
+    const evil = renderForm(normalizeForm({ ...FORM, title: '<script>alert(1)</script>', questions: [{ id: 'a', type: 'choice', label: '<img src=x onerror=1>', options: ['"><b>x'] }] }).form);
+    check('forms: titles, labels and options are escaped', !/<script>|<img src=x|"><b>/.test(evil));
+    const closedHtml = renderForm({ ...nf, status: 'closed' });
+    check('forms: a closed form draws no fields and says it is closed', !/<form|name="email"/.test(closedHtml) && /This form is closed/.test(closedHtml));
+    const sample = renderForm(sampleForm(), { sample: true });
+    check('forms: the preview sample is labelled and its button cannot send', /Preview only: a sample form/.test(sample) && /<button type="submit"[^>]*disabled/.test(sample));
+    const ra = readAnswers(nf, { q_company: 'Acme', q_stage: 'Idea', q_needs: ['Intros', 'Events'], q_extra: 'forged', q_note: '' });
+    check('forms: answers come back in the form order, checkboxes as a list, unknown fields dropped', !ra.error && ra.answers.map((x) => x.id).join() === 'company,stage,needs,work_email,note' && ra.answers[2].value.join() === 'Intros,Events' && !JSON.stringify(ra).includes('forged'), JSON.stringify(ra));
+
+    const fw = world();
+    fw.nos.forms[FORM.slug] = FORM;
+    const body = { lead_type: 'site_form', site: 'community', form_slug: FORM.slug, form_updated_at: FORM.updated_at, name: 'Form Person', email: 'former@example.test', q_company: 'Acme', q_stage: 'Revenue', q_needs: ['Intros', 'Feedback'], q_note: 'Hello' };
+    const ok = await submit(fw, { body });
+    const resp = fw.nos.responses[0] || {};
+    check('forms: an answer set is kept in Network OS (form_responses + review queue) with every question, in order', ok.status === 200 && ok.body.form === 'saved' && ok.body.kept === 'network_os' && resp.form_slug === FORM.slug && resp.answers?.length === 5 && resp.answers[0].label === 'Company' && resp.answers[2].value.join() === 'Intros,Feedback' && resp.newsletter === 'no' && resp.email === 'former@example.test', JSON.stringify([ok.body, resp]));
+    check('forms: answers never write the contacts tab directly (review first)', fw.sheet.length === 0 && ok.body.sheet === 'not_applicable');
+    const fm = allMail(fw).find((m) => /Form answers: Founder check-in/.test(m.subject));
+    check("forms: Scooter's email lists each question and answer, and says they are in the review queue", Boolean(fm) && /Company\n  Acme/.test(fm.text) && /What would help\?\n  Intros, Feedback/.test(fm.text) && /review queue/.test(fm.text) && /Email: former@example\.test/.test(fm.text), fm ? fm.text.slice(0, 300) : 'no mail');
+    const forged = await submit(fw, { body: { ...body, q_stage: 'Unicorn' } });
+    const miss = await submit(fw, { body: { ...body, q_company: '' } });
+    check('forms: a choice not on the list, or a missing required answer, is refused and nothing kept', forged.status === 400 && forged.body.error === 'invalid_answer' && forged.body.question === 'stage' && miss.status === 400 && miss.body.error === 'missing_answer' && fw.nos.responses.length === 1, JSON.stringify([forged.body, miss.body]));
+    const nf404 = await submit(fw, { body: { ...body, form_slug: 'no-such-form' } });
+    check('forms: an unpublished form is refused 404', nf404.status === 404 && nf404.body.error === 'form_not_found');
+    const smp = await submit(fw, { body: { ...body, form_slug: 'preview-sample' } });
+    check('forms: the preview sample never sends', smp.status === 400 && smp.body.error === 'sample_form' && fw.nos.responses.length === 1);
+    fw.nos.forms[FORM.slug] = { ...FORM, status: 'closed' };
+    const mailsBefore = allMail(fw).length;
+    const cl = await submit(fw, { body });
+    check('forms: a closed form takes nothing in (410), and its earlier answers stay', cl.status === 410 && cl.body.error === 'form_closed' && fw.nos.responses.length === 1 && allMail(fw).length === mailsBefore);
+    fw.nos.forms[FORM.slug] = FORM;
+    fw.nos.down = true;
+    const dn = await submit(fw, { body });
+    fw.nos.down = false;
+    check('forms: Network OS down means refused 503 in plain words, nothing emailed', dn.status === 503 && dn.body.error === 'forms_unavailable' && allMail(fw).length === mailsBefore);
+    const vent = await submit(fw, { host: 'westpeek.ventures', body });
+    check('forms: only joinwestpeek.com serves Network OS forms', vent.status === 404);
+    // The newsletter box: unticked needs no code; ticked needs the code, and the consent travels with the answers.
+    const CS = store();
+    const nw = world({ pages: CS });
+    nw.nos.forms[FORM.slug] = FORM;
+    const tickedNoCode = await submit(nw, { body: { ...body, newsletter: 'yes' } });
+    check('forms newsletter: ticked without the email code is refused, nothing kept', tickedNoCode.status === 400 && tickedNoCode.body.error === 'code_missing' && nw.nos.responses.length === 0);
+    const fc = await codeFor(CS, 'former@example.test');
+    const ticked = await submit(nw, { body: { ...body, newsletter: 'yes', email_code: fc } });
+    check('forms newsletter: ticked with the code, the consent and the confirmed time travel with the answers', ticked.status === 200 && nw.nos.responses[0]?.newsletter === 'yes' && /^\d{4}-/.test(nw.nos.responses[0]?.email_confirmed_at || ''), JSON.stringify(ticked.body));
+    const noStore = world();
+    noStore.nos.forms[FORM.slug] = FORM;
+    const unticked = await submit(noStore, { body: { ...body } });
+    check('forms newsletter: unticked, no code is asked for and no code store is needed', unticked.status === 200 && noStore.nos.responses.length === 1, JSON.stringify(unticked.body));
+    // Multipart, the way the browser sends it: two ticked boxes arrive as two values of one name.
     {
-      const shut = world();
-      const j = await submit(shut, { body: { lead_type: 'community_join', site: 'community', name: 'Join Person', email: 'join@example.test' } });
-      check('give and take closed: other community forms still deliver', j.status === 200 && j.body.ok === true, JSON.stringify(j.body));
+      const real = globalThis.fetch;
+      globalThis.fetch = fw.fetchStub;
+      fw.setHost('joinwestpeek.com');
+      try {
+        const fd = new FormData();
+        for (const [k, val] of Object.entries({ ...body, q_needs: undefined, 'cf-turnstile-response': 'pass' })) if (val !== undefined) fd.append(k, val);
+        fd.append('q_needs', 'Intros'); fd.append('q_needs', 'Events');
+        const res = await lead.onRequestPost({ request: new Request('https://joinwestpeek.com/api/lead', { method: 'POST', headers: { origin: 'https://joinwestpeek.com', 'cf-connecting-ip': '203.0.113.201' }, body: fd }), env: fw.pagesEnv, waitUntil: () => {} });
+        check('forms: two ticked boxes sent as a browser form both arrive', res.status === 200 && fw.nos.responses.at(-1).answers[2].value.join() === 'Intros,Events', JSON.stringify(fw.nos.responses.at(-1)?.answers?.[2]));
+      } finally { globalThis.fetch = real; }
     }
+
+    // The page: /f/<slug> and /update, drawn into the built shell.
+    const shell = readFileSync('dist/community/form-page.html', 'utf8');
+    const assets = { fetch: async (u) => { const p = new URL(typeof u === 'string' ? u : u.url).pathname.replace(/\.html$/, ''); if (p === '/form-page') return new Response(shell, { headers: { 'content-type': 'text/html' } }); if (p === '/update') return new Response('<html>BUILT UPDATE PAGE</html>', { headers: { 'content-type': 'text/html' } }); return new Response('nf', { status: 404 }); } };
+    const page = async (wd, path, host = 'joinwestpeek.com', route = formRoute) => {
+      const real = globalThis.fetch; globalThis.fetch = wd.fetchStub;
+      try { const r = await route.onRequestGet({ request: new Request(`https://${host}${path}`), env: { ...wd.pagesEnv, ASSETS: assets }, params: { slug: path.split('/').pop() } }); return { status: r.status, text: await r.text(), robots: r.headers.get('x-robots-tag') }; } finally { globalThis.fetch = real; }
+    };
+    const pg = await page(fw, '/f/founder-check-in');
+    check('forms page: a published form is drawn in the community page (nav, footer privacy link, GA4), noindex', pg.status === 200 && /<title>Founder check-in \| West Peek<\/title>/.test(pg.text) && /name="q_company"/.test(pg.text) && /href="\/privacy"/.test(pg.text) && /googletagmanager\.com\/gtag\/js\?id=G-X0CDKY3DXT/.test(pg.text) && pg.robots === 'noindex' && !/Loading the form/.test(pg.text), pg.text.slice(0, 200));
+    fw.nos.forms[FORM.slug] = { ...FORM, status: 'closed' };
+    const pc = await page(fw, '/f/founder-check-in');
+    check('forms page: a closed form says so and draws no fields', pc.status === 200 && /This form is closed/.test(pc.text) && !/name="q_company"/.test(pc.text));
+    fw.nos.forms[FORM.slug] = FORM;
+    const p404 = await page(fw, '/f/nothing-here');
+    check('forms page: an unknown form is a 404 in plain words', p404.status === 404 && /We can't find that form/.test(p404.text));
+    fw.nos.down = true;
+    const pdn = await page(fw, '/f/founder-check-in');
+    fw.nos.down = false;
+    check('forms page: Network OS down is a 503 that says what to do', pdn.status === 503 && /can't load right now/.test(pdn.text) && /os@joinwestpeek\.com/.test(pdn.text));
+    const psPrev = await page(fw, '/f/preview-sample', 'work-x.west-peek-community.pages.dev');
+    const psProd = await page(fw, '/f/preview-sample');
+    check('forms page: the labelled sample shows on a preview only, never on joinwestpeek.com', psPrev.status === 200 && /Preview only: a sample form/.test(psPrev.text) && psProd.status === 404);
+    const upNone = await page(fw, '/update', 'joinwestpeek.com', updateRoute);
+    fw.nos.update = { ...FORM, slug: 'update-q1-2027', kind: 'update', title: 'The Update, Q1 2027' };
+    const upOpen = await page(fw, '/update', 'joinwestpeek.com', updateRoute);
+    check('forms page: /update serves the open Update form made in Network OS, else the built page as before', /BUILT UPDATE PAGE/.test(upNone.text) && upOpen.status === 200 && /The Update, Q1 2027/.test(upOpen.text) && /name="form_slug" value="update-q1-2027"/.test(upOpen.text), upOpen.text.slice(0, 200));
+    void pageFor;
   }
 } finally {
   console.error = quiet;

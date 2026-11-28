@@ -169,56 +169,72 @@ where is declared in `shared/forms-register.json` and enforced by rule FORM-10.
 - **Workshops feed** (`functions/api/workshops.js`): the Luma calendar ICS, 15-minute cache; each
   upcoming event carries `title`, `start`, `end`, `url`; an event stays listed until it ENDS. None, or
   the feed unreadable: the tile says "Coming soon" with the Luma calendar link.
-- **Give and Take is CLOSED for the first launch** (Scooter, 28 Nov 2026: "keep Give and Take
-  submissions closed. Below the description, show 'Opening soon' and no form. Nothing should collect
-  names, emails or asks yet, and nothing should be added to any list ... keep the form built behind
-  it"). ONE switch: `GIVE_TAKE_OPEN` in `functions/_lib/give-take.mjs` (false). The source pages keep
+- **Give and Take is CLOSED until Scooter opens it** (Scooter, 28 Nov 2026: "Give and Take stays on
+  "Opening soon" until the review queue, saving, email code, export, privacy words and consent box all
+  work in a test with fake entries, and I've seen the privacy words. Then I'll tell you to open it.").
+  ONE switch: `GIVE_TAKE_OPEN` in `functions/_lib/give-take.mjs` (false). The source pages keep
   the ask box, board and offer form between `<!--GT:open-->` / `<!--/GT:open-->` and "Opening soon"
   between `<!--GT:closed-->` / `<!--/GT:closed-->`; `scripts/build.mjs` keeps one block and fails a
   closed build that still carries a form. `lead.js` refuses an ask or offer 410 `give_take_closed`
-  before the bot check, any count, email, sheet or store write. Only code opens it (the tests'
-  `GIVE_TAKE_TEST_OPEN` must be the boolean `true`, which no Pages variable can be). **To open it**
-  (only on Scooter's words, after he decides retention, deletion and the verified-email step): set
-  `GIVE_TAKE_OPEN = true` in a PR, `give-take:setup -- --env preview --branch <branch>`, first-run on
-  the preview (the full TEST ask flow), then `give-take:setup -- --env production` BEFORE the merge.
-  Guards: `test:lead` (closed cases), `validate:community-site`, `first-run`.
-- **Give and Take, when open** (Scooter, 27 Nov 2026; `functions/_lib/give-take.mjs`, `/give-and-take`, the
-  homepage tile): asks and offers post to `/api/lead` (`give_and_take_ask` / `give_and_take_offer`)
-  with every gate the other forms have, and are kept in their own D1 per environment
-  (`west-peek-community-give-take-<env>`, binding `GIVE_TAKE_DB`; review links signed with
-  `GIVE_TAKE_SIGNING_KEY`), both set by `npm run give-take:setup`. **Never the network list** (his
-  words: "Submitting a Give and Take ask should not add anyone to the network list"):
-  `NEVER_SHEET_FORMS` in `lead.js`, registered `own_store`. The ONE way onto the list is the separate,
-  unchecked newsletter box, his words exactly: "Send me West Peek news and event invites (optional)."
-  Ticked, the name and email only (never the ask or offer) go to the network list as form
-  `give_and_take_newsletter`, after Scooter's email has gone. **Every ask and offer needs the 6-digit
-  email code** (Scooter, 28 Nov 2026: "Verified email: yes, by a 6-digit email code"):
-  `/api/give-take/code` emails it through the existing Resend key (nothing new or paid), keeps only an
-  HMAC of it, 15 minutes, works once, newest code only, 5 wrong tries lock it, at most 3 an hour per
-  address / 10 per connection / 300 a day site-wide; closed → 410 like the forms. A branch preview
-  (the same `mayReturnReviewLinks` test) returns it as `test_code` so first-run can type it.
-  An ask is saved `waiting`; Scooter's email carries signed Approve /
-  Decline / Take down / Mark introduced links, each opening a one-button confirmation (a mail scanner
-  changes nothing); the offer email carries Mark introduced too (takes the ask off the board).
-  **Retention** (Scooter, 28 Nov 2026: "keep 12 months after an ask is introduced, declined or taken
-  down"): `purgeExpired` deletes such an ask, its offers and its log lines 12 calendar months after
-  that action, and email codes after a day; it runs at most hourly on a board read, an ask or a code
-  request. A waiting or approved ask is kept. **Export** (his "let me export the gives and the asks at
-  any time"): `npm run give-take:export -- --env production` writes two private CSVs (names and
-  emails; deliverables `private: true`). **The gate he set** ("the review queue, saving, email code,
-  export, privacy words and consent box all work in a test with fake entries"): `npm run
-  give-take:rehearse` runs every one of those on fake entries through the real handlers (in
-  `validate`, so CI proves it) and writes `give-take-rehearsal.md` plus the sample export.
-  The board (`/api/give-take/board`) returns only approved words, optional kind of help, a public id
-  and a day. Offers need the giver's consent box, are never shown, and are emailed to Scooter, who
-  makes introductions by hand. The privacy page is NOT changed for this until Scooter approves wording.
-  Without the store the forms refuse (503), never half-save. An ask's review links come back in the
-  `/api/lead` response ONLY on a preview deployment (`mayReturnReviewLinks`: the preview
-  environment's `GIVE_TAKE_PREVIEW_LINKS=on`, set by `give-take:setup --env preview`, AND a branch
-  host). Never decided by hostname alone: `west-peek-community.pages.dev` and every
-  `<hash>.west-peek-community.pages.dev` of a production deployment serve the LIVE site, and links
-  there would let a sender approve his own ask. Guards: `npm run test:lead` (G&T cases),
-  `validate:community-site`, FORM-10.
+  before the bot check, any count, email or Network OS call, and `/api/email-code` sends no Give and
+  Take code. Only code opens it (the tests' `GIVE_TAKE_TEST_OPEN` must be the boolean `true`, which no
+  Pages variable can be). **To open it** (only on his words): `GIVE_TAKE_OPEN = true` in a PR, first-run
+  on the preview, `give-take:setup -- --env production` BEFORE the merge (the code store).
+- **Give and Take and Forms are run from Network OS** (Scooter, 28 Nov 2026: "I want to manage
+  everything from Network OS (network.joinwestpeek.com), not a separate tool"). This repo is the
+  public half; `west-peek-network-os` holds the records, the review, the export and the deletion.
+  The contract is `functions/_lib/network-os.mjs`: every call is server to server with the site-form
+  door's own secret and header (`WP_NETWORK_OS_INTAKE_SECRET`, `x-wp-network-os-intake-secret`) on the
+  host of `WP_NETWORK_OS_INTAKE_URL`, so no new variable. Doors: `GET /api/intake/forms/<slug>`,
+  `GET /api/intake/forms/current-update`, `POST /api/intake/form-response`,
+  `POST /api/intake/give-take`, `GET /api/intake/give-take/board`. PR #44's own Give and Take D1 store,
+  its emailed review links, `give-take:export` and `give-take:rehearse` are retired (replaced, not
+  kept beside): review, reviewer, export and the 12-month deletion are Network OS screens.
+  - **Forms** (`functions/_lib/site-forms.mjs`, `functions/f/[slug].js`): a form published in Network
+    OS is drawn at `joinwestpeek.com/f/<slug>` on every request (no-store, no build), in the community
+    look (the built `sites/community/form-page.html` shell, noindex, itself a 404 at `/form-page`).
+    Open: the form; closed: "This form is closed" (answers kept in Network OS); unknown: a plain 404;
+    Network OS down: a plain 503 naming os@joinwestpeek.com. A record this site cannot draw (unknown
+    question type, bad id, no options) is refused whole, never guessed. Question types: short, long,
+    email, choice, checkboxes. Every form is drawn with name, email and the separate, UNTICKED,
+    optional newsletter box in his words, "Send me West Peek news and event invites (optional)."; a
+    form builder cannot drop or pre-tick it. `/update` serves the open Update form from Network OS
+    (`current-update`) and falls back to the built `update.html` exactly as before. A preview host also
+    serves a labelled sample at `/f/preview-sample` whose button cannot send; production never does.
+    Answers post to `/api/lead` as `lead_type=site_form` + `form_slug` with every gate the other forms
+    have; the server re-reads the form from Network OS and refuses a closed form (410), an unpublished
+    one (404), a choice not on the list or a missing required answer (400). Kept answers go to
+    `form-response` (Network OS's `form_responses` tab and Intake Queue), then Scooter's email lists
+    each question and answer. Never the contacts tab directly (`NEVER_SHEET_FORMS`, register
+    `intake_queue`).
+  - **Give and Take, when open** (`functions/_lib/give-take.mjs`, `/give-and-take`): asks and offers
+    post to `/api/lead` (`give_and_take_ask` / `give_and_take_offer`), are kept in Network OS through
+    `POST /api/intake/give-take` as waiting BEFORE Scooter's email (which says to review it in Network
+    OS and carries no action links). Network OS refuses an offer on an ask that is not approved, on
+    one's own ask, or a second from one giver; the visitor is told. The board
+    (`/api/give-take/board`) passes on only `id`, `ask`, `help`, `approved` from Network OS, whatever
+    else it sends (`boardRows`). Offers need the giver's consent box and are never shown;
+    introductions are by hand (his words: "Introductions: by hand for launch. No automatic anonymous
+    relay."). Never the contacts tab directly.
+  - **The 6-digit email code** (`functions/_lib/email-code.mjs`, `/api/email-code`; his words:
+    "Verified email: yes, by a 6-digit email code. Use it for Give and Take and the newsletter box."):
+    every Give and Take ask and offer, and every form answer with the newsletter box ticked, needs the
+    newest code sent to that address. Emailed through the existing mail channels (nothing new or
+    paid); only an HMAC is kept in the small D1 bound as `GIVE_TAKE_DB` with key `GIVE_TAKE_SIGNING_KEY`
+    (names kept from PR #44; set by `give-take:setup`); 15 minutes, works once, newest only, 5 wrong
+    tries lock it, 3 an hour per address / 10 per connection / 300 a day site-wide, deleted after a
+    day. It is spent only once Network OS has kept the record, so a Network OS outage never burns it.
+    No code store on a deployment: a ticked newsletter box is refused 503 with "untick the news box to
+    send without it". A branch preview with `GIVE_TAKE_PREVIEW_LINKS=on` (preview environment only)
+    returns the code as `test_code` so first-run can type it; never `west-peek-community.pages.dev`.
+    The ask/offer tables PR #44's migrations made stay in that schema (additive only) and are unused.
+  - The newsletter consent travels with the record (`newsletter: "yes"`, `email_confirmed_at`); Network
+    OS carries it onto the contact when the reviewer adds the person. The privacy page is NOT changed
+    until Scooter approves the drafted paragraph.
+  Guards: `npm run test:lead` (fake Network OS: forms, Give and Take, the code, the page routes),
+  `validate:forms` (draws forms through the real renderer into the built shell and runs every form
+  rule on them), `validate:community-site` (the newsletter box; executed sheet gate; board fields),
+  `first-run`.
 - **Pitch competition naming** (Scooter, 28 Sep 2026): it is "the pitch competition" or the
   "Sengo pitch competition", never "West Peek pitch competition"; the partner is spelled Sengo (owner, 28 Sep 2026; "Sango" was a misspelling).
   `/pitch` carries one winners heading, not a tag plus an h2.
@@ -544,18 +560,10 @@ Derived by Porter from this repo's `package.json` because the RUNBOOK had no suc
   4. Then `dashboard:status -- --env production`: its `OUTPUT` line is the live answer to "does the live dashboard read and write my tracker, and what is still disconnected" (reads_tracker / writes_tracker / not_connected), and its `email_obfuscation=` reading plus the merged `no-transform` header and `email_off` markers are the live proof for "[email protected]". It is read-only and safe before his approval: BUILD asks for it on production through `needs_runs` (his 19 Nov email asked for this confirmation), so the tracker answer is production's own; `address_readable=after_land` there is the observed proof that the address fix waits only on the merge, and LAND runs it again for `yes`.
 - `dashboard:status` — `node scripts/dashboard_status.mjs --env preview|production`: READ ONLY (SELECT statements only, refused otherwise) against that environment's D1: each connection (connected / broken / not connected), which sheets are named, synced kinds with row counts, whether his tracker is read (Google connected, tracker or Work sheet named, deals synced with rows) and written (count and time of the last saved-and-checked tracker write), and site inquiries kept; on production it also reads the westpeekproductions.com zone's Email Address Obfuscation setting (a GET; the cause of "[email protected]", which the dashboard opts out of with `no-transform` and `email_off` markers). Prints states, counts and times only, never a row, name, sheet title, address or figure; on production it also reads the live `/dashboard` Cache-Control header (no cookie, one GET) and gives `address_readable=yes|after_land|unknown`: `yes` when obfuscation is off or production already serves `no-transform`, `after_land` while production still serves the code before this fix, never `yes` on a missing reading; also reads whether the Google sign-in app's keys are on that environment (`google_app=set|not_set|unknown`: the Pages project's variable NAMES, or a pair pasted on Connections; never a value) and prints `next=`, the steps still between it and "reads and writes your tracker, addresses readable", in order: `land` (production still serves the old code), `set_google_app` (ask `pages_env` for `GOOGLE_OAUTH_CLIENT_ID`/`_SECRET` on `west-peek-productions`), `connect_google` (Scooter presses Connect Google on the live Connections page), `name_tracker_sheet`, `first_tracker_write`, `check_again` (a reading was missing), or `none`; ends with `OUTPUT dashboard:status env=… reads_tracker=… writes_tracker=… connected=… not_connected=… sheets_named=… site_inquiries=… email_obfuscation=… address_readable=… google_app=… next=…`. NAMED STOP (exit 2) on a missing `CLOUDFLARE_API_TOKEN`/`CLOUDFLARE_ACCOUNT_ID`, an unknown env, no database or no owner row. Safe on production at any time (it changes nothing); it answers "does the live dashboard read and write my tracker".
 - `validate:dashboard-privacy` — `node scripts/validate_dashboard_privacy.mjs`
-- `give-take:export` — `node scripts/give_take_export.mjs --env preview|production [--out <dir>]` (or `--db <sqlite file>`):
-  read-only; every ask and every offer as `give-take-asks-<env>-<stamp>.csv` and
-  `give-take-offers-<env>-<stamp>.csv` in `--out` (default `$DELIVERABLES_DIR`). PRIVATE (names and
-  emails): a deliverable with `private: true`, never a public link. A cell starting `= + - @` is
-  prefixed `'`. Prints `GIVE_TAKE_EXPORT OK`. Production on Scooter's ask ("a fresh pull on request").
-- `give-take:rehearse` — `node scripts/give_take_rehearse.mjs [--out <dir>]`: the Give and Take test with
-  fake entries (code, saving, consent box, newsletter box, review queue, board, Mark introduced,
-  export, 12-month deletion), real handlers, stubbed mail and list, nothing leaves the machine. Writes
-  `give-take-rehearsal.md` and the sample export. Prints `GIVE_TAKE_REHEARSAL OK`.
-- `give-take:setup` — `node scripts/give_take_setup.mjs --env preview|production [--branch <git branch>] [--redeploy]`: finds the
+- `give-take:setup` — `node scripts/give_take_setup.mjs --env preview|production [--branch <git branch>] [--redeploy]`: sets up
+  the 6-digit email code's store (Give and Take and the forms' newsletter box). Finds the
   Pages project serving joinwestpeek.com, finds or creates D1 `west-peek-community-give-take-<env>`,
-  applies the additive migrations (`MIGRATIONS` in `functions/_lib/give-take.mjs`, mirrored in
+  applies the additive migrations (`MIGRATIONS` in `functions/_lib/email-code.mjs`, mirrored in
   `migrations/give-take/`), binds `GIVE_TAKE_DB`, adds `GIVE_TAKE_SIGNING_KEY` if absent (never
   printed), sets `GIVE_TAKE_PREVIEW_LINKS=on` on PREVIEW only (and REMOVES it if ever found on
   production), and redeploys that environment's newest deployment when anything changed. Safe to repeat.
@@ -567,10 +575,10 @@ Derived by Porter from this repo's `package.json` because the RUNBOOK had no suc
   On preview always pass `--branch <the PR's branch>`: other branches share the preview environment, and
   without it the redeploy would rebuild whichever branch deployed last.
 - `first-run` — `node scripts/first_run_all.mjs` runs, with the same `--url`, on a community URL
-  `scripts/community_first_run.mjs` (homepage tiles and line, episode order and pages, both feeds, and on a
-  preview a marked-TEST Give and Take ask: saved, not on the board, approved through its signed link,
-  on the board after a reload and on a second device with no name or email, an offer saved and never
-  shown, a second offer refused, then taken down), and (1) `node scripts/dashboard_first_run.mjs --url <preview>` (or `FIRST_RUN_URL`): public pages load clean; signed out shows nothing; on a preview (or `http://localhost:<port>`, which the dashboard treats as a preview), signs in with the sample identity, sees rows on every tab (the Pipeline board: his six columns, days on every card, a See all per column, no add-to-tracker step), moves one deal a stage from its column's See all (confirmed), reloads, sees it on a second device, opens a deal from the Pipeline (tracker form, notes, steps, ← Pipeline) and saves a note that persists on reload and the second device, builds a team directory and a quote whose roles price from it (price, costs and a provisional margin on the second device), checks the proposal and portal carry no role, person, rate or cost, opens Who can see what, signs out and proves that session dead; checks Help asks for no app key by email and that sample mode refuses to save app keys; then the quote tool: saves settings (hourly cost shown on the second device), a rate-list person and a catalog service's components, walks the five-step quote (a clean first step with the eight kinds of work and no money, settings link or warning; a catalog line and an unfinished custom line that reload on the second device still flagged; the price box empty beside the suggestion; a price saved on step 4; the review step showing the client view), and checks the client view shows services, descriptions and the price with no person, rate, cost, margin or flag; then ticks Virtual events while one of its services is already in (its tile shown part-filled, never ticked) and checks every one of its services arrives once, on the second device. Prints `FIRST_RUN OK`.
+  `scripts/community_first_run.mjs` (homepage tiles and line, episode order and pages, both feeds, Give and Take
+  closed: "Opening soon", an ask and an offer refused 410 and no code sent; Forms: an unknown `/f/` slug in plain
+  words, `/form-page` 404, and on a preview the labelled sample with one unticked optional newsletter box, the bot
+  check, the honeypot and forms.js, which never sends), and (1) `node scripts/dashboard_first_run.mjs --url <preview>` (or `FIRST_RUN_URL`): public pages load clean; signed out shows nothing; on a preview (or `http://localhost:<port>`, which the dashboard treats as a preview), signs in with the sample identity, sees rows on every tab (the Pipeline board: his six columns, days on every card, a See all per column, no add-to-tracker step), moves one deal a stage from its column's See all (confirmed), reloads, sees it on a second device, opens a deal from the Pipeline (tracker form, notes, steps, ← Pipeline) and saves a note that persists on reload and the second device, builds a team directory and a quote whose roles price from it (price, costs and a provisional margin on the second device), checks the proposal and portal carry no role, person, rate or cost, opens Who can see what, signs out and proves that session dead; checks Help asks for no app key by email and that sample mode refuses to save app keys; then the quote tool: saves settings (hourly cost shown on the second device), a rate-list person and a catalog service's components, walks the five-step quote (a clean first step with the eight kinds of work and no money, settings link or warning; a catalog line and an unfinished custom line that reload on the second device still flagged; the price box empty beside the suggestion; a price saved on step 4; the review step showing the client view), and checks the client view shows services, descriptions and the price with no person, rate, cost, margin or flag; then ticks Virtual events while one of its services is already in (its tile shown part-filled, never ticked) and checks every one of its services arrives once, on the second device. Prints `FIRST_RUN OK`.
 - `live-links` — `node scripts/live_links.mjs [--url https://<host> …]` (no `--url` = the three production hosts): fetches each site's home and /privacy (Productions also /work, /what-we-do, /about, /get-in-touch) and fails on a non-200, not exactly one GA4 tag with that site's ID, another site's ID, Clarity or any other tracker, and on Productions a favicon other than the WP mark, a link preview other than the "We make people care" card, or the old preview/client-permission line. Prints each link and `LIVE_LINKS OK <n> links`. LAND runs it with no `--url` after the deploy; its lines are the live links sent to Scooter (19 Nov 2026: "Please reply with the live links once complete").
 - `dashboard:owners` — `node scripts/dashboard_owners.mjs --env preview|production --file <owners JSON outside the repo> [--url https://<site>] [--send]`: writes the owner row (`{"owners":[{"id","name","email"}]}`, Scooter alone) into that environment's D1; an unchanged email keeps his password and sessions; `--send` presses that site's "Forgot it?" for an owner with no password and no unused code. Prints ids and counts only.
   (2) `node scripts/first_run_privacy.mjs --url <preview>`: loads `/privacy` and every sitemap page plus the 404 on each preview given; fails on a missing footer link, an unnamed tool, a missing contact or date, a placeholder or a bad status; then runs `scripts/first_run.mjs` (the GA4 first-run) on the same previews; prints `FIRST_RUN OK` only when both pass.

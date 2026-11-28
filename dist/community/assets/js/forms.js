@@ -319,6 +319,13 @@
     if (code === 'code_expired' || code === 'code_not_sent') return 'That code has expired or was already used, so nothing was sent yet. Press "Email me a new code".';
     if (code === 'code_locked') return 'Too many wrong tries for that code, so nothing was sent. Press "Email me a new code".';
     if (code === 'give_take_closed') return 'Give and Take is opening soon, so nothing was sent or kept.';
+    // Forms made in Network OS (28 Nov 2026).
+    if (code === 'missing_answer') return 'Answer every question not marked optional, so nothing was sent yet.';
+    if (code === 'invalid_answer') return 'One answer does not fit its question (pick from the list given), so nothing was sent yet.';
+    if (code === 'answer_too_long') return 'One answer is too long, so nothing was sent yet. Shorten it and send again.';
+    if (code === 'form_closed') return 'This form has closed, so nothing was sent.';
+    if (code === 'form_not_found') return 'This form is no longer published, so nothing was sent.';
+    if (code === 'code_unavailable') return 'We could not confirm your email just now, so nothing was sent. Untick the news box to send without it, or try again in a few minutes.';
     return 'We could not send that just now.';
   }
 

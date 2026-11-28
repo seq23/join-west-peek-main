@@ -20,7 +20,7 @@
  * Prints one line `GIVE_TAKE_SETUP OK env=<env> …` on success.
  */
 import { webcrypto as crypto } from 'node:crypto';
-import { MIGRATIONS } from '../functions/_lib/give-take.mjs';
+import { MIGRATIONS } from '../functions/_lib/email-code.mjs';
 
 const HOST = 'joinwestpeek.com';
 const arg = (n) => { const i = process.argv.indexOf(`--${n}`); return i > -1 ? process.argv[i + 1] : undefined; };

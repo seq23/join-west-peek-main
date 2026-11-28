@@ -12,11 +12,15 @@
  * 4. Give and Take. CLOSED for the first launch (Scooter, 28 Nov 2026; GIVE_TAKE_OPEN in
  *    functions/_lib/give-take.mjs): the tile and /give-and-take say "Opening soon" with his
  *    description and carry no form, field or board, and /api/lead refuses an ask and an offer 410
- *    give_take_closed (nothing sent or kept). When the switch is OPEN, end to end, with a marked TEST ask (a preview only; refused on any other host):
- *    submit → saved as waiting and NOT on the board → the signed Approve link shows a button and
- *    changes nothing on GET → pressing it puts the ask on the board → the board, read again as a
- *    second device, shows the words with no name or email → an offer is saved → the board still
- *    shows no offer, name or email → Take down clears the TEST ask off the board again.
+ *    give_take_closed and no Give and Take email code is sent (nothing sent or kept). When the switch
+ *    is OPEN (on Scooter's word): the board answers from Network OS with words only, and on a preview
+ *    a marked-TEST ask with its 6-digit code is kept in Network OS as waiting and is on no board.
+ *    Review, approval and the offer path are Network OS screens, proven in that repo's first-run.
+ * 5. Forms made in Network OS: /f/<unknown> answers in plain words, the shell /form-page is a 404,
+ *    and on a preview the labelled sample at /f/preview-sample is drawn in the community page with
+ *    one unticked optional newsletter box in his words, the bot check, the honeypot and forms.js; the
+ *    sample never sends. (Answers reaching Network OS are proven in test:lead against its contract,
+ *    and end to end once Network OS's doors are live on its preview.)
  * Prints `FIRST_RUN OK` when every step passed; exits 1 on any failure.
  */
 import { GIVE_TAKE_OPEN } from "../functions/_lib/give-take.mjs";
@@ -133,69 +137,48 @@ if (!GIVE_TAKE_OPEN) {
     ok("a posted ask is refused while closed (nothing sent or kept)", a.status === 410 && a.body.error === "give_take_closed", JSON.stringify(a));
     const o = await postLead({ lead_type: "give_and_take_offer", ask_id: "AAAAAAAAAAAAAAAA", name: "TEST Helper", email: `first-run-helper-${stamp}@example.test`, offer: "TEST offer", share_consent: "yes" });
     ok("a posted offer is refused while closed", o.status === 410 && o.body.error === "give_take_closed", JSON.stringify(o));
-    const cr = await fetch(base + "/api/give-take/code", { method: "POST", headers: { origin: base, "content-type": "application/json" }, body: JSON.stringify({ email: `first-run-asker-${stamp}@example.test` }) });
+    const cr = await fetch(base + "/api/email-code", { method: "POST", headers: { origin: base, "content-type": "application/json" }, body: JSON.stringify({ email: `first-run-asker-${stamp}@example.test`, purpose: "give_take" }) });
     ok("no email code is sent while closed", cr.status === 410, cr.status);
   } else {
     console.log("  note: not a preview host, so no TEST ask is posted here");
   }
 } else {
-ok("/give-and-take 200 with the ask box and the board", gtPage.status === 200 && /give_and_take_ask/.test(gtPage.text) && /id="gt-board"/.test(gtPage.text));
-const board = async (ua) => { const r = await get("/api/give-take/board", { ua, headers: { "cache-control": "no-store" } }); let b = {}; try { b = JSON.parse(r.text); } catch {} return { ...r, body: b }; };
-const b0 = await board();
-ok("board answers ok (store bound on this environment)", b0.status === 200 && b0.body.ok === true, b0.text.slice(0, 200));
-
-if (!isPreview) {
-  console.log("  note: not a preview host, so no TEST ask is submitted here");
-} else if (b0.body.ok) {
-  const stamp = Date.now().toString(36);
-  const askWords = `TEST ask ${stamp}: an introduction to someone who has run a first-time founder workshop.`;
-  // Every ask and offer needs the 6-digit email code. On a preview the code endpoint hands the code
-  // back (test_code) so this TEST session can type it; production never does.
-  const post = async (fields) => {
-    const c = await fetch(base + "/api/give-take/code", { method: "POST", headers: { origin: base, "content-type": "application/json" }, body: JSON.stringify({ email: fields.email }) });
-    let cb = {};
-    try { cb = await c.json(); } catch {}
-    ok(`a 6-digit code is emailed to ${fields.email}`, c.status === 200 && /^\d{6}$/.test(cb.test_code || ""), JSON.stringify(cb));
-    return postLead({ ...fields, email_code: cb.test_code || "" });
-  };
-  const wrong = await postLead({ lead_type: "give_and_take_ask", name: "TEST Asker", email: `first-run-nocode-${stamp}@example.test`, ask: "TEST ask with no code" });
-  ok("an ask with no email code is refused", wrong.status === 400 && wrong.body.error === "code_missing", JSON.stringify(wrong.body));
-  const ask = await post({ lead_type: "give_and_take_ask", name: "TEST Asker", email: `first-run-asker-${stamp}@example.test`, ask: askWords, help_kind: "Introduction" });
-  ok("TEST ask submitted and saved", ask.status === 200 && ask.body.give_take === "saved" && ask.body.review?.approve, JSON.stringify(ask.body));
-  ok("the ask never touched the network list", ask.body.sheet === "not_applicable", ask.body.sheet);
-  const onBoard = (b) => (b.body.asks || []).find((a) => a.ask === askWords);
-  ok("waiting ask is NOT on the board", !onBoard(await board()));
-  const links = ask.body.review || {};
-  if (links.approve) {
-    const t = new URL(links.approve).searchParams.get("t");
-    const g = await get(new URL(links.approve).pathname + "?t=" + encodeURIComponent(t));
-    ok("approve link shows one button and changes nothing on open", g.status === 200 && /<form method="POST"/.test(g.text) && !onBoard(await board()));
-    const forged = await fetch(base + "/api/give-take/review", { method: "POST", headers: { origin: base, "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ t: t.slice(0, -2) + (t.endsWith("AA") ? "BB" : "AA") }) });
-    ok("a forged review link is refused", forged.status === 400, forged.status);
-    const press = await fetch(base + "/api/give-take/review", { method: "POST", headers: { origin: base, "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ t }) });
-    ok("pressing Approve puts it on the board", press.status === 200 && /On the board/.test(await press.text()));
-    const b1 = await board("wp-first-run/1 (device A, reload)");
-    const b2 = await board("wp-first-run/1 (device B, phone)");
-    const item = onBoard(b1);
-    ok("approved ask on the board after a reload", Boolean(item));
-    ok("…and on a second device", Boolean(onBoard(b2)));
-    ok("board carries no name, email or avatar", !/TEST Asker|example\.test|avatar|"name"|"email"/i.test(b1.text), b1.text.slice(0, 300));
-    if (item) {
-      const offer = await post({ lead_type: "give_and_take_offer", ask_id: item.id, name: "TEST Helper", email: `first-run-helper-${stamp}@example.test`, offer: "TEST offer: I ran one last spring and can share the run of show.", share_consent: "yes" });
-      ok("TEST offer saved against the ask", offer.status === 200 && offer.body.give_take === "saved", JSON.stringify(offer.body));
-      const again = await post({ lead_type: "give_and_take_offer", ask_id: item.id, name: "TEST Helper", email: `first-run-helper-${stamp}@example.test`, offer: "TEST offer twice", share_consent: "yes" });
-      ok("a second offer from the same helper is refused", again.status === 409 && again.body.error === "already_offered", JSON.stringify(again.body));
-      const b3 = await board();
-      ok("the offer is never shown on the board", !/TEST Helper|TEST offer|first-run-helper/i.test(b3.text));
-    }
-    const td = new URL(links.take_down).searchParams.get("t");
-    const down = await fetch(base + "/api/give-take/review", { method: "POST", headers: { origin: base, "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ t: td }) });
-    ok("Take down clears the TEST ask off the board", down.status === 200 && !onBoard(await board()));
-    const ti = new URL(links.introduce).searchParams.get("t");
-    const intro = await fetch(base + "/api/give-take/review", { method: "POST", headers: { origin: base, "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ t: ti }) });
-    ok("Mark introduced records the TEST ask as introduced (its 12-month clock starts)", intro.status === 200 && /Marked introduced/.test(await intro.text()));
+  // OPEN (after Scooter says so): asks and offers go to Network OS, which holds them for review.
+  ok("/give-and-take 200 with the ask box and the board", gtPage.status === 200 && /give_and_take_ask/.test(gtPage.text) && /id="gt-board"/.test(gtPage.text));
+  const b = await get("/api/give-take/board", { headers: { "cache-control": "no-store" } });
+  let bb = {}; try { bb = JSON.parse(b.text); } catch {}
+  ok("the board answers from Network OS with words only", b.status === 200 && Array.isArray(bb.asks) && !/"name"|"email"/.test(b.text), b.text.slice(0, 200));
+  if (isPreview) {
+    const stamp = Date.now().toString(36);
+    const email = `first-run-asker-${stamp}@example.test`;
+    const c = await fetch(base + "/api/email-code", { method: "POST", headers: { origin: base, "content-type": "application/json" }, body: JSON.stringify({ email, purpose: "give_take" }) });
+    let cb = {}; try { cb = await c.json(); } catch {}
+    ok("a 6-digit code is sent (and handed back on this preview)", c.status === 200 && /^\d{6}$/.test(cb.test_code || ""), JSON.stringify(cb));
+    const askWords = `TEST ask ${stamp}: looking for a warm intro to a food-safety consultant.`;
+    const a = await postLead({ lead_type: "give_and_take_ask", name: "TEST Asker", email, ask: askWords, email_code: cb.test_code || "" });
+    ok("the TEST ask is kept in Network OS, waiting for review", a.status === 200 && a.body.kept === "network_os" && a.body.give_take === "saved", JSON.stringify(a.body));
+    const after = await get("/api/give-take/board", { ua: "wp-first-run/1 (device B)", headers: { "cache-control": "no-store" } });
+    ok("a waiting ask is on no board", !after.text.includes(askWords));
   }
 }
+
+// 5. Forms made in Network OS (Scooter, 28 Nov 2026): /f/<slug> draws a published form.
+{
+  const unknown = await get(`/f/first-run-no-such-form-${Date.now().toString(36)}`);
+  ok("/f/<unknown> answers in plain words (404 not found, or 503 while Network OS is not reachable), never blank", (unknown.status === 404 && /We can't find that form/.test(unknown.text)) || (unknown.status === 503 && /can't load right now/.test(unknown.text) && /os@joinwestpeek\.com/.test(unknown.text)), `${unknown.status} ${unknown.text.slice(0, 160)}`);
+  const shell = await get("/form-page");
+  ok("the form shell is not a page of its own", shell.status === 404);
+  if (isPreview) {
+    const s = await get("/f/preview-sample");
+    const box = (s.text.match(/<input[^>]*name="newsletter"[^>]*>/g) || []);
+    ok("/f/preview-sample: the labelled sample in the community page", s.status === 200 && /Preview only: a sample form/.test(s.text) && /class="wpc-nav"/.test(s.text) && /href="\/privacy"/.test(s.text) && !/Loading the form/.test(s.text), s.text.slice(0, 200));
+    ok("/f/preview-sample: one newsletter box, unticked and optional, in his words", box.length === 1 && !/checked|required/.test(box[0]) && s.text.includes("Send me West Peek news and event invites (optional)."), box.join(" "));
+    ok("/f/preview-sample: the bot check, the honeypot and forms.js are there", /data-bot-check="turnstile"/.test(s.text) && /name="website"[^>]*tabindex="-1"/.test(s.text) && /\/assets\/js\/forms\.js/.test(s.text));
+    const sent = await postLead({ lead_type: "site_form", form_slug: "preview-sample", name: "TEST Former", email: `first-run-former-${Date.now().toString(36)}@example.test`, q_stage: "Idea" });
+    ok("the sample never sends (nothing kept or emailed)", sent.status === 400 && sent.body.error === "sample_form", JSON.stringify(sent));
+    const fc = await fetch(base + "/api/email-code", { method: "POST", headers: { origin: base, "content-type": "application/json" }, body: JSON.stringify({ email: "not an address", purpose: "form" }) });
+    ok("the email-code door answers (a bad address is refused 400)", fc.status === 400, fc.status);
+  }
 }
 
 if (fails.length) { console.log(`FIRST_RUN FAIL community ${fails.length} of ${steps} step(s): ${fails.join("; ")}`); process.exit(1); }

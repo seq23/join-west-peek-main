@@ -248,23 +248,27 @@ function checkReducedMotion() {
   if (!/function heroTyping\(\)[\s\S]{0,900}if \(reduceMotion\) return;/.test(js)) errors.push("community.js: the typing line must not start under prefers-reduced-motion");
 }
 
-// Give and Take never adds anyone to the network list (Scooter, 27 Nov 2026), and the board API
-// never returns a name or an email.
-function checkGiveTake() {
+// Give and Take and forms made in Network OS never write the contacts tab directly (Scooter, 27 and
+// 28 Nov 2026: review first), while the Join form still does; and the board never passes on a name or
+// an email, whatever Network OS sends. Executed, not pattern-matched.
+async function checkGiveTake() {
+  const lead = await import(path.join(root, "functions", "api", "lead.js"));
+  for (const form of ["give_and_take_ask", "give_and_take_offer", "site_form"]) {
+    check();
+    if (lead.writesToSheet("joinwestpeek.com", form) !== false) errors.push(`functions/api/lead.js: ${form} would write the contacts tab directly; it goes to Network OS review (NEVER_SHEET_FORMS)`);
+  }
   check();
-  const lead = fs.readFileSync(path.join(root, "functions", "api", "lead.js"), "utf8");
-  if (!/NEVER_SHEET_FORMS = \['give_and_take_ask', 'give_and_take_offer'\]/.test(lead) || !/writesToSheet\(site, form\)/.test(lead)) errors.push("functions/api/lead.js: Give and Take must skip the network sheet (NEVER_SHEET_FORMS, writesToSheet(site, form))");
+  if (lead.writesToSheet("joinwestpeek.com", "community_join") !== true) errors.push("functions/api/lead.js: the Join form no longer reaches the contacts tab");
+  const { boardRows } = await import(path.join(root, "functions", "api", "give-take", "board.js"));
+  const out = JSON.stringify(boardRows([{ id: "gt000001", ask: "Words", help: "Advice", approved: "2026-11-28", name: "Leak", email: "leak@example.test", contact_id: "c1" }]));
   check();
-  const lib = fs.readFileSync(path.join(root, "functions", "_lib", "give-take.mjs"), "utf8");
-  const board = (/export async function boardAsks[\s\S]*?\n\}/.exec(lib) || [""])[0];
-  const mapped = (/rows\.map\(\(r\) => \(\{(.*)\}\)\);/.exec(board) || [])[1] || "";
-  if (!mapped || /name|email/.test(mapped)) errors.push("functions/_lib/give-take.mjs: the board must return only the ask's words, kind of help, public id and day");
+  if (/Leak|leak@|contact_id|"name"|"email"/.test(out) || !/"ask":"Words"/.test(out)) errors.push(`functions/api/give-take/board.js: the board must return only id, ask, help and approved day; got ${out}`);
 }
 
 checkHomepage("sites", path.join(root, "sites", "community"));
 checkHomepage("dist", path.join(root, "dist", "community"));
 checkReducedMotion();
-checkGiveTake();
+await checkGiveTake();
 
 // Built episode pages: every "More episodes" row is newest first by number (Scooter, 27 Nov 2026:
 // "Order, newest first"), whatever order the rows of episodes.json are in.
@@ -335,6 +339,34 @@ async function checkWorkshops() {
   if (got !== "in progress|later") errors.push(`functions/api/workshops.js upcomingEvents: got [${got}]; want [in progress|later] (a running event stays, a finished one drops, soonest first)`);
 }
 await checkWorkshops();
+
+// The newsletter box (Scooter, 28 Nov 2026: "Marketing and newsletter consent is a separate unchecked
+// box"; his words: "Send me West Peek news and event invites (optional)."). Everywhere it appears -
+// the Give and Take source forms, and every form made in Network OS as the renderer draws it - it is
+// its own checkbox, never pre-ticked, never required, carrying his words exactly. A drawn form that
+// left it out fails too: the box cannot be dropped by whoever builds a form in Network OS.
+async function checkNewsletterBox() {
+  const lib = await import(path.join(root, "functions", "_lib", "site-forms.mjs"));
+  const sources = [["sites/community/give-and-take.html", fs.readFileSync(path.join(root, "sites", "community", "give-and-take.html"), "utf8")]];
+  const anyForm = lib.normalizeForm({ slug: "check", status: "open", title: "Check", questions: [{ id: "a", type: "short", label: "A", required: true }] }).form;
+  sources.push(["renderForm (a one-question form)", lib.renderForm(anyForm)], ["renderForm (the preview sample)", lib.renderForm(lib.sampleForm(), { sample: true })]);
+  for (const [where, html] of sources) {
+    for (const form of html.match(/<form\b[\s\S]*?<\/form>/gi) || []) {
+      if (!/name="lead_type" value="(give_and_take_(ask|offer)|site_form)"/.test(form)) continue;
+      const boxes = form.match(/<label[^>]*>\s*<input[^>]*name="newsletter"[^>]*>[^<]*<\/label>/g) || [];
+      check();
+      if (boxes.length !== 1) { errors.push(`${where}: a form carries ${boxes.length} newsletter box(es); it needs exactly one, separate`); continue; }
+      const input = boxes[0].match(/<input[^>]*>/)[0];
+      check();
+      if (!/type="checkbox"/.test(input) || /\bchecked\b/.test(input) || /\brequired\b/.test(input)) errors.push(`${where}: the newsletter box must be an unticked, optional checkbox: ${input}`);
+      check();
+      if (!boxes[0].includes(lib.NEWSLETTER_LABEL)) errors.push(`${where}: the newsletter box does not carry his words "${lib.NEWSLETTER_LABEL}"`);
+    }
+  }
+  check();
+  if (lib.NEWSLETTER_LABEL !== "Send me West Peek news and event invites (optional).") errors.push(`functions/_lib/site-forms.mjs NEWSLETTER_LABEL is not his wording`);
+}
+await checkNewsletterBox();
 
 console.log(`validate:community-site: ${checks} check(s) run`);
 if (errors.length) {

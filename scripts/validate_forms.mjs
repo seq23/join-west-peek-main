@@ -1137,6 +1137,45 @@ function checkBotCheck() {
   }
 }
 
+// ---------------------------------------------------------------------------
+// Forms made in Network OS (Scooter, 28 Nov 2026) have no file in sites/: functions/f/[slug].js draws
+// each one at request time into the built sites/community/form-page.html. So the validator draws
+// them the same way - the preview sample and a fixture with every question type, through the REAL
+// renderer and shell - and runs every per-form rule (FORM-1..13, FORM-10's register) on the result.
+// A renderer that dropped the bot check, the honeypot, the OS-inbox fallback or forms.js fails here.
+// ---------------------------------------------------------------------------
+async function checkDrawnForms(hp) {
+  const shellPath = path.join(root, 'dist', 'community', 'form-page.html');
+  if (!fs.existsSync(shellPath)) {
+    fail('FORM-10', rel(shellPath), 'the built form page shell is missing; run the build first. Forms made in Network OS could not be checked.');
+    return;
+  }
+  const lib = await import(pathToFileURL(path.join(root, 'functions', '_lib', 'site-forms.mjs')).href);
+  const every = lib.normalizeForm({
+    slug: 'validator-every-type', status: 'open', kind: 'standard', updated_at: '2026-11-28T00:00:00Z', title: 'Every question type',
+    questions: lib.QUESTION_TYPES.map((type, i) => ({ id: `q${i}`, type, label: `Question ${i}`, required: i % 2 === 0, options: ['One', 'Two'] }))
+  }).form;
+  const shell = fs.readFileSync(shellPath, 'utf8');
+  let drawn = 0;
+  for (const [form, opts] of [[every, {}], [lib.sampleForm(), { sample: true }]]) {
+    const html = lib.fillPage(shell, { title: form.title, body: lib.renderForm(form, opts) });
+    const file = path.join(root, 'sites', 'community', 'f', `${form.slug}.drawn.html`);
+    if (!html) { fail('FORM-10', rel(shellPath), 'the form page shell has no FORM:title / FORM:body markers, so no form made in Network OS can be drawn.'); return; }
+    let anyShared = false;
+    for (const m of html.matchAll(/<form\b[\s\S]*?<\/form>/gi)) {
+      drawn += 1;
+      const r = checkForm(file, html, m[0], m.index, hp);
+      if (!r.optedOut && r.sharedHandler) anyShared = true;
+      if (/data-bot-check="turnstile"/.test(m[0])) pass();
+      else fail('FORM-13', rel(file), 'a form drawn from Network OS lacks data-bot-check="turnstile".');
+    }
+    checkInlineScripts(file, html, true);
+    checkSharedHandlerLoaded(file, html, anyShared);
+  }
+  if (drawn !== 2) fail('FORM-10', 'functions/_lib/site-forms.mjs', `expected 2 drawn forms (every type, sample), drew ${drawn}; the drawn-form check proves nothing.`);
+  else notes.push(`drew ${drawn} form(s) made in Network OS through functions/_lib/site-forms.mjs into the built shell`);
+}
+
 async function main() {
   const hp = honeypotNames();
   notes.push(`honeypot names read from ${rel(LEAD_HANDLER)}: ${hp.join(', ') || '(none)'}`);
@@ -1167,6 +1206,7 @@ async function main() {
   }
 
   notes.push(`scanned ${formCount} form(s) across ${fileCount} HTML file(s) in ${SCAN_ROOTS.join('/, ')}/`);
+  await checkDrawnForms(hp);
 
   await checkSharedHandlerBehaviour();
   await checkUrlNormalisation();

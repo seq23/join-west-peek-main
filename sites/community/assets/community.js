@@ -655,21 +655,34 @@
     }).catch(function () { showNone(); });
   }
 
-  // ---------------------------------------------------------------- Give and Take email code
-  // "Email me a code" sends a 6-digit code to the address typed (/api/give-take/code); the form then
-  // needs that code to send (Scooter, 28 Nov 2026: "Verified email: yes, by a 6-digit email code").
+  // ---------------------------------------------------------------- the 6-digit email code
+  // "Email me a code" sends a 6-digit code to the address typed (/api/email-code); the form then
+  // needs that code to send (Scooter, 28 Nov 2026: "Verified email: yes, by a 6-digit email code. Use
+  // it for Give and Take and the newsletter box"). Give and Take forms always ask for it; a form made
+  // in Network OS asks only while its newsletter box is ticked (the box starts unticked).
   var CODE_WORDS = {
     invalid_email: 'Type your email address above first, then press the button.',
     code_rate_limited: 'We have sent this address several codes in the last hour. Use the newest one, or try again later.',
     code_not_emailed: 'We could not email a code just now. Try again in a minute.',
     give_take_closed: 'Give and Take is opening soon. Nothing was sent.',
-    give_take_unavailable: 'We could not send a code just now. Try again in a minute.'
+    code_unavailable: 'We could not send a code just now. Try again in a minute.'
   };
-  Array.prototype.forEach.call(document.querySelectorAll('[data-gt-code-send]'), function (btn) {
-    var box = btn.closest('[data-gt-code]');
+  Array.prototype.forEach.call(document.querySelectorAll('[data-email-code-send]'), function (btn) {
+    var box = btn.closest('[data-email-code]');
     var form = btn.closest('form');
-    var say = box && box.querySelector('[data-gt-code-status]');
+    var say = box && box.querySelector('[data-email-code-status]');
     var input = box && box.querySelector('input[name="email_code"]');
+    var type = form && form.querySelector('input[name="lead_type"]');
+    var purpose = type && /^give_and_take_/.test(type.value) ? 'give_take' : 'form';
+    var news = form && form.querySelector('[data-newsletter-box]');
+    if (news && box) {
+      var sync = function () {
+        box.hidden = !news.checked;
+        if (input) { input.required = news.checked; if (!news.checked) input.value = ''; }
+      };
+      news.addEventListener('change', sync);
+      sync();
+    }
     btn.addEventListener('click', function () {
       var emailField = form && form.querySelector('input[name="email"]');
       var email = emailField ? emailField.value.trim() : '';
@@ -680,7 +693,7 @@
       }
       btn.disabled = true;
       if (say) say.textContent = 'Sending your code…';
-      fetch('/api/give-take/code', { method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json' }, body: JSON.stringify({ email: email }) })
+      fetch('/api/email-code', { method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json' }, body: JSON.stringify({ email: email, purpose: purpose }) })
         .then(function (r) { return r.json().catch(function () { return null; }).then(function (b) { return { ok: r.ok, b: b }; }); })
         .then(function (res) {
           if (res.ok && res.b && res.b.ok) {

@@ -528,5 +528,24 @@ html { overflow-x: hidden; }
 
 /* Give and Take: the 6-digit email code step (28 Nov 2026). */
 .wpc-code { display: grid; gap: .45rem; margin: .2rem 0 .4rem; padding: .8rem; border-radius: 14px; background: rgba(0, 0, 0, .035); }
-.wpc-code [data-gt-code-send] { justify-self: start; }
+.wpc-code [data-email-code-send] { justify-self: start; }
 .wpc-code input[name="email_code"] { max-width: 12ch; font-size: 1.25rem; letter-spacing: .3em; font-variant-numeric: tabular-nums; }
+
+/* ---------------------------------------------------------------- Forms made in Network OS (/f/<slug>, 28 Nov 2026) */
+.wpc-form--made { max-width: 640px; padding-top: 2.5rem; padding-bottom: 4rem; }
+.wpc-form-page h1 { font-size: clamp(1.7rem, 5vw, 2.4rem); line-height: 1.15; margin: .3rem 0 .8rem; color: var(--wp-text); }
+.wpc-form-page .lede { color: var(--wp-body); line-height: 1.6; margin: 0 0 1rem; max-width: 60ch; }
+.wpc-kicker { font-size: .78rem; letter-spacing: .08em; text-transform: uppercase; color: var(--wp-orange); margin: 0; font-weight: 600; }
+.wpc-form__q { margin: 0; }
+.wpc-form fieldset.wpc-form__q { border: 0; padding: 0; margin: 1.1rem 0 0; min-width: 0; }
+.wpc-form fieldset.wpc-form__q legend { font-size: .8rem; color: var(--wp-text-dim); padding: 0; margin: 0 0 .45rem; }
+.wpc-form fieldset.wpc-form__q .wpc-check { margin: .35rem 0; }
+.wpc-check input[type="radio"] { width: 20px; height: 20px; flex: none; margin: .1rem 0 0; padding: 0; accent-color: var(--wp-orange); }
+.wpc-form__opt { color: var(--wp-text-dim); font-weight: 400; }
+.wpc-form__news { margin-top: 1.4rem !important; }
+.wpc-form__sample { margin: 0 0 1rem; padding: .6rem .85rem; border-radius: 10px; background: rgba(224, 99, 47, .1); color: var(--wp-text); font-size: .88rem; }
+.wpc-form__closed { margin-top: 1.5rem; padding: 1.2rem 1.25rem; border-radius: 14px; background: rgba(0, 0, 0, .035); }
+.wpc-form__closed h2 { margin: 0 0 .4rem; font-size: 1.15rem; }
+.wpc-form__closed p { margin: 0 0 .8rem; line-height: 1.55; }
+.wpc-form-page[data-form-state="not_found"] p, .wpc-form-page[data-form-state="unavailable"] p { line-height: 1.6; max-width: 56ch; }
+.wpc-form button[disabled] { opacity: .55; cursor: not-allowed; }
