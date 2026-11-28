@@ -155,7 +155,10 @@ if (/Sign in with Google/.test(out.text) && !/Google sign-in is not set up yet/.
 
 if (production) {
   const s = await post('/dashboard/login', { email: 'sample@preview.invalid', password: 'preview-sample-only' });
-  if (s.status === 303 || sessionOf(s)) fail('production', 'the preview test identity opened something on production');
+  // A wrong sign-in now redirects back with its message (303 to ?signin=…) and sets no session (28 Nov 2026): only a
+  // session, or a 303 anywhere else, means the preview identity opened something.
+  const backToSignin = s.status === 303 && /[?&]signin=/.test(s.location || '');
+  if (sessionOf(s) || (s.status === 303 && !backToSignin)) fail('production', 'the preview test identity opened something on production');
   console.log(`FIRST_RUN OK production ${steps.length} steps (the sample identity is refused here; the real-data check runs nightly and on Connections → Check my numbers)`);
   process.exit(0);
 }

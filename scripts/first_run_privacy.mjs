@@ -65,7 +65,9 @@ for (const base of bases) {
   if (home.status !== 200 || !site) { fail(`homepage ${home.status}; canonical host ${canon || "none"} is not one of the three sites`); continue; }
 
   const privacy = await get(`${base}/privacy`);
-  const ptext = text(privacy.text);
+  // Cloudflare's email obfuscation (on for every West Peek host) ships the address encoded; a visitor's browser
+  // decodes it. Decode it the same way, so the check reads what a visitor sees (28 Nov 2026: a false fail).
+  const ptext = text(decodeCfEmails(privacy.text));
   if (privacy.status !== 200) fail(`/privacy answered ${privacy.status}`);
   for (const n of site.names) if (!ptext.includes(n)) fail(`/privacy does not name ${n}`);
   if (!ptext.includes(site.email)) fail(`/privacy does not carry the contact address ${site.email}`);
@@ -106,3 +108,11 @@ if (failures.length) {
   process.exit(1);
 }
 console.log(`FIRST_RUN OK privacy: ${summary.join(" · ")}`);
+
+/** Cloudflare email protection: hex, first byte the key, each following byte XOR the key. */
+export function decodeCfEmails(html) {
+  const dec = (hex) => { const k = parseInt(hex.slice(0, 2), 16); let o = ''; for (let i = 2; i < hex.length; i += 2) o += String.fromCharCode(parseInt(hex.slice(i, i + 2), 16) ^ k); return o; };
+  return String(html)
+    .replace(/<(a|span)[^>]*data-cfemail="([0-9a-f]+)"[^>]*>[\s\S]*?<\/\1>/gi, (_, __, h) => dec(h))
+    .replace(/\/cdn-cgi\/l\/email-protection#([0-9a-f]+)/gi, (_, h) => `mailto:${dec(h)}`);
+}
