@@ -188,9 +188,27 @@ where is declared in `shared/forms-register.json` and enforced by rule FORM-10.
   (`west-peek-community-give-take-<env>`, binding `GIVE_TAKE_DB`; review links signed with
   `GIVE_TAKE_SIGNING_KEY`), both set by `npm run give-take:setup`. **Never the network list** (his
   words: "Submitting a Give and Take ask should not add anyone to the network list"):
-  `NEVER_SHEET_FORMS` in `lead.js`, registered `own_store`. Any list option would be a separate
-  unchecked box; not built. An ask is saved `waiting`; Scooter's email carries signed Approve /
-  Decline / Take down links, each opening a one-button confirmation (a mail scanner changes nothing).
+  `NEVER_SHEET_FORMS` in `lead.js`, registered `own_store`. The ONE way onto the list is the separate,
+  unchecked newsletter box, his words exactly: "Send me West Peek news and event invites (optional)."
+  Ticked, the name and email only (never the ask or offer) go to the network list as form
+  `give_and_take_newsletter`, after Scooter's email has gone. **Every ask and offer needs the 6-digit
+  email code** (Scooter, 28 Nov 2026: "Verified email: yes, by a 6-digit email code"):
+  `/api/give-take/code` emails it through the existing Resend key (nothing new or paid), keeps only an
+  HMAC of it, 15 minutes, works once, newest code only, 5 wrong tries lock it, at most 3 an hour per
+  address / 10 per connection / 300 a day site-wide; closed → 410 like the forms. A branch preview
+  (the same `mayReturnReviewLinks` test) returns it as `test_code` so first-run can type it.
+  An ask is saved `waiting`; Scooter's email carries signed Approve /
+  Decline / Take down / Mark introduced links, each opening a one-button confirmation (a mail scanner
+  changes nothing); the offer email carries Mark introduced too (takes the ask off the board).
+  **Retention** (Scooter, 28 Nov 2026: "keep 12 months after an ask is introduced, declined or taken
+  down"): `purgeExpired` deletes such an ask, its offers and its log lines 12 calendar months after
+  that action, and email codes after a day; it runs at most hourly on a board read, an ask or a code
+  request. A waiting or approved ask is kept. **Export** (his "let me export the gives and the asks at
+  any time"): `npm run give-take:export -- --env production` writes two private CSVs (names and
+  emails; deliverables `private: true`). **The gate he set** ("the review queue, saving, email code,
+  export, privacy words and consent box all work in a test with fake entries"): `npm run
+  give-take:rehearse` runs every one of those on fake entries through the real handlers (in
+  `validate`, so CI proves it) and writes `give-take-rehearsal.md` plus the sample export.
   The board (`/api/give-take/board`) returns only approved words, optional kind of help, a public id
   and a day. Offers need the giver's consent box, are never shown, and are emailed to Scooter, who
   makes introductions by hand. The privacy page is NOT changed for this until Scooter approves wording.
@@ -470,6 +488,15 @@ Derived by Porter from this repo's `package.json` because the RUNBOOK had no suc
   2. LAND merges and deploys.
   3. After the deploy: `dashboard:setup -- --env production --redeploy` (all steps idempotent; redeploys the newest = merged commit), then `first-run -- --url https://westpeekproductions.com`: `/dashboard` must answer 401 with the sign-in screen, never 503 "not set up".
 - `validate:dashboard-privacy` — `node scripts/validate_dashboard_privacy.mjs`
+- `give-take:export` — `node scripts/give_take_export.mjs --env preview|production [--out <dir>]` (or `--db <sqlite file>`):
+  read-only; every ask and every offer as `give-take-asks-<env>-<stamp>.csv` and
+  `give-take-offers-<env>-<stamp>.csv` in `--out` (default `$DELIVERABLES_DIR`). PRIVATE (names and
+  emails): a deliverable with `private: true`, never a public link. A cell starting `= + - @` is
+  prefixed `'`. Prints `GIVE_TAKE_EXPORT OK`. Production on Scooter's ask ("a fresh pull on request").
+- `give-take:rehearse` — `node scripts/give_take_rehearse.mjs [--out <dir>]`: the Give and Take test with
+  fake entries (code, saving, consent box, newsletter box, review queue, board, Mark introduced,
+  export, 12-month deletion), real handlers, stubbed mail and list, nothing leaves the machine. Writes
+  `give-take-rehearsal.md` and the sample export. Prints `GIVE_TAKE_REHEARSAL OK`.
 - `give-take:setup` — `node scripts/give_take_setup.mjs --env preview|production [--branch <git branch>] [--redeploy]`: finds the
   Pages project serving joinwestpeek.com, finds or creates D1 `west-peek-community-give-take-<env>`,
   applies the additive migrations (`MIGRATIONS` in `functions/_lib/give-take.mjs`, mirrored in

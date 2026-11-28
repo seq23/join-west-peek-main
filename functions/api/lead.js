@@ -67,7 +67,7 @@ import {
   PROBE_HEADER, PROBE_TO, verifyProbe, incidentsFor, alarmEmail, ALARM_INTERVAL_MS, parseAddressList
 } from '../_lib/lead-delivery.mjs';
 import { recordWebInquiry } from '../_lib/pd/deal.mjs';
-import { kindOf, giveTakeOpen, giveTakeProblem, giveTakeReady, approvedAsk, offerRefusal, saveAsk, saveOffer, forget, reviewLinks, giveTakeMail } from '../_lib/give-take.mjs';
+import { kindOf, giveTakeOpen, giveTakeProblem, giveTakeReady, approvedAsk, offerRefusal, saveAsk, saveOffer, forget, reviewLinks, giveTakeMail, checkCode, spendCode, wantsNewsletter, NEWSLETTER_FORM } from '../_lib/give-take.mjs';
 
 const MAX_FIELD = 5000;
 const REQUIRED = ['email'];
@@ -498,6 +498,7 @@ export async function onRequestPost({ request, env, waitUntil }) {
   // so nothing half-happens.
   const gtKind = isProbe ? null : kindOf(fields);
   let gtAsk = null;
+  let gtCodeId = null;
   if (gtKind) {
     if (siteForHost(host) !== 'community') return json({ ok: false, error: 'not_found' }, 404);
     const problem = giveTakeProblem(gtKind, fields);
@@ -518,6 +519,16 @@ export async function onRequestPost({ request, env, waitUntil }) {
       if (!gtAsk) return json({ ok: false, error: 'ask_not_found' }, 400);
       if (refusal) return json({ ok: false, error: refusal }, 409);
     }
+    // The 6-digit email code (Scooter, 28 Nov 2026: "Verified email: yes, by a 6-digit email code.
+    // Use it for Give and Take and the newsletter box"). Sent by /api/give-take/code to the address
+    // typed; without the right one nothing is saved, emailed or listed. Spent once the save succeeds.
+    let verdict;
+    try { verdict = await checkCode(env, email, fields.email_code); } catch (err) {
+      console.error('lead refused', JSON.stringify({ reason: 'give_take_code_read', form: formName, host, error: String(err).slice(0, 200) }));
+      return json({ ok: false, error: 'give_take_unavailable', message: 'We could not take that just now. Please try again in a few minutes.' }, 503);
+    }
+    if (!verdict.ok) return json({ ok: false, error: verdict.error }, 400);
+    gtCodeId = verdict.id;
   }
 
   // The deck: checked lane only. An unchecked caller's file is never read; the email says one was
@@ -563,12 +574,15 @@ export async function onRequestPost({ request, env, waitUntil }) {
   let gtMail = null;
   let gtLinks = null;
   if (gtKind) {
-    gtSaved = gtKind === 'ask' ? await saveAsk(env, fields) : await saveOffer(env, gtAsk, fields);
+    const verifiedAt = Date.now();
+    gtSaved = gtKind === 'ask' ? await saveAsk(env, fields, verifiedAt, { verifiedAt }) : await saveOffer(env, gtAsk, fields, verifiedAt, { verifiedAt });
     if (!gtSaved) {
       console.error('lead refused', JSON.stringify({ reason: 'give_take_save', form: formName, host }));
       return json({ ok: false, error: 'give_take_unavailable', message: 'We could not take that just now. Please try again in a few minutes.' }, 503);
     }
-    if (gtKind === 'ask') gtLinks = await reviewLinks(env, new URL(request.url).origin, gtSaved.public_id);
+    await spendCode(env, gtCodeId).catch((err) => console.error('give and take: code not marked used', String(err).slice(0, 200)));
+    // An ask's links review it; an offer's carry "Mark introduced" for the ask it answers.
+    gtLinks = await reviewLinks(env, new URL(request.url).origin, gtKind === 'ask' ? gtSaved.public_id : gtAsk.public_id);
     gtMail = giveTakeMail(gtKind, { ask: gtKind === 'ask' ? gtSaved : gtAsk, offer: gtSaved, links: gtLinks, submittedAt: new Date().toISOString() });
   }
 
@@ -578,7 +592,9 @@ export async function onRequestPost({ request, env, waitUntil }) {
   // them because a mail key is missing would be a second failure caused by the
   // first. A probe never writes.
   // Give and Take never reaches the network list: writesToSheet(host, form) says no for its forms.
-  const sheetWrite = isProbe ? Promise.resolve('skipped') : addToNetworkSheet(fields, env, request, site);
+  // Its own newsletter box is the one way in: ticked, with the email confirmed by the code, the name
+  // and email (never the ask or offer) are added after the email to Scooter has gone (below).
+  const sheetWrite = isProbe ? Promise.resolve('skipped') : gtKind ? Promise.resolve('not_applicable') : addToNetworkSheet(fields, env, request, site);
   // A productions inquiry also lands in Scooter's own dashboard (his private database on this same
   // Pages project), beside his form's responses (Scooter, 14 Nov 2026: "Wire the forms on my live
   // sites to feed this same flow"). Never a network sheet; it never changes what the visitor sees.
@@ -648,7 +664,10 @@ export async function onRequestPost({ request, env, waitUntil }) {
   // TEST ask end to end. Production never returns them, on any of its hosts: there they are in
   // Scooter's email alone.
   const gtOut = gtKind ? { give_take: 'saved', ...(gtLinks && mayReturnReviewLinks(env, host) ? { review: gtLinks } : {}) } : {};
-  return json({ ok: true, sheet: await sheetWrite, bot_check: botCheck, lane, deck, delivered_by: delivery.deliveredBy, channels: delivery.channels, ...gtOut }, 200);
+  const sheet = gtKind && wantsNewsletter(fields)
+    ? await addToNetworkSheet({ lead_type: NEWSLETTER_FORM, site: 'community', name: clean(fields.name), email, source_page: clean(fields.source_page) || '/give-and-take', newsletter: 'yes', email_confirmed: 'yes' }, env, request, site)
+    : await sheetWrite;
+  return json({ ok: true, sheet, bot_check: botCheck, lane, deck, delivered_by: delivery.deliveredBy, channels: delivery.channels, ...gtOut }, 200);
 }
 
 const escapeHtml = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
@@ -801,7 +820,7 @@ export async function sendViaResend(env, mail) {
  * LEAD_TO, Resend ALSO sends to LEAD_TO, so the lead recipient gets every lead unchanged.
  * Without FORMS_PROBE_CF_TO, channel 1 tries LEAD_TO itself.
  */
-async function deliver(env, mail, { both = false } = {}) {
+export async function deliver(env, mail, { both = false } = {}) {
   const channels = { cloudflare: 'not_configured', resend: 'skipped' };
   const details = [];
   let deliveredBy = null;

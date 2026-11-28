@@ -8,7 +8,7 @@ import { siteForHost, sameOrigin } from '../lead.js';
 import { verifyReview, applyReview, giveTakeReady, ACTIONS } from '../../_lib/give-take.mjs';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
-const STATUS_WORDS = { waiting: 'waiting for your review', approved: 'on the board', declined: 'declined', taken_down: 'taken down' };
+const STATUS_WORDS = { waiting: 'waiting for your review', approved: 'on the board', declined: 'declined', taken_down: 'taken down', introduced: 'introduced' };
 
 function page(status, title, body) {
   const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>${esc(title)} | Give and Take</title><link rel="stylesheet" href="/assets/community.css"></head><body class="wpc-body"><main class="wpc-main wpc-review"><p class="wpc-section__tag" data-accent="give">Give and Take &middot; review</p><h1>${esc(title)}</h1>${body}<p class="wpc-review__foot"><a href="/give-and-take">See the board</a></p></main></body></html>`;
@@ -30,7 +30,7 @@ export async function onRequestGet({ request, env }) {
   const ask = await env.GIVE_TAKE_DB.prepare('SELECT ask, status FROM gt_ask WHERE public_id = ?').bind(v.publicId).first().catch(() => null);
   if (!ask) return page(404, 'Ask not found', '<p>This ask is no longer stored.</p>');
   const label = ACTIONS[v.action];
-  return page(200, label + '?', `<blockquote class="wpc-review__ask">${esc(ask.ask)}</blockquote><p>Right now this ask is <strong>${esc(STATUS_WORDS[ask.status] || ask.status)}</strong>.${v.action === 'approve' ? ' Approving puts these words on the board. The name and email are never shown.' : ''}</p><form method="POST" action="/api/give-take/review"><input type="hidden" name="t" value="${esc(token)}"><button type="submit" class="wpc-btn">${esc(label)}</button></form>`);
+  return page(200, label + '?', `<blockquote class="wpc-review__ask">${esc(ask.ask)}</blockquote><p>Right now this ask is <strong>${esc(STATUS_WORDS[ask.status] || ask.status)}</strong>.${v.action === 'approve' ? ' Approving puts these words on the board. The name and email are never shown.' : v.action === 'introduce' ? ' Marking it introduced takes it off the board. It and its offers are deleted 12 months later.' : ''}</p><form method="POST" action="/api/give-take/review"><input type="hidden" name="t" value="${esc(token)}"><button type="submit" class="wpc-btn">${esc(label)}</button></form>`);
 }
 
 export async function onRequestPost({ request, env }) {
@@ -46,7 +46,8 @@ export async function onRequestPost({ request, env }) {
     return page(503, 'Not saved', '<p>The store could not be reached, so nothing changed. Try the link again in a minute.</p>');
   }
   const quote = out.ask ? `<blockquote class="wpc-review__ask">${esc(out.ask.ask)}</blockquote>` : '';
-  if (out.result === 'done') return page(200, { approve: 'On the board', decline: 'Declined', take_down: 'Taken down' }[v.action], `${quote}<p>${v.action === 'approve' ? 'The ask is on the board now, without a name or email.' : v.action === 'take_down' ? 'The ask is off the board.' : 'The ask will not go on the board.'}</p>`);
+  const DONE = { approve: ['On the board', 'The ask is on the board now, without a name or email.'], decline: ['Declined', 'The ask will not go on the board. It is deleted 12 months from today.'], take_down: ['Taken down', 'The ask is off the board. It is deleted 12 months from today.'], introduce: ['Marked introduced', 'The ask is off the board. It and its offers are deleted 12 months from today.'] }[v.action];
+  if (out.result === 'done') return page(200, DONE[0], `${quote}<p>${DONE[1]}</p>`);
   if (out.result === 'already') return page(200, 'Already done', `${quote}<p>This ask is already ${esc(STATUS_WORDS[out.status] || out.status)}. Nothing changed.</p>`);
   if (out.result === 'not_allowed') return page(409, 'Not changed', `${quote}<p>This ask is ${esc(STATUS_WORDS[out.status] || out.status)}, so "${esc(ACTIONS[v.action])}" does not apply. Nothing changed.</p>`);
   if (out.result === 'not_found') return page(404, 'Ask not found', '<p>This ask is no longer stored.</p>');

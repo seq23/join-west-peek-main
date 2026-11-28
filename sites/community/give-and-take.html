@@ -65,7 +65,14 @@
       <input id="gt-ask-name" name="name" autocomplete="name" maxlength="120" required>
       <label for="gt-ask-email">Your email</label>
       <input id="gt-ask-email" name="email" type="email" autocomplete="email" maxlength="200" required>
-      <p class="small">Only we see your name and email. Nothing goes on the board until we approve it.</p>
+      <div class="wpc-code" data-gt-code>
+        <button type="button" class="wpc-btn wpc-btn--ghost" data-gt-code-send>Email me a code</button>
+        <label for="gt-ask-code">6-digit code from that email</label>
+        <input id="gt-ask-code" name="email_code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required>
+        <p class="small" data-gt-code-status role="status" aria-live="polite">We email you a code to confirm the address is yours. No password.</p>
+      </div>
+      <label class="wpc-check" for="gt-ask-news"><input type="checkbox" id="gt-ask-news" name="newsletter" value="yes"> Send me West Peek news and event invites (optional).</label>
+      <p class="small">Only we see your name and email. Nothing goes on the board until we approve it. Posting an ask does not add you to any list.</p>
       <button type="submit" class="wpc-btn">Submit</button>
       <div class="small" data-form-status role="status" aria-live="polite"></div>
     </form>
@@ -97,6 +104,13 @@
         <input id="gt-offer-name" name="name" autocomplete="name" maxlength="120" required>
         <label for="gt-offer-email">Your email</label>
         <input id="gt-offer-email" name="email" type="email" autocomplete="email" maxlength="200" required>
+        <div class="wpc-code" data-gt-code>
+          <button type="button" class="wpc-btn wpc-btn--ghost" data-gt-code-send>Email me a code</button>
+          <label for="gt-offer-code">6-digit code from that email</label>
+          <input id="gt-offer-code" name="email_code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required>
+          <p class="small" data-gt-code-status role="status" aria-live="polite">We email you a code to confirm the address is yours. No password.</p>
+        </div>
+        <label class="wpc-check" for="gt-offer-news"><input type="checkbox" id="gt-offer-news" name="newsletter" value="yes"> Send me West Peek news and event invites (optional).</label>
         <label class="wpc-check" for="gt-offer-consent"><input type="checkbox" id="gt-offer-consent" name="share_consent" value="yes" required> If the person who asked accepts my offer, West Peek may share my name and email with them in an email introduction.</label>
         <p class="small">Your offer and details come to us only. They never appear on the board.</p>
         <div class="wpc-offer__actions"><button type="submit" class="wpc-btn">Send my offer</button> <button type="button" class="wpc-btn wpc-btn--ghost" id="gt-offer-cancel">Cancel</button></div>

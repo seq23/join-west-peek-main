@@ -82,8 +82,8 @@
       "host": "joinwestpeek.com",
       "description": "Give and Take ask box (on /give-and-take and in the homepage Give and Take tile)",
       "destination": "own_store",
-      "via": "functions/api/lead.js -> GIVE_TAKE_DB (functions/_lib/give-take.mjs); email to Scooter; never the network sheet",
-      "reason": "Scooter, 27 Nov 2026: 'Submitting a Give and Take ask should not add anyone to the network list. Someone posting an ask has not signed up for updates.' Asks and offers are kept in Give and Take's own D1 and emailed to Scooter for review; a list option would be a separate unchecked box, not built until he decides it (his build spec marks it OPEN).",
+      "via": "functions/api/lead.js -> GIVE_TAKE_DB (functions/_lib/give-take.mjs); email to Scooter; the network sheet only through the ticked newsletter box",
+      "reason": "Scooter, 27 Nov 2026: 'Submitting a Give and Take ask should not add anyone to the network list. Someone posting an ask has not signed up for updates.' Asks and offers are kept in Give and Take's own D1 and emailed to Scooter for review. The one way onto the list is the separate, unchecked newsletter box (Scooter, 28 Nov 2026: 'Send me West Peek news and event invites (optional).'): ticked, with the email confirmed by the 6-digit code, the name and email only (never the ask or offer) go to the network list as form give_and_take_newsletter.",
       "named_by": "Scooter Taylor",
       "date": "2026-11-27"
     },
@@ -95,8 +95,8 @@
       "host": "joinwestpeek.com",
       "description": "Give and Take \"I can help with this\" offer form on /give-and-take",
       "destination": "own_store",
-      "via": "functions/api/lead.js -> GIVE_TAKE_DB (functions/_lib/give-take.mjs); email to Scooter; never the network sheet",
-      "reason": "Scooter, 27 Nov 2026: 'Submitting a Give and Take ask should not add anyone to the network list. Someone posting an ask has not signed up for updates.' Asks and offers are kept in Give and Take's own D1 and emailed to Scooter for review; a list option would be a separate unchecked box, not built until he decides it (his build spec marks it OPEN).",
+      "via": "functions/api/lead.js -> GIVE_TAKE_DB (functions/_lib/give-take.mjs); email to Scooter; the network sheet only through the ticked newsletter box",
+      "reason": "Scooter, 27 Nov 2026: 'Submitting a Give and Take ask should not add anyone to the network list. Someone posting an ask has not signed up for updates.' Asks and offers are kept in Give and Take's own D1 and emailed to Scooter for review. The one way onto the list is the separate, unchecked newsletter box (Scooter, 28 Nov 2026: 'Send me West Peek news and event invites (optional).'): ticked, with the email confirmed by the 6-digit code, the name and email only (never the ask or offer) go to the network list as form give_and_take_newsletter.",
       "named_by": "Scooter Taylor",
       "date": "2026-11-27"
     },

@@ -133,6 +133,8 @@ if (!GIVE_TAKE_OPEN) {
     ok("a posted ask is refused while closed (nothing sent or kept)", a.status === 410 && a.body.error === "give_take_closed", JSON.stringify(a));
     const o = await postLead({ lead_type: "give_and_take_offer", ask_id: "AAAAAAAAAAAAAAAA", name: "TEST Helper", email: `first-run-helper-${stamp}@example.test`, offer: "TEST offer", share_consent: "yes" });
     ok("a posted offer is refused while closed", o.status === 410 && o.body.error === "give_take_closed", JSON.stringify(o));
+    const cr = await fetch(base + "/api/give-take/code", { method: "POST", headers: { origin: base, "content-type": "application/json" }, body: JSON.stringify({ email: `first-run-asker-${stamp}@example.test` }) });
+    ok("no email code is sent while closed", cr.status === 410, cr.status);
   } else {
     console.log("  note: not a preview host, so no TEST ask is posted here");
   }
@@ -147,7 +149,17 @@ if (!isPreview) {
 } else if (b0.body.ok) {
   const stamp = Date.now().toString(36);
   const askWords = `TEST ask ${stamp}: an introduction to someone who has run a first-time founder workshop.`;
-  const post = postLead;
+  // Every ask and offer needs the 6-digit email code. On a preview the code endpoint hands the code
+  // back (test_code) so this TEST session can type it; production never does.
+  const post = async (fields) => {
+    const c = await fetch(base + "/api/give-take/code", { method: "POST", headers: { origin: base, "content-type": "application/json" }, body: JSON.stringify({ email: fields.email }) });
+    let cb = {};
+    try { cb = await c.json(); } catch {}
+    ok(`a 6-digit code is emailed to ${fields.email}`, c.status === 200 && /^\d{6}$/.test(cb.test_code || ""), JSON.stringify(cb));
+    return postLead({ ...fields, email_code: cb.test_code || "" });
+  };
+  const wrong = await postLead({ lead_type: "give_and_take_ask", name: "TEST Asker", email: `first-run-nocode-${stamp}@example.test`, ask: "TEST ask with no code" });
+  ok("an ask with no email code is refused", wrong.status === 400 && wrong.body.error === "code_missing", JSON.stringify(wrong.body));
   const ask = await post({ lead_type: "give_and_take_ask", name: "TEST Asker", email: `first-run-asker-${stamp}@example.test`, ask: askWords, help_kind: "Introduction" });
   ok("TEST ask submitted and saved", ask.status === 200 && ask.body.give_take === "saved" && ask.body.review?.approve, JSON.stringify(ask.body));
   ok("the ask never touched the network list", ask.body.sheet === "not_applicable", ask.body.sheet);
@@ -179,6 +191,9 @@ if (!isPreview) {
     const td = new URL(links.take_down).searchParams.get("t");
     const down = await fetch(base + "/api/give-take/review", { method: "POST", headers: { origin: base, "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ t: td }) });
     ok("Take down clears the TEST ask off the board", down.status === 200 && !onBoard(await board()));
+    const ti = new URL(links.introduce).searchParams.get("t");
+    const intro = await fetch(base + "/api/give-take/review", { method: "POST", headers: { origin: base, "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ t: ti }) });
+    ok("Mark introduced records the TEST ask as introduced (its 12-month clock starts)", intro.status === 200 && /Marked introduced/.test(await intro.text()));
   }
 }
 }

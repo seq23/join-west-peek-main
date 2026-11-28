@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "validate": "npm run build && npm run test:lead && npm run test:give-take-setup && npm run test:dashboard && npm run validate:dashboard-privacy && npm run validate:forms && npm run validate:disclosure && npm run validate:ventures-isolation && npm run validate:community-site",
+    "validate": "npm run build && npm run test:lead && npm run test:give-take-setup && node scripts/give_take_rehearse.mjs --out \"${TMPDIR:-/tmp}/give-take-rehearsal\" && npm run test:dashboard && npm run validate:dashboard-privacy && npm run validate:forms && npm run validate:disclosure && npm run validate:ventures-isolation && npm run validate:community-site",
     "validate:forms": "node scripts/validate_forms.mjs",
     "validate:disclosure": "node scripts/validate_disclosure.mjs",
     "validate:ventures-isolation": "node scripts/validate_ventures_isolation.mjs",
@@ -25,7 +25,9 @@
     "dashboard:setup": "node scripts/dashboard_setup.mjs",
     "first-run": "node scripts/first_run_all.mjs",
     "live-links": "node scripts/live_links.mjs",
-    "give-take:setup": "node scripts/give_take_setup.mjs"
+    "give-take:setup": "node scripts/give_take_setup.mjs",
+    "give-take:export": "node scripts/give_take_export.mjs",
+    "give-take:rehearse": "node scripts/give_take_rehearse.mjs"
   },
   "engines": {
     "node": ">=22.13"

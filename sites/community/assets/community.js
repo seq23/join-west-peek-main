@@ -655,6 +655,47 @@
     }).catch(function () { showNone(); });
   }
 
+  // ---------------------------------------------------------------- Give and Take email code
+  // "Email me a code" sends a 6-digit code to the address typed (/api/give-take/code); the form then
+  // needs that code to send (Scooter, 28 Nov 2026: "Verified email: yes, by a 6-digit email code").
+  var CODE_WORDS = {
+    invalid_email: 'Type your email address above first, then press the button.',
+    code_rate_limited: 'We have sent this address several codes in the last hour. Use the newest one, or try again later.',
+    code_not_emailed: 'We could not email a code just now. Try again in a minute.',
+    give_take_closed: 'Give and Take is opening soon. Nothing was sent.',
+    give_take_unavailable: 'We could not send a code just now. Try again in a minute.'
+  };
+  Array.prototype.forEach.call(document.querySelectorAll('[data-gt-code-send]'), function (btn) {
+    var box = btn.closest('[data-gt-code]');
+    var form = btn.closest('form');
+    var say = box && box.querySelector('[data-gt-code-status]');
+    var input = box && box.querySelector('input[name="email_code"]');
+    btn.addEventListener('click', function () {
+      var emailField = form && form.querySelector('input[name="email"]');
+      var email = emailField ? emailField.value.trim() : '';
+      if (!email || (emailField.checkValidity && !emailField.checkValidity())) {
+        if (say) say.textContent = CODE_WORDS.invalid_email;
+        if (emailField) emailField.focus();
+        return;
+      }
+      btn.disabled = true;
+      if (say) say.textContent = 'Sending your code…';
+      fetch('/api/give-take/code', { method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json' }, body: JSON.stringify({ email: email }) })
+        .then(function (r) { return r.json().catch(function () { return null; }).then(function (b) { return { ok: r.ok, b: b }; }); })
+        .then(function (res) {
+          if (res.ok && res.b && res.b.ok) {
+            if (say) say.textContent = 'We emailed a 6-digit code to ' + email + '. Type it here. It works for ' + (res.b.minutes || 15) + ' minutes.';
+            btn.textContent = 'Email me a new code';
+            if (input) input.focus();
+          } else if (say) {
+            say.textContent = CODE_WORDS[res.b && res.b.error] || CODE_WORDS.code_not_emailed;
+          }
+        })
+        .catch(function () { if (say) say.textContent = CODE_WORDS.code_not_emailed; })
+        .then(function () { btn.disabled = false; });
+    });
+  });
+
   // ---------------------------------------------------------------- Give and Take board
   // /give-and-take: approved asks from /api/give-take/board (words only; never a name, email or
   // avatar). "I can help with this" moves the ONE offer form under that ask and fills ask_id.
@@ -790,7 +831,10 @@
   var faqTile = document.getElementById('faqs');
   var faqInner = document.getElementById('tile-faq-inner');
   if (faqTile && faqInner) {
-    var isPreviewHost = /(^|\.)pages\.dev$|^localhost$|^127\.0\.0\.1$/.test(window.location.hostname);
+    // A BRANCH preview (<branch>.west-peek-community.pages.dev) or a local run only. The project's own
+    // alias west-peek-community.pages.dev serves the live site, so it hides the tile like joinwestpeek.com.
+    var hn = window.location.hostname;
+    var isPreviewHost = /^localhost$|^127\.0\.0\.1$/.test(hn) || (/\.pages\.dev$/.test(hn) && hn.split('.').length >= 4);
     fetch('/assets/data/faqs.json').then(function (r) { return r.ok ? r.json() : []; }).catch(function () { return []; }).then(function (faqs) {
       faqs = (Array.isArray(faqs) ? faqs : []).filter(function (f) { return f && f.q && f.a; });
       if (!faqs.length && !isPreviewHost) return;

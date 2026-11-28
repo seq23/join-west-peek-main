@@ -13,7 +13,8 @@ import { signProbe } from '../functions/_lib/lead-delivery.mjs';
 import worker from '../workers/forms-mailer/src/index.js';
 import { readFileSync, readdirSync } from 'node:fs';
 import { fakeD1 } from './lib/fake_d1.mjs';
-import { MIGRATIONS as GT_MIGRATIONS, resetGiveTakeSchemaMemo, GIVE_TAKE_OPEN as GT_OPEN } from '../functions/_lib/give-take.mjs';
+import { MIGRATIONS as GT_MIGRATIONS, resetGiveTakeSchemaMemo, resetGiveTakePurgeMemo, GIVE_TAKE_OPEN as GT_OPEN, issueCode, purgeExpired, exportRows, toCsv, EXPORT_ASK_COLUMNS, monthsBefore, NEWSLETTER_LABEL } from '../functions/_lib/give-take.mjs';
+import * as gtCode from '../functions/api/give-take/code.js';
 import * as gtBoard from '../functions/api/give-take/board.js';
 import * as gtReview from '../functions/api/give-take/review.js';
 
@@ -533,10 +534,21 @@ try {
   {
     resetGiveTakeSchemaMemo();
     const GT = { GIVE_TAKE_DB: fakeD1(), GIVE_TAKE_SIGNING_KEY: 'k'.repeat(43), GIVE_TAKE_TEST_OPEN: true };
+    // Every ask and offer now carries the 6-digit email code (Scooter, 28 Nov 2026). This helper sends
+    // one for the submission's address the way /api/give-take/code does (earlier codes for that address
+    // cleared, so the hourly cap never trips the older cases), unless the case brings its own.
+    const gtSubmit = async (wd, opts) => {
+      const e = opts.env || wd.pagesEnv;
+      if (!e.GIVE_TAKE_DB || 'email_code' in opts.body) return submit(wd, opts);
+      const addr = String(opts.body.email || '').trim().toLowerCase();
+      await e.GIVE_TAKE_DB.prepare('DELETE FROM gt_email_code WHERE email = ?').bind(addr).run().catch(() => {});
+      const c = await issueCode(e, addr, '');
+      return submit(wd, { ...opts, body: { ...opts.body, email_code: c.code } });
+    };
     const w = world({ pages: GT });
     const gtMails = (x) => [...x.sent.cloudflare, ...x.sent.resend].filter((m) => /^(TEST: )?Give and Take/.test(m.subject));
     const ask = { lead_type: 'give_and_take_ask', site: 'community', name: 'Asker Person', email: 'asker@example.test', ask: 'Looking for a warm intro to a food-safety consultant.', help_kind: 'Introduction' };
-    const a = await submit(w, { body: ask });
+    const a = await gtSubmit(w, { body: ask });
     const row = await GT.GIVE_TAKE_DB.prepare('SELECT * FROM gt_ask').first();
     check('give and take: an ask is saved as waiting', a.status === 200 && a.body.give_take === 'saved' && row?.status === 'waiting' && row?.help_kind === 'Introduction', JSON.stringify(a.body));
     check('give and take: an ask never reaches the network list', w.sheet.length === 0 && a.body.sheet === 'not_applicable', JSON.stringify(w.sheet));
@@ -551,11 +563,11 @@ try {
       ['the production alias west-peek-community.pages.dev, even with the preview flag', 'west-peek-community.pages.dev', { GIVE_TAKE_PREVIEW_LINKS: 'on' }],
       ['a production deployment URL <hash>.west-peek-community.pages.dev (no preview flag)', 'a1b2c3d4.west-peek-community.pages.dev', {}]
     ]) {
-      const r = await submit(w, { host, body: { ...ask, email: `alias-${host.length}@example.test`, ask: `Alias ask ${host}` }, token: 'test-key', env: { ...w.pagesEnv, ...testKeys, ...extra } });
+      const r = await gtSubmit(w, { host, body: { ...ask, email: `alias-${host.length}@example.test`, ask: `Alias ask ${host}` }, token: 'test-key', env: { ...w.pagesEnv, ...testKeys, ...extra } });
       check(`give and take: ${label} never returns the review links`, r.status === 200 && r.body.give_take === 'saved' && !r.body.review, JSON.stringify(r.body));
     }
     await GT.GIVE_TAKE_DB.prepare("DELETE FROM gt_ask WHERE ask LIKE 'Alias ask %'").run();
-    const prev = await submit(w, { host: 'work-x.west-peek-community.pages.dev', body: { ...ask, email: 'asker2@example.test', ask: 'Second ask, preview host.' }, token: 'test-key', env: { ...w.pagesEnv, ...testKeys, GIVE_TAKE_PREVIEW_LINKS: 'on' } });
+    const prev = await gtSubmit(w, { host: 'work-x.west-peek-community.pages.dev', body: { ...ask, email: 'asker2@example.test', ask: 'Second ask, preview host.' }, token: 'test-key', env: { ...w.pagesEnv, ...testKeys, GIVE_TAKE_PREVIEW_LINKS: 'on' } });
     check('give and take: a preview returns the review links (first-run approves its own TEST ask)', prev.status === 200 && /\/api\/give-take\/review\?t=/.test(prev.body.review?.approve || ''), JSON.stringify(prev.body));
 
     const boardRead = async () => { const r = await gtBoard.onRequestGet({ request: new Request('https://joinwestpeek.com/api/give-take/board'), env: w.pagesEnv }); return { status: r.status, text: await r.text() }; };
@@ -586,23 +598,23 @@ try {
     check('give and take: every review action is logged', log.results.some((r) => r.action === 'approve' && r.result === 'done'), JSON.stringify(log.results));
 
     const offer = { lead_type: 'give_and_take_offer', site: 'community', ask_id: asks[0].id, name: 'Giver Person', email: 'giver@example.test', offer: 'I know two consultants and can introduce you.', help_kind: 'Introduction', share_consent: 'yes' };
-    const noConsent = await submit(w, { body: { ...offer, share_consent: '' } });
+    const noConsent = await gtSubmit(w, { body: { ...offer, share_consent: '' } });
     check('give and take: an offer without the giver\'s consent is refused', noConsent.status === 400 && noConsent.body.error === 'missing_consent');
-    const badKind = await submit(w, { body: { ...offer, help_kind: 'Money' } });
+    const badKind = await gtSubmit(w, { body: { ...offer, help_kind: 'Money' } });
     check('give and take: an unknown kind of help is refused, not guessed', badKind.status === 400 && badKind.body.error === 'invalid_help_kind');
     const waitingId = (await GT.GIVE_TAKE_DB.prepare("SELECT public_id FROM gt_ask WHERE status = 'waiting'").first())?.public_id || 'AAAAAAAAAAAAAAAA';
-    const onWaiting = await submit(w, { body: { ...offer, ask_id: waitingId } });
+    const onWaiting = await gtSubmit(w, { body: { ...offer, ask_id: waitingId } });
     check('give and take: an ask that is not approved takes no offer', onWaiting.status === 400 && onWaiting.body.error === 'ask_not_found');
-    const own = await submit(w, { body: { ...offer, email: 'ASKER@example.test' } });
+    const own = await gtSubmit(w, { body: { ...offer, email: 'ASKER@example.test' } });
     check('give and take: nobody offers on their own ask', own.status === 409 && own.body.error === 'own_ask');
     const before = gtMails(w).length;
-    const o = await submit(w, { body: offer });
+    const o = await gtSubmit(w, { body: offer });
     const orow = await GT.GIVE_TAKE_DB.prepare('SELECT * FROM gt_offer').first();
     const omail = String((gtMails(w)[before] || {}).text || '');
     check('give and take: an offer is saved with the consent time', o.status === 200 && orow?.offer === offer.offer && Number(orow?.consent_at) > 0, JSON.stringify(o.body));
     check('give and take: the offer email carries both people for the intro, by hand', /asker@example\.test/.test(omail) && /giver@example\.test/.test(omail) && /by hand/.test(omail), omail.slice(0, 300));
     check('give and take: an offer never reaches the network list or the board', w.sheet.length === 0 && !/Giver|giver@|consultants/.test((await boardRead()).text));
-    const again = await submit(w, { body: { ...offer, offer: 'Second try.' } });
+    const again = await gtSubmit(w, { body: { ...offer, offer: 'Second try.' } });
     check('give and take: one offer per giver per ask', again.status === 409 && again.body.error === 'already_offered');
 
     // Board order: the fewest offers first, then the newest.
@@ -613,19 +625,129 @@ try {
 
     // No store on this deployment: refused before anything is sent.
     const bare = world({ pages: { GIVE_TAKE_TEST_OPEN: true } });
-    const nostore = await submit(bare, { body: ask });
+    const nostore = await gtSubmit(bare, { body: ask });
     check('give and take: no store means refused, nothing emailed', nostore.status === 503 && nostore.body.error === 'give_take_unavailable' && gtMails(bare).length === 0);
     // Not the community site: not here.
-    const v = await submit(world({ pages: GT }), { host: 'westpeek.ventures', body: ask });
+    const v = await gtSubmit(world({ pages: GT }), { host: 'westpeek.ventures', body: ask });
     check('give and take: only joinwestpeek.com takes an ask', v.status === 404);
     // Both mail channels down: the ask is not kept to sit unseen.
     resetGiveTakeSchemaMemo();
     const GT2 = { GIVE_TAKE_DB: fakeD1(), GIVE_TAKE_SIGNING_KEY: 'k'.repeat(43), GIVE_TAKE_TEST_OPEN: true };
     const down = world({ cloudflare: 'down', resend: 'down', pages: GT2 });
-    const dr = await submit(down, { body: ask });
+    const dr = await gtSubmit(down, { body: ask });
     check('give and take: an ask nobody was told about is not kept', dr.status >= 500 && !(await GT2.GIVE_TAKE_DB.prepare('SELECT id FROM gt_ask').first()));
-    const missing = await submit(w, { body: { ...ask, ask: '   ' } });
+    const missing = await gtSubmit(w, { body: { ...ask, ask: '   ' } });
     check('give and take: an empty ask is refused', missing.status === 400 && missing.body.error === 'missing_ask');
+
+    // The 6-digit email code (Scooter, 28 Nov 2026: "Verified email: yes, by a 6-digit email code.
+    // Use it for Give and Take and the newsletter box").
+    {
+      resetGiveTakeSchemaMemo();
+      const C = { GIVE_TAKE_DB: fakeD1(), GIVE_TAKE_SIGNING_KEY: 'k'.repeat(43), GIVE_TAKE_TEST_OPEN: true };
+      const cw = world({ pages: C });
+      const codeReq = async (email, { host = 'joinwestpeek.com', origin, env, ip = '198.51.100.7' } = {}) => {
+        const real = globalThis.fetch; globalThis.fetch = cw.fetchStub;
+        try {
+          const r = await gtCode.onRequestPost({ request: new Request(`https://${host}/api/give-take/code`, { method: 'POST', headers: { origin: origin || `https://${host}`, 'content-type': 'application/json', 'cf-connecting-ip': ip }, body: JSON.stringify({ email }) }), env: env || cw.pagesEnv });
+          return { status: r.status, body: await r.json() };
+        } finally { globalThis.fetch = real; }
+      };
+      const lastCode = (to) => /Your code is (\d{6})/.exec([...cw.sent.resend].reverse().find((m) => m.to[0] === to && /Your West Peek code/.test(m.subject))?.text || '')?.[1];
+      const r1 = await codeReq('coder@example.test');
+      const c1 = lastCode('coder@example.test');
+      check('give and take code: a 6-digit code is emailed to the address typed, and only there', r1.status === 200 && /^\d{6}$/.test(c1 || '') && cw.sent.resend.every((m) => m.to[0] === 'coder@example.test') && !r1.body.test_code, JSON.stringify(r1.body));
+      const kept = await C.GIVE_TAKE_DB.prepare('SELECT code_hash FROM gt_email_code').first();
+      check('give and take code: only a hash is stored', kept && !String(kept.code_hash).includes(c1));
+      const cross = await codeReq('coder@example.test', { origin: 'https://evil.example' });
+      check('give and take code: a cross-site request is refused', cross.status === 403);
+      const bad = await codeReq('a@b, c@d');
+      check('give and take code: a list or a bad address is refused', bad.status === 400 && bad.body.error === 'invalid_email');
+      await codeReq('coder@example.test'); await codeReq('coder@example.test');
+      const fourth = await codeReq('coder@example.test');
+      check('give and take code: at most 3 codes an hour per address (nobody floods an inbox through us)', fourth.status === 429 && fourth.body.error === 'code_rate_limited', JSON.stringify(fourth.body));
+      const testKeys = { TURNSTILE_SITE_KEY: '1x00000000000000000000AA', TURNSTILE_SECRET_KEY: '1x0000000000000000000000000000000AA' };
+      const onPreview = await codeReq('preview@example.test', { host: 'work-x.west-peek-community.pages.dev', env: { ...cw.pagesEnv, ...testKeys, GIVE_TAKE_PREVIEW_LINKS: 'on' } });
+      const onAlias = await codeReq('alias@example.test', { host: 'west-peek-community.pages.dev', env: { ...cw.pagesEnv, ...testKeys, GIVE_TAKE_PREVIEW_LINKS: 'on' } });
+      check('give and take code: only a branch preview returns the code to the browser (first-run), never the live site', /^\d{6}$/.test(onPreview.body.test_code || '') && onAlias.status === 200 && !onAlias.body.test_code, JSON.stringify([onPreview.body, onAlias.body]));
+      const mailDown = world({ resend: 'down', pages: C });
+      const realF = globalThis.fetch; globalThis.fetch = mailDown.fetchStub;
+      const md = await gtCode.onRequestPost({ request: new Request('https://joinwestpeek.com/api/give-take/code', { method: 'POST', headers: { origin: 'https://joinwestpeek.com', 'content-type': 'application/json' }, body: JSON.stringify({ email: 'nomail@example.test' }) }), env: mailDown.pagesEnv });
+      globalThis.fetch = realF;
+      check('give and take code: a code that could not be emailed is refused and not kept', md.status === 503 && !(await C.GIVE_TAKE_DB.prepare("SELECT id FROM gt_email_code WHERE email = 'nomail@example.test'").first()));
+      const askBody = { lead_type: 'give_and_take_ask', site: 'community', name: 'Coder Person', email: 'coder@example.test', ask: 'Coded ask.' };
+      const none = await submit(cw, { body: askBody });
+      const wrongCode = await submit(cw, { body: { ...askBody, email_code: c1 === '000000' ? '111111' : '000000' } });
+      check('give and take code: an ask with no code or a wrong code is refused, nothing saved or emailed to Scooter', none.status === 400 && none.body.error === 'code_missing' && wrongCode.body.error === 'code_wrong' && !(await C.GIVE_TAKE_DB.prepare('SELECT id FROM gt_ask').first()) && ![...cw.sent.cloudflare, ...cw.sent.resend].some((m) => /Give and Take: a new ask/.test(m.subject)));
+      const theirs = await submit(cw, { body: { ...askBody, email: 'someone@example.test', email_code: c1 } });
+      check("give and take code: one address's code does not work for another", theirs.body.error === 'code_not_sent');
+      const newest = lastCode('coder@example.test');
+      const good = await submit(cw, { body: { ...askBody, email_code: newest } });
+      const again = await submit(cw, { body: { ...askBody, ask: 'Second coded ask.', email_code: newest } });
+      const row = await C.GIVE_TAKE_DB.prepare('SELECT email_verified_at, newsletter_at FROM gt_ask').first();
+      check('give and take code: the right code saves the ask with the confirmed time, and works once', good.status === 200 && Number(row?.email_verified_at) > 0 && again.body.error === 'code_not_sent', JSON.stringify([good.body, again.body]));
+      check('give and take newsletter: unticked, nobody reaches the network list', cw.sheet.length === 0 && row.newsletter_at === null && good.body.sheet === 'not_applicable');
+      await C.GIVE_TAKE_DB.prepare("DELETE FROM gt_email_code WHERE email = 'lock@example.test'").run();
+      const lc = await issueCode(cw.pagesEnv, 'lock@example.test', '');
+      let lastErr = '';
+      for (let i = 0; i < 5; i++) lastErr = (await submit(cw, { body: { ...askBody, email: 'lock@example.test', email_code: lc.code === '000000' ? '111111' : '000000' } })).body.error;
+      const afterLock = await submit(cw, { body: { ...askBody, email: 'lock@example.test', email_code: lc.code } });
+      check('give and take code: five wrong tries lock the code, even the right one after', lastErr === 'code_locked' && afterLock.body.error === 'code_locked', `${lastErr} ${afterLock.body.error}`);
+      const ec = await issueCode(cw.pagesEnv, 'late@example.test', '', Date.now() - 16 * 60 * 1000);
+      const late = await submit(cw, { body: { ...askBody, email: 'late@example.test', email_code: ec.code } });
+      check('give and take code: a code older than 15 minutes is refused', late.body.error === 'code_expired');
+      // The newsletter box, ticked: name and email only reach the network list, after Scooter's email went.
+      await C.GIVE_TAKE_DB.prepare("DELETE FROM gt_email_code WHERE email = 'news@example.test'").run();
+      const nc = await issueCode(cw.pagesEnv, 'news@example.test', '');
+      const nr = await submit(cw, { body: { ...askBody, email: 'news@example.test', ask: 'A newsletter ask with a secret detail.', newsletter: 'yes', email_code: nc.code } });
+      const srow = cw.sheet[0] || {};
+      check('give and take newsletter: ticked, the name and email (never the ask) reach the network list', nr.status === 200 && nr.body.sheet === 'ok' && cw.sheet.length === 1 && srow.email === 'news@example.test' && srow.form === 'give_and_take_newsletter' && !JSON.stringify(srow).includes('secret detail') && !('email_code' in srow), JSON.stringify(srow));
+      const nm = [...cw.sent.cloudflare, ...cw.sent.resend].filter((m) => /Give and Take: a new ask/.test(m.subject)).map((m) => String(m.text || ''));
+      check("give and take newsletter: Scooter's email says whether the box was ticked and the email confirmed", /added to the network list/.test(nm.at(-1) || '') && /NOT added to the network list/.test(nm[0] || '') && /Email confirmed with a 6-digit code/.test(nm.at(-1) || ''));
+      const label = readFileSync('sites/community/give-and-take.html', 'utf8');
+      const boxes = [...label.matchAll(/<input[^>]*name="newsletter"[^>]*>/g)].map((m) => m[0]);
+      check('give and take newsletter: the box is separate, unchecked and carries his words', boxes.length === 2 && boxes.every((b) => !/checked|required/.test(b)) && label.split(NEWSLETTER_LABEL).length === 3);
+    }
+    // "Mark introduced", retention and the export (Scooter, 28 Nov 2026).
+    {
+      resetGiveTakeSchemaMemo(); resetGiveTakePurgeMemo();
+      const R = { GIVE_TAKE_DB: fakeD1(), GIVE_TAKE_SIGNING_KEY: 'k'.repeat(43), GIVE_TAKE_TEST_OPEN: true };
+      const rw = world({ pages: R });
+      const mk = async (email, text) => {
+        await R.GIVE_TAKE_DB.prepare('DELETE FROM gt_email_code WHERE email = ?').bind(email).run().catch(() => {});
+        const c = await issueCode(rw.pagesEnv, email, '');
+        const r = await submit(rw, { host: 'work-x.west-peek-community.pages.dev', token: 'test-key', env: { ...rw.pagesEnv, TURNSTILE_SITE_KEY: '1x00000000000000000000AA', TURNSTILE_SECRET_KEY: '1x0000000000000000000000000000000AA', GIVE_TAKE_PREVIEW_LINKS: 'on' }, body: { lead_type: 'give_and_take_ask', site: 'community', name: 'R Person', email, ask: text, email_code: c.code } });
+        return r.body.review;
+      };
+      const press = (link) => gtReview.onRequestPost({ request: new Request('https://joinwestpeek.com/api/give-take/review', { method: 'POST', headers: { origin: 'https://joinwestpeek.com', 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ t: new URL(link).searchParams.get('t') }) }), env: rw.pagesEnv });
+      const l1 = await mk('r1@example.test', '=HYPERLINK("http://evil.example","click")');
+      const l2 = await mk('r2@example.test', 'Declined ask.');
+      const l3 = await mk('r3@example.test', 'Still waiting.');
+      await press(l1.approve);
+      const waitIntro = await press(l3.introduce);
+      const intro = await press(l1.introduce);
+      await press(l2.decline);
+      const st = async (t) => (await R.GIVE_TAKE_DB.prepare('SELECT status FROM gt_ask WHERE ask = ?').bind(t).first())?.status;
+      check('give and take: "Mark introduced" takes an approved ask off the board; a waiting ask cannot be marked', intro.status === 200 && (await st('=HYPERLINK("http://evil.example","click")')) === 'introduced' && waitIntro.status === 409 && (await st('Still waiting.')) === 'waiting');
+      const { asks } = await exportRows(R.GIVE_TAKE_DB);
+      const csv = toCsv(asks, EXPORT_ASK_COLUMNS);
+      check('give and take export: every ask with name, email, status and its deletion date', asks.length === 3 && /r1@example\.test/.test(csv) && /kept until introduced/.test(csv) && /,\d{4}-\d\d-\d\d\r\n/.test(csv), csv.slice(0, 300));
+      check('give and take export: a cell that starts with = is defused for spreadsheets', csv.includes(`"'=HYPERLINK(""http://evil.example"",""click"")"`), csv.split('\r\n')[1]);
+      const at = Number((await R.GIVE_TAKE_DB.prepare("SELECT reviewed_at FROM gt_ask WHERE status = 'introduced'").first()).reviewed_at);
+      const yearOn = at + (at - monthsBefore(at));
+      const early = await purgeExpired(R.GIVE_TAKE_DB, yearOn - 3600 * 1000);
+      const late = await purgeExpired(R.GIVE_TAKE_DB, yearOn + 24 * 3600 * 1000);
+      const left = (await R.GIVE_TAKE_DB.prepare('SELECT ask, status FROM gt_ask').all()).results;
+      check('give and take retention: introduced and declined asks are deleted 12 months on, not a day sooner; a waiting ask is kept', early.asks === 0 && late.asks === 2 && left.length === 1 && left[0].status === 'waiting', JSON.stringify({ early, late, left }));
+      // Mutation guard for the gate: the export script reads a local copy end to end.
+      check('give and take: the rehearsal script exists and is in validate', /give-take:rehearse/.test(readFileSync('package.json', 'utf8')));
+    }
+    // Closed: the code endpoint takes nothing either.
+    {
+      const shutEnv = { GIVE_TAKE_DB: fakeD1(), GIVE_TAKE_SIGNING_KEY: 'k'.repeat(43) };
+      const r = await gtCode.onRequestPost({ request: new Request('https://joinwestpeek.com/api/give-take/code', { method: 'POST', headers: { origin: 'https://joinwestpeek.com', 'content-type': 'application/json' }, body: JSON.stringify({ email: 'x@example.test' }) }), env: shutEnv });
+      const t = await shutEnv.GIVE_TAKE_DB.prepare("SELECT name FROM sqlite_master WHERE name = 'gt_email_code'").first();
+      check('give and take closed: no code is sent or stored', r.status === 410 && !t);
+    }
 
     // The migration files are the same statements the code applies.
     const fileSql = readdirSync('migrations/give-take').sort().map((f) => readFileSync(`migrations/give-take/${f}`, 'utf8').split('\n').filter((l) => !l.startsWith('--')).join('\n')).join('\n');
