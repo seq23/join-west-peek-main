@@ -178,6 +178,11 @@ if (!GIVE_TAKE_OPEN) {
     ok("the sample never sends (nothing kept or emailed)", sent.status === 400 && sent.body.error === "sample_form", JSON.stringify(sent));
     const fc = await fetch(base + "/api/email-code", { method: "POST", headers: { origin: base, "content-type": "application/json" }, body: JSON.stringify({ email: "not an address", purpose: "form" }) });
     ok("the email-code door answers (a bad address is refused 400)", fc.status === 400, fc.status);
+    // The code store every published form needs when the newsletter box is ticked (review, 28 Nov
+    // 2026): on this preview a code is issued, emailed (to Resend's own test inbox) and handed back.
+    const nc = await fetch(base + "/api/email-code", { method: "POST", headers: { origin: base, "content-type": "application/json" }, body: JSON.stringify({ email: "delivered@resend.dev", purpose: "form" }) });
+    let ncb = {}; try { ncb = await nc.json(); } catch {}
+    ok("the newsletter box's code store is set up: a ticked box gets a 6-digit code (never 503 code_unavailable)", nc.status === 200 && /^\d{6}$/.test(ncb.test_code || ""), `${nc.status} ${JSON.stringify(ncb)}`);
   }
 }
 

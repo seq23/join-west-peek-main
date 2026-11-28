@@ -146,5 +146,5 @@ export function giveTakeMail(kind, payload) {
   };
 }
 function listLine(p) {
-  return p.newsletter === 'yes' ? `Ticked "${NEWSLETTER_LABEL.replace(/ \(optional\)\.$/, '')}": added to the network list (name and email only).` : 'This person was NOT added to the network list (the newsletter box was not ticked).';
+  return p.newsletter === 'yes' ? `Ticked "${NEWSLETTER_LABEL.replace(/ \(optional\)\.$/, '')}" (email confirmed by code). They join the network list only when you add them in Network OS.` : 'The newsletter box was not ticked.';
 }

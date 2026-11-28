@@ -105,6 +105,10 @@ const prod = await run('production');
 if (prod.code !== 0 || !/preview links flag removed/.test(prod.out)) fails.push(`production run did not remove the planted flag: ${prod.out.trim().split('\n').pop()}`);
 if (proj.deployment_configs.production.env_vars?.GIVE_TAKE_PREVIEW_LINKS) fails.push('GIVE_TAKE_PREVIEW_LINKS still on production after the production run');
 if (!proj.deployment_configs.production.env_vars?.GIVE_TAKE_SIGNING_KEY) fails.push('production run did not add its own signing key');
+// A fresh database holds the code store and nothing shaped for names: no ask, offer or review tables.
+const prodDb = [...dbs.values()].find((d) => d.name === 'west-peek-community-give-take-production');
+const tables = prodDb ? prodDb.sql.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name").all().map((r) => r.name).join(',') : 'no database';
+if (tables !== 'gt_email_code,gt_schema_version') fails.push(`fresh production database has tables ${tables}, not only the code store`);
 const prod2 = await run('production');
 if (prod2.code !== 0 || !/preview links flag absent/.test(prod2.out)) fails.push(`second production run added the flag: ${prod2.out.trim().split('\n').pop()}`);
 server.close();

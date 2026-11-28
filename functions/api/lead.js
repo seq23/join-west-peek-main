@@ -68,7 +68,7 @@ import {
 } from '../_lib/lead-delivery.mjs';
 import { recordWebInquiry } from '../_lib/pd/deal.mjs';
 import { kindOf, giveTakeOpen, giveTakeProblem, giveTakeMail, giveTakePayload, wantsNewsletter } from '../_lib/give-take.mjs';
-import { codeStoreReady, checkCode, spendCode } from '../_lib/email-code.mjs';
+import { codeStoreReady, checkCode, claimCode, releaseCode } from '../_lib/email-code.mjs';
 import { FORM_LEAD_TYPE, SAMPLE_SLUG, validSlug, normalizeForm, readAnswers, answersMail } from '../_lib/site-forms.mjs';
 import { fetchForm, postFormResponse, postGiveTake, submissionId as newSubmissionId } from '../_lib/network-os.mjs';
 
@@ -550,6 +550,7 @@ export async function onRequestPost({ request, env, waitUntil }) {
   // form answer with the newsletter box ticked, needs the newest code sent to that address by
   // /api/email-code. Spent only once the record is kept in Network OS.
   let codeId = null;
+  let codeClaimedAt = null;
   let confirmedAt = null;
   if (gtKind || (isSiteForm && wantsNewsletter(fields))) {
     if (!codeStoreReady(env)) {
@@ -621,7 +622,18 @@ export async function onRequestPost({ request, env, waitUntil }) {
           newsletter: wantsNewsletter(fields) ? 'yes' : 'no', email_confirmed_at: confirmedAt ? new Date(confirmedAt).toISOString() : '',
           test, submitted_at: new Date(at).toISOString()
         };
+    if (codeId) {
+      // Claimed before the write, so two submissions racing with one code cannot both be kept.
+      codeClaimedAt = Date.now();
+      let claimed = false;
+      try { claimed = await claimCode(env, codeId, codeClaimedAt); } catch (err) {
+        console.error('lead refused', JSON.stringify({ reason: 'email_code_claim', form: formName, host, error: String(err).slice(0, 200) }));
+        return json({ ok: false, error: 'code_unavailable', message: 'We could not take that just now. Please try again in a few minutes.' }, 503);
+      }
+      if (!claimed) return json({ ok: false, error: 'code_not_sent' }, 400);
+    }
     const kept = gtKind ? await postGiveTake(env, payload) : await postFormResponse(env, payload);
+    if (kept.state !== 'ok' && codeId) await releaseCode(env, codeId, codeClaimedAt);
     if (kept.state === 'refused' && ['ask_not_found', 'own_ask', 'already_offered', 'form_closed', 'form_not_found'].includes(kept.error)) {
       return json({ ok: false, error: kept.error }, kept.error === 'form_closed' ? 410 : kept.error.endsWith('not_found') ? 404 : 409);
     }
@@ -630,7 +642,6 @@ export async function onRequestPost({ request, env, waitUntil }) {
       return json({ ok: false, error: gtKind ? 'give_take_unavailable' : 'forms_unavailable', message: 'We could not take that just now. Please try again in a few minutes.' }, 503);
     }
     nosId = String(kept.data.id || kept.data.response_id || '');
-    if (codeId) await spendCode(env, codeId).catch((err) => console.error('email code not marked used', String(err).slice(0, 200)));
     nosMail = gtKind
       ? giveTakeMail(gtKind, payload)
       : answersMail(siteForm, formAnswers, { name: payload.name, email: payload.email, newsletter: payload.newsletter === 'yes', submittedAt: payload.submitted_at });

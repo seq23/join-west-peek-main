@@ -1,17 +1,19 @@
 #!/usr/bin/env node
 /**
- * give-take:setup — give one environment of Give and Take (joinwestpeek.com) its own store.
+ * give-take:setup — give one environment of joinwestpeek.com its 6-digit email code store. Needed by
+ * every Network OS form (the newsletter box) as well as Give and Take, so production is set up before
+ * the Forms merge, not only when Give and Take opens.
  *
  *   npm run give-take:setup -- --env preview|production [--branch <git branch>] [--redeploy]
  *
  * Every step is safe to repeat:
  *   1. finds the community Pages project (the one serving joinwestpeek.com; --project overrides);
  *   2. finds or creates the D1 database  west-peek-community-give-take-<env>;
- *   3. applies the migrations in functions/_lib/give-take.mjs (MIGRATIONS; additive; each version
+ *   3. applies the migrations in functions/_lib/email-code.mjs (MIGRATIONS; additive; each version
  *      recorded in gt_schema_version, so a re-run applies nothing twice);
  *   4. binds it to that project as GIVE_TAKE_DB for that environment;
  *   5. makes sure that environment has GIVE_TAKE_SIGNING_KEY (32 random bytes, the Pages secret that
- *      signs the review links in Scooter's email) — generated here only when absent, never printed;
+ *      keys the code hashes) — generated here only when absent, never printed;
  *   6. when the binding or the key changed (or with --redeploy): waits for that environment's newest
  *      deployment to finish and redeploys that same commit, so the binding is live when setup exits.
  * Preview and production never share a database or a key: approving the preview cannot touch live
@@ -99,8 +101,8 @@ for (const m of MIGRATIONS) {
 }
 // Prove the schema is really there (an ALTER that failed for a reason other than "already there"
 // would otherwise hide behind the soft call above).
-const cols = ((await query("SELECT name FROM pragma_table_info('gt_offer')"))?.[0]?.results || []).map((r) => r.name);
-if (!cols.includes('consent_at')) stop(1, `give-take:setup env=${env}: gt_offer has no consent_at column after migrating; done so far: ${done.join(', ')}`);
+const cols = ((await query("SELECT name FROM pragma_table_info('gt_email_code')"))?.[0]?.results || []).map((r) => r.name);
+if (!['code_hash', 'expires_at', 'tries', 'used_at'].every((c) => cols.includes(c))) stop(1, `give-take:setup env=${env}: gt_email_code is not complete after migrating; done so far: ${done.join(', ')}`);
 done.push(`migrations applied=${applied}`);
 
 // 4 + 5. Pages binding and the link-signing key
@@ -156,6 +158,6 @@ if (patch.d1_databases || patch.env_vars || flag('redeploy')) {
   done.push(`redeploy ${redeployState}`);
 }
 
-const counts = (await query("SELECT (SELECT COUNT(*) FROM gt_ask) AS asks, (SELECT COUNT(*) FROM gt_ask WHERE status = 'approved') AS approved, (SELECT COUNT(*) FROM gt_offer) AS offers"))?.[0]?.results?.[0] || {};
+const counts = (await query('SELECT COUNT(*) AS codes FROM gt_email_code'))?.[0]?.results?.[0] || {};
 if (redeployState.startsWith('FAILED')) stop(1, `give-take:setup env=${env} ${done.join(', ')}`);
-console.log(`GIVE_TAKE_SETUP OK env=${env} db=${dbName} ${done.join(', ')} asks=${counts.asks ?? '?'} approved=${counts.approved ?? '?'} offers=${counts.offers ?? '?'}`);
+console.log(`GIVE_TAKE_SETUP OK env=${env} db=${dbName} ${done.join(', ')} codes=${counts.codes ?? '?'}`);

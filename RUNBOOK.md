@@ -179,7 +179,7 @@ where is declared in `shared/forms-register.json` and enforced by rule FORM-10.
   before the bot check, any count, email or Network OS call, and `/api/email-code` sends no Give and
   Take code. Only code opens it (the tests' `GIVE_TAKE_TEST_OPEN` must be the boolean `true`, which no
   Pages variable can be). **To open it** (only on his words): `GIVE_TAKE_OPEN = true` in a PR, first-run
-  on the preview, `give-take:setup -- --env production` BEFORE the merge (the code store).
+  on the preview. (The code store it needs is already set up on production: see the 6-digit email code below.)
 - **Give and Take and Forms are run from Network OS** (Scooter, 28 Nov 2026: "I want to manage
   everything from Network OS (network.joinwestpeek.com), not a separate tool"). This repo is the
   public half; `west-peek-network-os` holds the records, the review, the export and the deletion.
@@ -224,10 +224,18 @@ where is declared in `shared/forms-register.json` and enforced by rule FORM-10.
     (names kept from PR #44; set by `give-take:setup`); 15 minutes, works once, newest only, 5 wrong
     tries lock it, 3 an hour per address / 10 per connection / 300 a day site-wide, deleted after a
     day. It is spent only once Network OS has kept the record, so a Network OS outage never burns it.
-    No code store on a deployment: a ticked newsletter box is refused 503 with "untick the news box to
-    send without it". A branch preview with `GIVE_TAKE_PREVIEW_LINKS=on` (preview environment only)
+    **The code store is needed by Forms, not only Give and Take**: Forms are not behind `GIVE_TAKE_OPEN`,
+    so every published form's ticked newsletter box needs it the moment Forms lands. Without it a ticked
+    box is refused 503 with "untick the news box to send without it". So `give-take:setup -- --env
+    preview --branch <branch>` runs in BUILD and `give-take:setup -- --env production` runs BEFORE the
+    Forms merge (then `--env production --redeploy` after the deploy), never left for when Give and Take
+    opens. first-run on a preview fails unless a `purpose: "form"` code is issued. The code is claimed
+    before the record goes to Network OS (two racing submissions keep one) and released if Network OS
+    does not keep it. A branch preview with `GIVE_TAKE_PREVIEW_LINKS=on` (preview environment only)
     returns the code as `test_code` so first-run can type it; never `west-peek-community.pages.dev`.
-    The ask/offer tables PR #44's migrations made stay in that schema (additive only) and are unused.
+    The store's schema is the code table only (`migrations/give-take/0001_code_store.sql`); a new
+    database gets no ask, offer or review table. The preview database PR #44 made keeps its old, unused
+    tables (nothing reads them); production never had them.
   - The newsletter consent travels with the record (`newsletter: "yes"`, `email_confirmed_at`); Network
     OS carries it onto the contact when the reviewer adds the person. The privacy page is NOT changed
     until Scooter approves the drafted paragraph.
@@ -561,7 +569,7 @@ Derived by Porter from this repo's `package.json` because the RUNBOOK had no suc
 - `dashboard:status` — `node scripts/dashboard_status.mjs --env preview|production`: READ ONLY (SELECT statements only, refused otherwise) against that environment's D1: each connection (connected / broken / not connected), which sheets are named, synced kinds with row counts, whether his tracker is read (Google connected, tracker or Work sheet named, deals synced with rows) and written (count and time of the last saved-and-checked tracker write), and site inquiries kept; on production it also reads the westpeekproductions.com zone's Email Address Obfuscation setting (a GET; the cause of "[email protected]", which the dashboard opts out of with `no-transform` and `email_off` markers). Prints states, counts and times only, never a row, name, sheet title, address or figure; on production it also reads the live `/dashboard` Cache-Control header (no cookie, one GET) and gives `address_readable=yes|after_land|unknown`: `yes` when obfuscation is off or production already serves `no-transform`, `after_land` while production still serves the code before this fix, never `yes` on a missing reading; also reads whether the Google sign-in app's keys are on that environment (`google_app=set|not_set|unknown`: the Pages project's variable NAMES, or a pair pasted on Connections; never a value) and prints `next=`, the steps still between it and "reads and writes your tracker, addresses readable", in order: `land` (production still serves the old code), `set_google_app` (ask `pages_env` for `GOOGLE_OAUTH_CLIENT_ID`/`_SECRET` on `west-peek-productions`), `connect_google` (Scooter presses Connect Google on the live Connections page), `name_tracker_sheet`, `first_tracker_write`, `check_again` (a reading was missing), or `none`; ends with `OUTPUT dashboard:status env=… reads_tracker=… writes_tracker=… connected=… not_connected=… sheets_named=… site_inquiries=… email_obfuscation=… address_readable=… google_app=… next=…`. NAMED STOP (exit 2) on a missing `CLOUDFLARE_API_TOKEN`/`CLOUDFLARE_ACCOUNT_ID`, an unknown env, no database or no owner row. Safe on production at any time (it changes nothing); it answers "does the live dashboard read and write my tracker".
 - `validate:dashboard-privacy` — `node scripts/validate_dashboard_privacy.mjs`
 - `give-take:setup` — `node scripts/give_take_setup.mjs --env preview|production [--branch <git branch>] [--redeploy]`: sets up
-  the 6-digit email code's store (Give and Take and the forms' newsletter box). Finds the
+  the 6-digit email code's store (every Network OS form's newsletter box, and Give and Take). Finds the
   Pages project serving joinwestpeek.com, finds or creates D1 `west-peek-community-give-take-<env>`,
   applies the additive migrations (`MIGRATIONS` in `functions/_lib/email-code.mjs`, mirrored in
   `migrations/give-take/`), binds `GIVE_TAKE_DB`, adds `GIVE_TAKE_SIGNING_KEY` if absent (never

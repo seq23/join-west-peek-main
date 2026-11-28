@@ -22,6 +22,7 @@
  */
 import { fetchCurrentUpdate } from './_lib/network-os.mjs';
 import { serveFormPage } from './_lib/form-page.mjs';
+import { siteForHost, isLocalHost } from './api/lead.js';
 
 const OPENS_AT = Date.parse('2026-10-01T04:00:00Z');   // Oct 1 2026 00:00 ET (EDT, UTC-4)
 const CLOSES_AT = Date.parse('2026-11-01T03:59:59Z');  // Oct 31 2026 23:59:59 ET (EDT, UTC-4)
@@ -37,6 +38,10 @@ const END_MARKER = '<!-- UPDATE_FORM_END -->';
  * as before, so /update is never blank.
  */
 export async function onRequestGet({ request, env }) {
+  // functions/ is shared by all three Pages projects: /update is the community site's only. Ventures
+  // and Productions get their own static answer (their 404) and never a Network OS call.
+  const reqHost = new URL(request.url).hostname;
+  if (siteForHost(reqHost) !== 'community' && !isLocalHost(reqHost)) return env.ASSETS.fetch(request);
   const current = await fetchCurrentUpdate(env || {});
   if (current.state === 'ok') {
     const slug = String(current.data?.form?.slug || '');

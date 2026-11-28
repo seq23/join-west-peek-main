@@ -9,10 +9,8 @@
  * a code lasts 15 minutes, works once, only the newest counts, five wrong tries lock it, and codes are
  * deleted after a day. Limits: 3 an hour per address, 10 per connection, 300 a day site-wide.
  *
- * Give and Take's asks and offers are no longer kept here: they go to Network OS (give_take tab), where
- * Scooter reviews them (functions/_lib/network-os.mjs). The gt_ask / gt_offer / gt_review_log tables
- * created by PR #44's migrations stay in the schema, because migrations here are additive only, and
- * nothing writes them; production never had them before this.
+ * Give and Take's asks and offers are not kept here: they go to Network OS (give_take tab), where
+ * Scooter reviews them (functions/_lib/network-os.mjs). This store holds the code hashes and nothing else.
  */
 
 const CODE_KEEP_MS = 24 * 60 * 60 * 1000;
@@ -33,35 +31,14 @@ export function codeStoreReady(env) {
 
 export const MIGRATIONS = [
   {
+    // The code store only (review, 28 Nov 2026: "Replace, don't add"). Asks and offers live in Network
+    // OS, so a new database gets no table shaped for names or emails beyond the code itself. A preview
+    // database PR #44 made already recorded versions 1-3 and keeps its unused tables; nothing reads them.
     version: 1,
     sql: [
-      "CREATE TABLE IF NOT EXISTS gt_ask (id INTEGER PRIMARY KEY AUTOINCREMENT, public_id TEXT NOT NULL UNIQUE, name TEXT NOT NULL, email TEXT NOT NULL, ask TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'waiting', created_at INTEGER NOT NULL, reviewed_at INTEGER, approved_at INTEGER)",
-      'CREATE INDEX IF NOT EXISTS gt_ask_board ON gt_ask (status, approved_at)',
-      'CREATE TABLE IF NOT EXISTS gt_offer (id INTEGER PRIMARY KEY AUTOINCREMENT, ask_id INTEGER NOT NULL, name TEXT NOT NULL, email TEXT NOT NULL, offer TEXT NOT NULL, created_at INTEGER NOT NULL)',
-      'CREATE TABLE IF NOT EXISTS gt_schema_version (version INTEGER PRIMARY KEY, applied_at INTEGER NOT NULL)'
-    ]
-  },
-  {
-    // His build spec, 27 Nov 2026: optional kind of help, the giver's consent time, a review log.
-    version: 2,
-    sql: [
-      'ALTER TABLE gt_ask ADD COLUMN help_kind TEXT',
-      'ALTER TABLE gt_offer ADD COLUMN help_kind TEXT',
-      'ALTER TABLE gt_offer ADD COLUMN consent_at INTEGER',
-      'CREATE INDEX IF NOT EXISTS gt_offer_ask ON gt_offer (ask_id, email)',
-      'CREATE TABLE IF NOT EXISTS gt_review_log (id INTEGER PRIMARY KEY AUTOINCREMENT, ask_public_id TEXT NOT NULL, action TEXT NOT NULL, from_status TEXT, to_status TEXT, result TEXT NOT NULL, at INTEGER NOT NULL)'
-    ]
-  },
-  {
-    // His answers, 28 Nov 2026: the 6-digit email code, the newsletter box, retention.
-    version: 3,
-    sql: [
+      'CREATE TABLE IF NOT EXISTS gt_schema_version (version INTEGER PRIMARY KEY, applied_at INTEGER NOT NULL)',
       'CREATE TABLE IF NOT EXISTS gt_email_code (id INTEGER PRIMARY KEY AUTOINCREMENT, email TEXT NOT NULL, code_hash TEXT NOT NULL, ip_hash TEXT, created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL, tries INTEGER NOT NULL DEFAULT 0, used_at INTEGER)',
-      'CREATE INDEX IF NOT EXISTS gt_email_code_email ON gt_email_code (email, created_at)',
-      'ALTER TABLE gt_ask ADD COLUMN email_verified_at INTEGER',
-      'ALTER TABLE gt_ask ADD COLUMN newsletter_at INTEGER',
-      'ALTER TABLE gt_offer ADD COLUMN email_verified_at INTEGER',
-      'ALTER TABLE gt_offer ADD COLUMN newsletter_at INTEGER'
+      'CREATE INDEX IF NOT EXISTS gt_email_code_email ON gt_email_code (email, created_at)'
     ]
   }
 ];
@@ -146,9 +123,17 @@ export async function checkCode(env, email, code, now = Date.now()) {
   }
   return { ok: true, id: row.id };
 }
-/** A code works once. Spent only when the ask or offer it confirmed was saved. */
-export async function spendCode(env, id, now = Date.now()) {
-  await env.GIVE_TAKE_DB.prepare('UPDATE gt_email_code SET used_at = ? WHERE id = ? AND used_at IS NULL').bind(now, id).run();
+/**
+ * A code works once. Claimed BEFORE the record is sent to Network OS: of two submissions racing with
+ * the same code, only the one whose UPDATE changed the row goes on (true); the other is refused.
+ */
+export async function claimCode(env, id, now = Date.now()) {
+  const r = await env.GIVE_TAKE_DB.prepare('UPDATE gt_email_code SET used_at = ? WHERE id = ? AND used_at IS NULL').bind(now, id).run();
+  return Number(r?.meta?.changes) === 1;
+}
+/** Network OS did not keep the record: the claimed code works again, so an outage never burns it. */
+export async function releaseCode(env, id, claimedAt) {
+  try { await env.GIVE_TAKE_DB.prepare('UPDATE gt_email_code SET used_at = NULL WHERE id = ? AND used_at = ?').bind(id, claimedAt).run(); } catch { /* the person asks for a new code */ }
 }
 export function codeMail(code) {
   return {

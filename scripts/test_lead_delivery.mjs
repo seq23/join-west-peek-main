@@ -645,14 +645,14 @@ try {
     check('give and take: the door is called with the shared secret and one submission id', call?.secret === 'intake-secret' && call?.submission === kept.submission_id && /^sub_/.test(kept.submission_id || ''));
     check('give and take: an ask never reaches the contacts tab', w.sheet.length === 0 && a.body.sheet === 'not_applicable');
     const mailText = String(gtMails()[0]?.text || '');
-    check('give and take: Scooter is told it waits in Network OS, with no action links', /Review it in Network OS/.test(mailText) && !/\/api\/give-take\/review|\?t=/.test(mailText) && /NOT added to the network list/.test(mailText), mailText.slice(0, 400));
+    check('give and take: Scooter is told it waits in Network OS, with no action links', /Review it in Network OS/.test(mailText) && !/\/api\/give-take\/review|\?t=/.test(mailText) && /The newsletter box was not ticked\./.test(mailText) && !/added to the network list/.test(mailText), mailText.slice(0, 400));
     check('give and take: the browser gets no review links and no name back', !a.body.review && !JSON.stringify(a.body).includes('Asker'));
     const again = await submit(w, { body: { ...ask, ask: 'Second try with the same code.', email_code: code } });
     check('give and take: a code works once', again.status === 400 && again.body.error === 'code_not_sent' && w.nos.gt.length === 1, JSON.stringify(again.body));
     const nc = await codeFor(GT, 'news@example.test');
     const nr = await submit(w, { body: { ...ask, email: 'news@example.test', newsletter: 'yes', email_code: nc } });
     check('give and take newsletter: ticked, the consent travels with the record to review; nothing is written to contacts directly', nr.status === 200 && w.nos.gt.at(-1).newsletter === 'yes' && w.sheet.length === 0, JSON.stringify(nr.body));
-    check("give and take newsletter: Scooter's email says the box was ticked", /added to the network list \(name and email only\)/.test(String(gtMails().at(-1)?.text || '')));
+    check("give and take newsletter: Scooter's email says the box was ticked", /\(email confirmed by code\)\. They join the network list only when you add them in Network OS\./.test(String(gtMails().at(-1)?.text || '')));
 
     // Network OS down / not configured: refused, nothing emailed, and the code is NOT spent (the visitor retries).
     const dc = await codeFor(GT, 'down@example.test');
@@ -822,6 +822,19 @@ try {
     const fc = await codeFor(CS, 'former@example.test');
     const ticked = await submit(nw, { body: { ...body, newsletter: 'yes', email_code: fc } });
     check('forms newsletter: ticked with the code, the consent and the confirmed time travel with the answers', ticked.status === 200 && nw.nos.responses[0]?.newsletter === 'yes' && /^\d{4}-/.test(nw.nos.responses[0]?.email_confirmed_at || ''), JSON.stringify(ticked.body));
+    const again = await submit(nw, { body: { ...body, newsletter: 'yes', email_code: fc } });
+    check('forms newsletter: a code works once (the same code again is refused, nothing kept)', again.status === 400 && again.body.error === 'code_not_sent' && nw.nos.responses.length === 1, JSON.stringify(again.body));
+    // Two submissions racing with one code: only one is kept (the code is claimed before the write).
+    const rc = await codeFor(CS, 'race@example.test');
+    const [r1, r2] = await Promise.all([1, 2].map(() => submit(nw, { body: { ...body, email: 'race@example.test', newsletter: 'yes', email_code: rc } })));
+    check('forms newsletter: two submissions racing with one code keep only one', [r1.status, r2.status].sort().join() === '200,400' && nw.nos.responses.filter((x) => x.email === 'race@example.test').length === 1, JSON.stringify([r1.status, r1.body.error, r2.status, r2.body.error]));
+    // Network OS down: the claimed code is released, so the person's retry with the same code works.
+    const oc = await codeFor(CS, 'outage@example.test');
+    nw.nos.down = true;
+    const od = await submit(nw, { body: { ...body, email: 'outage@example.test', newsletter: 'yes', email_code: oc } });
+    nw.nos.down = false;
+    const or2 = await submit(nw, { body: { ...body, email: 'outage@example.test', newsletter: 'yes', email_code: oc } });
+    check('forms newsletter: a Network OS outage never burns the code (refused 503, then the same code works)', od.status === 503 && or2.status === 200 && nw.nos.responses.filter((x) => x.email === 'outage@example.test').length === 1, JSON.stringify([od.status, or2.status, or2.body.error]));
     const noStore = world();
     noStore.nos.forms[FORM.slug] = FORM;
     const unticked = await submit(noStore, { body: { ...body } });
@@ -866,6 +879,10 @@ try {
     fw.nos.update = { ...FORM, slug: 'update-q1-2027', kind: 'update', title: 'The Update, Q1 2027' };
     const upOpen = await page(fw, '/update', 'joinwestpeek.com', updateRoute);
     check('forms page: /update serves the open Update form made in Network OS, else the built page as before', /BUILT UPDATE PAGE/.test(upNone.text) && upOpen.status === 200 && /The Update, Q1 2027/.test(upOpen.text) && /name="form_slug" value="update-q1-2027"/.test(upOpen.text), upOpen.text.slice(0, 200));
+    const nosBefore = fw.nos.calls.length;
+    const upVent = await page(fw, '/update', 'westpeek.ventures', updateRoute);
+    const upProd = await page(fw, '/update', 'westpeekproductions.com', updateRoute);
+    check('forms page: /update on the ventures and productions hosts is their own static answer, with no Network OS call', /BUILT UPDATE PAGE/.test(upVent.text) && /BUILT UPDATE PAGE/.test(upProd.text) && !/The Update, Q1 2027/.test(upVent.text + upProd.text) && fw.nos.calls.length === nosBefore, `${upVent.status} ${upVent.text.slice(0, 80)} calls+${fw.nos.calls.length - nosBefore}`);
     void pageFor;
   }
 } finally {
