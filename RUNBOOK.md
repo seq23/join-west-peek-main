@@ -210,7 +210,8 @@ where is declared in `shared/forms-register.json` and enforced by rule FORM-10.
   no Forms screen, no `form_responses` store and no deletion job, and no open PR). Scooter's own
   separate request ("After the new look goes live, the next job…", card wc_e1d13d5c) asks for the
   Network OS Forms and Give and Take screens; this repo cannot build them. Never describe the
-  24-month rule as running until a Network OS deletion exists and is tested. The
+  24-month rule as running until a Network OS deletion exists and is tested; `validate:community-site`
+  fails any community page that states it while `FORM_ANSWER_DELETION_BUILT` is false. The
   contact itself stays in the network list until the person asks to be removed (his words). Pinned
   by test:lead "form answers (<form>)": every community `sheet` form in the forms register is
   submitted with a store and KV bound and must leave nothing carrying the answer. A change that

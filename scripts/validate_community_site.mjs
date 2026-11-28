@@ -320,6 +320,26 @@ function checkIla() {
 }
 checkIla();
 
+// Form-answer retention (Scooter, 28 Nov 2026: "Form answers: keep 24 months after a form closes,
+// then delete"). Nothing deletes form answers yet: the answers live in Network OS
+// (west-peek-network-os) and in the emailed copy to the team, and neither has a deletion. Until one
+// exists and is tested, no page on this site may state a form-answer retention period: a privacy
+// promise that is not true is worse than none. Flip this to true only in the PR that proves the
+// deletion runs, and say where that proof lives.
+const FORM_ANSWER_DELETION_BUILT = false;
+function checkNoUnbuiltRetentionClaim() {
+  if (FORM_ANSWER_DELETION_BUILT) return;
+  const claim = /\b(24|twenty[- ]four)[- ]months?\b/i;
+  for (const dir of [path.join(root, "sites", "community"), path.join(root, "dist", "community")]) {
+    for (const f of htmlFiles(dir)) {
+      check();
+      const text = fs.readFileSync(f, "utf8").replace(/<script[\s\S]*?<\/script>/gi, "").replace(/<[^>]+>/g, " ");
+      if (claim.test(text)) errors.push(`${rel(f)}: states a 24-month form-answer retention, but no deletion of form answers is built yet (FORM_ANSWER_DELETION_BUILT is false). Remove the sentence, or build and test the deletion first.`);
+    }
+  }
+}
+checkNoUnbuiltRetentionClaim();
+
 // Workshops feed: an event stays listed until it ENDS (one in progress still shows), a finished one
 // drops off, soonest first (Scooter, 27 Nov 2026: "confirm ... that finished events drop off").
 async function checkWorkshops() {
