@@ -525,3 +525,8 @@ html { overflow-x: hidden; }
   .wpc-body .wpc-tile .wpc-tile__inner, .wpc-body .wpc-tile .wpc-rise, .wpc-body .wpc-tile__list a, .wpc-body .wpc-dot { transform: none !important; translate: none !important; scale: none !important; }
   .wpc-body .wpc-tile[data-open] .wpc-rise { opacity: 1 !important; }
 }
+
+/* Give and Take: the 6-digit email code step (28 Nov 2026). */
+.wpc-code { display: grid; gap: .45rem; margin: .2rem 0 .4rem; padding: .8rem; border-radius: 14px; background: rgba(0, 0, 0, .035); }
+.wpc-code [data-gt-code-send] { justify-self: start; }
+.wpc-code input[name="email_code"] { max-width: 12ch; font-size: 1.25rem; letter-spacing: .3em; font-variant-numeric: tabular-nums; }

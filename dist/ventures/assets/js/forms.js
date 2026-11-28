@@ -313,6 +313,12 @@
     if (code === 'own_ask') return 'That is your own ask, so nothing was sent.';
     if (code === 'already_offered') return 'You have already offered to help with this ask, so nothing new was sent. We have your first offer.';
     if (code === 'ask_not_found') return 'That ask is no longer on the board, so nothing was sent. Reload the page to see the asks that are.';
+    // The 6-digit email code (28 Nov 2026).
+    if (code === 'code_missing') return 'Type the 6-digit code we emailed you, so nothing was sent yet. Press "Email me a code" if you have not had one.';
+    if (code === 'code_wrong') return 'That code does not match the one we emailed, so nothing was sent yet. Check the newest email and try again.';
+    if (code === 'code_expired' || code === 'code_not_sent') return 'That code has expired or was already used, so nothing was sent yet. Press "Email me a new code".';
+    if (code === 'code_locked') return 'Too many wrong tries for that code, so nothing was sent. Press "Email me a new code".';
+    if (code === 'give_take_closed') return 'Give and Take is opening soon, so nothing was sent or kept.';
     return 'We could not send that just now.';
   }
 
