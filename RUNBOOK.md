@@ -206,10 +206,13 @@ where is declared in `shared/forms-register.json` and enforced by rule FORM-10.
   request. A waiting or approved ask is kept. **Form answers** (Scooter, 28 Nov 2026: "keep 24
   months after a form closes, then delete"): this site keeps NO copy of a Join, homepage sign-up or
   Update answer. It emails Scooter and posts to Network OS, so the 24-month deletion has to run in
-  Network OS (repo west-peek-network-os). **It is NOT built yet** (checked 28 Nov 2026: that repo has
-  no Forms screen, no `form_responses` store and no deletion job, and no open PR). Scooter's own
-  separate request ("After the new look goes live, the next job…", card wc_e1d13d5c) asks for the
-  Network OS Forms and Give and Take screens; this repo cannot build them. Never describe the
+  Network OS (repo west-peek-network-os). **It is NOT built yet** (checked 28 Nov 2026, 18:20 UTC:
+  that repo has no Forms screen, no `form_responses` store and no deletion job; its branch
+  `work/wpc-e1d13d5c` has no PR yet). Both the deletion and the Network OS Give and Take / Forms
+  screens belong to Scooter's own separate request ("After the new look goes live, the next job…",
+  card wc_e1d13d5c), which spans this repo (PR #46, built on top of #44) and west-peek-network-os,
+  so the two land together there. The homepage card (wc_9f7312e4, PR #44) cannot build them and
+  does not wait for them: Give and Take stays closed in #44. Never describe the
   24-month rule as running until a Network OS deletion exists and is tested; `validate:community-site`
   fails any community page that states it while `FORM_ANSWER_DELETION_BUILT` is false. The
   contact itself stays in the network list until the person asks to be removed (his words). Pinned
