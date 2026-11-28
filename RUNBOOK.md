@@ -205,8 +205,12 @@ where is declared in `shared/forms-register.json` and enforced by rule FORM-10.
   that action, and email codes after a day; it runs at most hourly on a board read, an ask or a code
   request. A waiting or approved ask is kept. **Form answers** (Scooter, 28 Nov 2026: "keep 24
   months after a form closes, then delete"): this site keeps NO copy of a Join, homepage sign-up or
-  Update answer. It emails Scooter and posts to Network OS, and the 24-month clock runs there (the
-  Network OS Forms and Give and Take screens are card wc_e1d13d5c, repo west-peek-network-os). The
+  Update answer. It emails Scooter and posts to Network OS, so the 24-month deletion has to run in
+  Network OS (repo west-peek-network-os). **It is NOT built yet** (checked 28 Nov 2026: that repo has
+  no Forms screen, no `form_responses` store and no deletion job, and no open PR). Scooter's own
+  separate request ("After the new look goes live, the next job…", card wc_e1d13d5c) asks for the
+  Network OS Forms and Give and Take screens; this repo cannot build them. Never describe the
+  24-month rule as running until a Network OS deletion exists and is tested. The
   contact itself stays in the network list until the person asks to be removed (his words). Pinned
   by test:lead "form answers (<form>)": every community `sheet` form in the forms register is
   submitted with a store and KV bound and must leave nothing carrying the answer. A change that
