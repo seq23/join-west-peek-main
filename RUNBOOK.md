@@ -585,6 +585,19 @@ Derived by Porter from this repo's `package.json` because the RUNBOOK had no suc
   a fake API that refuses per_page > 10 and puts the project on page 2, and proves a second run is a no-op.
   On preview always pass `--branch <the PR's branch>`: other branches share the preview environment, and
   without it the redeploy would rebuild whichever branch deployed last.
+- `network-os:link-preview` — `node scripts/network_os_link_preview.mjs --env preview --url https://<branch>.west-peek-network-os.pages.dev --branch <this PR's branch> [--unlink]`:
+  links this project's PREVIEW environment to a Network OS BRANCH preview so the two previews run the
+  end-to-end test with TEST entries. Refuses (NAMED STOP, exit 2, nothing changed) any env but preview,
+  network.joinwestpeek.com, the bare west-peek-network-os.pages.dev alias (it serves production), http,
+  any other host, a missing --branch, and a Network OS preview that refuses the shared secret on
+  `/api/intake/forms/current-update`. Sets `WP_NETWORK_OS_PREVIEW_URL` (plain) and
+  `WP_NETWORK_OS_INTAKE_SECRET` (secret, the runner's injected vault value, never printed) on preview
+  only, NEVER `WP_NETWORK_OS_INTAKE_URL` (so the older direct contacts write in `lead.js` stays off on
+  every preview), removes `WP_NETWORK_OS_PREVIEW_URL` if ever found on production, and redeploys
+  --branch's own preview. `--unlink` removes both after the test. Prints `NETWORK_OS_LINK OK`.
+  `test:network-os-link` (in `validate` and CI) proves every refusal and that a linked preview makes no
+  contacts write. Order: once the Network OS PR's preview is up and publishes a TEST form named
+  `first-run-test`, run it, then `first-run -- --url <this preview>` must end `end_to_end=kept_in_network_os`.
 - `first-run` — `node scripts/first_run_all.mjs` runs, with the same `--url`, on a community URL
   `scripts/community_first_run.mjs` (homepage tiles and line, episode order and pages, both feeds, Give and Take
   closed: "Opening soon", an ask and an offer refused 410 and no code sent; Forms: an unknown `/f/` slug in plain
@@ -597,6 +610,9 @@ Derived by Porter from this repo's `package.json` because the RUNBOOK had no suc
 
 ## Secrets
 Per Pages project; set through `pages_env`, never by hand.
+- `join-west-peek-main` PREVIEW only: `WP_NETWORK_OS_PREVIEW_URL` + `WP_NETWORK_OS_INTAKE_SECRET`, set by
+  `npm run network-os:link-preview` (the runner injects the vault's `WP_NETWORK_OS_INTAKE_SECRET` for it),
+  never by hand. Production keeps `WP_NETWORK_OS_INTAKE_URL` + `WP_NETWORK_OS_INTAKE_SECRET` as before.
 - All three site projects (production): `RESEND_API_KEY` (vault `WP_FORMS_RESEND_API_KEY`), service
   binding `FORMS_MAILER` → `west-peek-forms-mailer`, `FORMS_MAILER_SECRET`, `FORMS_PROBE_SECRET`,
   `FORMS_ALARM_TO` (the alarm addresses; vault `WP_FORMS_ALARM_TO`, never committed), `FORMS_PROBE_CF_TO` (vault `WP_FORMS_PROBE_CF_TO`). The Worker holds

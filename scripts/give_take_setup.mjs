@@ -23,58 +23,19 @@
  */
 import { webcrypto as crypto } from 'node:crypto';
 import { MIGRATIONS } from '../functions/_lib/email-code.mjs';
+import { pagesApi, stop } from './lib/pages_api.mjs';
 
 const HOST = 'joinwestpeek.com';
 const arg = (n) => { const i = process.argv.indexOf(`--${n}`); return i > -1 ? process.argv[i + 1] : undefined; };
 const flag = (n) => process.argv.includes(`--${n}`);
-function stop(code, line) { console.log(line); console.error(line); process.exit(code); }
 const env = arg('env');
 if (!['preview', 'production'].includes(env)) stop(2, 'NAMED STOP give-take:setup: --env must be preview or production');
-const token = process.env.CLOUDFLARE_API_TOKEN;
-const account = process.env.CLOUDFLARE_ACCOUNT_ID;
-if (!token || !account) stop(2, 'NAMED STOP give-take:setup: CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID are needed');
-
-const API = `${process.env.CLOUDFLARE_API_BASE || 'https://api.cloudflare.com/client/v4'}/accounts/${account}`;
-const FAST = Boolean(process.env.GIVE_TAKE_SETUP_FAST);
-const WAITS = FAST ? [10, 10, 10] : [2000, 5000, 10000, 20000, 40000];
-const POLL_MS = FAST ? 10 : 10000;
-const DEPLOY_WAIT_MS = 12 * 60000;
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const done = [];
-async function cf(path, init = {}, { allow404 = false, soft = false } = {}) {
-  for (let attempt = 0; ; attempt++) {
-    let res; let body;
-    try {
-      res = await fetch(`${API}${path}`, { ...init, headers: { authorization: `Bearer ${token}`, ...(typeof init.body === 'string' ? { 'content-type': 'application/json' } : {}), ...init.headers } });
-      body = await res.json().catch(() => ({}));
-    } catch (e) { res = { ok: false, status: 0 }; body = { errors: [{ code: e.code || 'network' }] }; }
-    if (allow404 && res.status === 404) return null;
-    if ((res.status === 429 || res.status >= 500 || res.status === 0) && attempt < WAITS.length) {
-      console.error(`give-take:setup: ${init.method || 'GET'} ${path.split('?')[0]} answered ${res.status}; retry ${attempt + 1}/${WAITS.length}`);
-      await sleep(WAITS[attempt]);
-      continue;
-    }
-    if ((!res.ok || body.success === false) && soft) return false;
-    if (!res.ok || body.success === false) stop(1, `give-take:setup env=${env} stopped at ${init.method || 'GET'} ${path.split('?')[0]}: ${res.status} ${(body.errors || []).map((e) => e.code).join(',')}; done so far: ${done.join(', ') || 'nothing'}. Every step is safe to re-run.`);
-    return body.result;
-  }
-}
+const { cf, findProject, redeploy } = pagesApi({ name: 'give-take:setup', env, done });
 const b64url = (bytes) => Buffer.from(bytes).toString('base64url');
 
-// 1. The project that serves joinwestpeek.com. Found by its domain, so a renamed project is still found.
-let PROJECT = arg('project');
-if (!PROJECT) {
-  // The Pages list API pages at 10 and refuses a bigger per_page with 400 8000024 (seen 27 Nov 2026),
-  // so walk the pages until one comes back short.
-  let hit = null;
-  for (let page = 1; page <= 20 && !hit; page++) {
-    const projects = (await cf(`/pages/projects?per_page=10&page=${page}`)) || [];
-    hit = projects.find((p) => (p.domains || []).some((d) => d === HOST || d === `www.${HOST}`)) || null;
-    if (projects.length < 10) break;
-  }
-  if (!hit) stop(2, `NAMED STOP give-take:setup: no Pages project serves ${HOST}; pass --project <name>`);
-  PROJECT = hit.name;
-}
+// 1. The project that serves joinwestpeek.com.
+const PROJECT = await findProject(HOST, arg('project'));
 done.push(`project ${PROJECT}`);
 
 // 2. D1
@@ -132,29 +93,7 @@ let redeployState = 'not_needed';
 if (patch.d1_databases || patch.env_vars || flag('redeploy')) {
   // On preview, several branches share the environment: --branch picks this PR's own newest build,
   // so the binding goes live on the preview the partner is sent, not on another branch's.
-  const branch = arg('branch');
-  const newest = async () => {
-    const list = (await cf(`/pages/projects/${PROJECT}/deployments?env=${env}`)) || [];
-    return branch ? list.find((d) => d.deployment_trigger?.metadata?.branch === branch) : list[0];
-  };
-  const settled = async (pick) => {
-    const until = Date.now() + DEPLOY_WAIT_MS;
-    for (;;) {
-      const d = await pick();
-      const st = d?.latest_stage;
-      if (!d || (st?.name === 'deploy' && ['success', 'failure', 'canceled'].includes(st.status)) || ['failure', 'canceled'].includes(st?.status)) return d;
-      if (Date.now() > until) return { ...d, timedOut: true };
-      await sleep(POLL_MS);
-    }
-  };
-  const last = await settled(newest);
-  if (!last) redeployState = 'none_yet(the first deployment carries them)';
-  else if (last.timedOut) redeployState = `FAILED(deployment ${String(last.id).slice(0, 8)} still building after 12 min)`;
-  else {
-    const again = await cf(`/pages/projects/${PROJECT}/deployments/${last.id}/retry`, { method: 'POST' });
-    const fin = await settled(async () => (await cf(`/pages/projects/${PROJECT}/deployments/${again.id}`)));
-    redeployState = fin?.latest_stage?.name === 'deploy' && fin.latest_stage.status === 'success' ? `done(${String(again.id).slice(0, 8)})` : `FAILED(${String(again.id).slice(0, 8)} ${fin?.timedOut ? 'still building after 12 min' : fin?.latest_stage?.status || 'unknown'})`;
-  }
+  redeployState = await redeploy(PROJECT, env, arg('branch'));
   done.push(`redeploy ${redeployState}`);
 }
 

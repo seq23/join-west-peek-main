@@ -21,7 +21,10 @@
  *    one unticked optional newsletter box in his words, the bot check, the honeypot and forms.js; the
  *    sample never sends. (Answers reaching Network OS are proven in test:lead against its contract,
  *    and end to end once Network OS's doors are live on its preview.)
- * Prints `FIRST_RUN OK` when every step passed; exits 1 on any failure.
+ * 6. Linked to a Network OS preview (`npm run network-os:link-preview`): a TEST form published there
+ *    (--form <slug>, default first-run-test) is drawn here, answered with the newsletter box ticked and
+ *    its code, kept in Network OS, and the code cannot be used twice. Unlinked: `end_to_end=not_linked`.
+ * Prints `FIRST_RUN OK … end_to_end=<state>` when every step passed; exits 1 on any failure.
  */
 import { GIVE_TAKE_OPEN } from "../functions/_lib/give-take.mjs";
 
@@ -190,5 +193,46 @@ if (!GIVE_TAKE_OPEN) {
   }
 }
 
+// 6. End to end with Network OS's preview (when this preview is linked by `network-os:link-preview`):
+//    a TEST form published in Network OS's Forms is drawn here, answered with the newsletter box
+//    ticked and its 6-digit code, and kept in Network OS (its review queue proves the rest). The form
+//    is --form <slug> (or FIRST_RUN_FORM), default `first-run-test`. A preview whose /f/<unknown>
+//    answered 503 is not linked yet: said as `end_to_end=not_linked`, never as a pass of this step.
+let endToEnd = "not_a_preview";
+if (isPreview) {
+  const formArg = process.argv.indexOf("--form");
+  const slug = (formArg > -1 ? process.argv[formArg + 1] : process.env.FIRST_RUN_FORM) || "first-run-test";
+  const probe = await get(`/f/first-run-link-probe-${Date.now().toString(36)}`);
+  if (probe.status === 503) {
+    endToEnd = "not_linked";
+    console.log("  note: this preview is not linked to a Network OS preview (npm run network-os:link-preview), so no TEST answer was sent to Network OS");
+  } else {
+    const f = await get(`/f/${encodeURIComponent(slug)}`);
+    ok(`linked: the TEST form /f/${slug} published in Network OS is drawn here`, f.status === 200 && /name="form_slug"/.test(f.text) && !/Preview only: a sample form/.test(f.text), `${f.status} ${f.text.slice(0, 160)}`);
+    const stamp = Date.now().toString(36);
+    const email = `delivered+first-run-${stamp}@resend.dev`; // Resend's own test inbox: the code email really sends
+    const fields = { lead_type: "site_form", form_slug: slug, name: `TEST Former ${stamp}`, email, newsletter: "yes" };
+    // One answer per question: the first choice, or TEST words (an email question gets the TEST address).
+    for (const m of f.text.matchAll(/<(input|textarea)\b([^>]*)>/g)) {
+      const attrs = m[2];
+      const name = (/name="(q_[^"]+)"/.exec(attrs) || [])[1];
+      if (!name || name in fields) continue;
+      const type = (/type="([^"]+)"/.exec(attrs) || [])[1] || (m[1] === "textarea" ? "textarea" : "text");
+      if (type === "radio" || type === "checkbox") fields[name] = ((/value="([^"]*)"/.exec(attrs) || [])[1] || "").replace(/&amp;/g, "&").replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&lt;/g, "<").replace(/&gt;/g, ">");
+      else fields[name] = type === "email" ? email : `TEST answer ${stamp}`;
+    }
+    const plain = await postLead({ ...fields, newsletter: "", email: `first-run-plain-${stamp}@example.test`, name: `TEST Plain ${stamp}` });
+    ok("linked: a TEST answer with the newsletter box left unticked is kept in Network OS (no code needed)", plain.status === 200 && plain.body.kept === "network_os" && plain.body.form === "saved", `${plain.status} ${JSON.stringify(plain.body)}`);
+    const c = await fetch(base + "/api/email-code", { method: "POST", headers: { origin: base, "content-type": "application/json" }, body: JSON.stringify({ email, purpose: "form", "cf-turnstile-response": "XXXX.DUMMY.TOKEN.XXXX" }) });
+    let cb = {}; try { cb = await c.json(); } catch {}
+    ok("linked: the ticked newsletter box gets its 6-digit code, emailed", c.status === 200 && /^\d{6}$/.test(cb.test_code || ""), `${c.status} ${JSON.stringify(cb)}`);
+    const sent = await postLead({ ...fields, email_code: cb.test_code || "" });
+    ok("linked: the TEST answer, newsletter ticked and confirmed, is kept in Network OS", sent.status === 200 && sent.body.kept === "network_os" && sent.body.form === "saved", `${sent.status} ${JSON.stringify(sent.body)}`);
+    const reuse = await postLead({ ...fields, email_code: cb.test_code || "" });
+    ok("linked: the same code cannot send a second answer", sent.status === 200 && reuse.status === 400, `${reuse.status} ${JSON.stringify(reuse.body)}`);
+    endToEnd = fails.length ? "failed" : "kept_in_network_os";
+  }
+}
+
 if (fails.length) { console.log(`FIRST_RUN FAIL community ${fails.length} of ${steps} step(s): ${fails.join("; ")}`); process.exit(1); }
-console.log(`FIRST_RUN OK community ${steps} step(s) on ${base}`);
+console.log(`FIRST_RUN OK community ${steps} step(s) on ${base} end_to_end=${endToEnd}`);

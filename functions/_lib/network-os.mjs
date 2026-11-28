@@ -4,8 +4,9 @@
  *
  * Every call is server to server from this Pages project, with the SAME shared secret and the same
  * header the site-form door already uses (`x-wp-network-os-intake-secret`, vault
- * WP_NETWORK_OS_INTAKE_SECRET), on the SAME host as WP_NETWORK_OS_INTAKE_URL. No new variable: the
- * doors below sit beside /api/intake/site-form, so the origin of that URL is the base.
+ * WP_NETWORK_OS_INTAKE_SECRET), on the SAME host as WP_NETWORK_OS_INTAKE_URL: the doors below sit
+ * beside /api/intake/site-form, so the origin of that URL is the base. A preview is linked to a
+ * Network OS preview by WP_NETWORK_OS_PREVIEW_URL instead (networkOsBase below).
  *
  * The doors (west-peek-network-os builds them; this file is the contract):
  *   GET  /api/intake/forms/<slug>          a published form (functions/_lib/site-forms.mjs FORM)
@@ -30,11 +31,33 @@ const SUBMISSION_HEADER = 'x-wp-network-os-submission-id';
 
 const clean = (v) => String(v ?? '').trim();
 
-/** The Network OS origin this deployment talks to, or '' when it is not configured. */
+/**
+ * A Network OS BRANCH PREVIEW origin (https://<branch>.west-peek-network-os.pages.dev), or ''. The bare
+ * project alias west-peek-network-os.pages.dev serves production; it has no branch label, so the
+ * suffix test (which needs one) already refuses it.
+ */
+export function networkOsPreviewOrigin(value) {
+  let u;
+  try { u = new URL(clean(value)); } catch { return ''; }
+  const host = u.hostname.toLowerCase();
+  const suffix = '.west-peek-network-os.pages.dev';
+  if (u.protocol !== 'https:' || !host.endsWith(suffix) || host.slice(0, -suffix.length).includes('.')) return '';
+  return u.origin;
+}
+
+/**
+ * The Network OS origin this deployment talks to, or '' when it is not configured.
+ *   - WP_NETWORK_OS_INTAKE_URL: production's door (set on production only).
+ *   - WP_NETWORK_OS_PREVIEW_URL: a Network OS branch preview, set on THIS project's preview environment
+ *     only by `npm run network-os:link-preview`, so the two previews can run the end-to-end test with
+ *     TEST entries. Its own name on purpose: the older site-form path (addToNetworkSheet in
+ *     functions/api/lead.js) reads only WP_NETWORK_OS_INTAKE_URL, so linking the previews never turns on
+ *     direct contacts writes from a preview. Anything that is not a branch preview is ignored.
+ */
 export function networkOsBase(env) {
   const url = clean(env && env.WP_NETWORK_OS_INTAKE_URL);
-  if (!url) return '';
-  try { return new URL(url).origin; } catch { return ''; }
+  if (url) { try { return new URL(url).origin; } catch { return ''; } }
+  return networkOsPreviewOrigin(env && env.WP_NETWORK_OS_PREVIEW_URL);
 }
 
 export function networkOsReady(env) {
