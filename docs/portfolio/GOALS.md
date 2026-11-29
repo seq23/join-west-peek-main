@@ -268,7 +268,7 @@ Someone must run `wrangler deploy` by hand. Whether it has ever been deployed is
 | porchandparty901.com | Google Form `https://forms.gle/vHjfKtRRAnGV3HxFA` | **WORKING** — 302 → live Google Form |
 | dentistryguides.com | real HTML `<form … action="/api/request-assistance">` | **WORKING** — `POST {}` → `400 {"ok":false,"error":"provider_type"}`, live Pages Function |
 | westpeekproductions.com | `https://forms.gle/qUrkAwHruFsh8WLC8` | **WORKING** — 302 → live Google Form |
-| weddingchecklistpdf.com (dream-wedding-builder) | `/api/checkout` | **WORKING** — `POST {}` → `400 {"error":"Unknown SKU"}` |
+| weddingplannerfree.com (dream-wedding-builder) | `/api/checkout` | **WORKING** — `POST {}` → `400 {"error":"Unknown SKU"}` |
 | **joinwestpeek.com** | contact forms POST to `/api/lead` | **BROKEN — silently.** See below |
 | **horselegalguide.com** | **none** — no form, no mailto, no booking, no payment; only 3 outbound referral links to `wisecovington.com` | no conversion surface at all |
 | **theindustryguides.com** | **none of its own** — links out to 5 sibling domains; its own `/request-assistance/` → **404**, `POST /api/request-assistance` → **405** (repo has no `functions/` dir) | no on-site conversion |
