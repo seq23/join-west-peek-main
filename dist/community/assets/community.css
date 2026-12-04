@@ -419,6 +419,7 @@ html { overflow-x: hidden; }
 /* The pop and the hop animate the separate scale/translate properties, so they stack on the hover
    lift (transform) instead of replacing it mid-hover. */
 @keyframes wpc-pop { 0% { scale: .985; } 55% { scale: 1.018; } 100% { scale: 1; } }
+.wpc-keep { white-space: nowrap; }
 .wpc-tile__btn .wpc-dot { display: inline-block; transition: transform .45s var(--wpc-spring); }
 .wpc-tile[data-open] .wpc-tile__btn .wpc-dot { animation: wpc-hop .6s var(--wpc-spring); }
 @keyframes wpc-hop { 0% { translate: 0 0; scale: 1; } 40% { translate: 0 -.22em; scale: 1.25; } 100% { translate: 0 0; scale: 1; } }
