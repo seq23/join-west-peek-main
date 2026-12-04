@@ -57,6 +57,7 @@ projects.splice(10, 0, proj);
 const retried = [];
 let patches = 0;
 let doorStatus = 404;
+let doorMissing = false;
 const doorSecrets = [];
 const server = http.createServer(async (req, res) => {
   let raw = '';
@@ -67,7 +68,7 @@ const server = http.createServer(async (req, res) => {
   if (u.pathname === '/api/intake/forms/current-update') {
     doorSecrets.push(req.headers['x-wp-network-os-intake-secret']);
     res.writeHead(doorStatus, { 'content-type': 'application/json' });
-    return res.end(JSON.stringify(doorStatus === 200 ? { ok: true, form: {} } : { ok: false, error: doorStatus === 404 ? 'not_found' : 'unauthorized' }));
+    return res.end(JSON.stringify(doorStatus === 200 ? { ok: true, form: {} } : doorStatus === 503 ? { ok: false, error_code: doorMissing ? 'SHARED_SECRET_MISSING' : 'UPSTREAM' } : { ok: false, error: doorStatus === 404 ? 'not_found' : 'unauthorized' }));
   }
   const p = u.pathname.replace(/^\/cf\/accounts\/acct/, '');
   if (req.method === 'GET' && p === '/pages/projects') {
@@ -129,6 +130,12 @@ for (const [why, args, extra] of [
 doorStatus = 401;
 const refused = await run(['--env', 'preview', '--url', NOS, '--branch', 'work/ours']);
 check('a preview that refuses the secret is a NAMED STOP', refused.code === 2 && /refused the shared secret/.test(refused.out), refused.out);
+doorStatus = 503; doorMissing = true;
+const noSecret = await run(['--env', 'preview', '--url', NOS, '--branch', 'work/ours']);
+check('a preview with no shared secret is a NAMED STOP that says so (not "doors not there")', noSecret.code === 2 && /holds no WP_NETWORK_OS_INTAKE_SECRET/.test(noSecret.out) && !/not on that preview yet/.test(noSecret.out), noSecret.out);
+doorMissing = false;
+const down = await run(['--env', 'preview', '--url', NOS, '--branch', 'work/ours']);
+check('any other 503 is still "doors not there"', down.code === 2 && /not on that preview yet/.test(down.out), down.out);
 check('nothing was changed by any refused run', patches === 0 && retried.length === 0, `${patches} patches, ${retried.join()}`);
 check('the door was sent the shared secret', doorSecrets.at(-1) === SECRET);
 

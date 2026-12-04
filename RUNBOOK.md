@@ -609,7 +609,8 @@ Derived by Porter from this repo's `package.json` because the RUNBOOK had no suc
   end-to-end test with TEST entries. Refuses (NAMED STOP, exit 2, nothing changed) any env but preview,
   network.joinwestpeek.com, the bare west-peek-network-os.pages.dev alias (it serves production), http,
   any other host, a missing --branch, and a Network OS preview that refuses the shared secret on
-  `/api/intake/forms/current-update`. Sets `WP_NETWORK_OS_PREVIEW_URL` (plain) and
+  `/api/intake/forms/current-update` (a 503 `SHARED_SECRET_MISSING` there is named as the Network OS preview
+  holding no `WP_NETWORK_OS_INTAKE_SECRET`, fixed on the west-peek-network-os side). Sets `WP_NETWORK_OS_PREVIEW_URL` (plain) and
   `WP_NETWORK_OS_INTAKE_SECRET` (secret, the runner's injected vault value, never printed) on preview
   only, NEVER `WP_NETWORK_OS_INTAKE_URL` (so the older direct contacts write in `lead.js` stays off on
   every preview), removes `WP_NETWORK_OS_PREVIEW_URL` if ever found on production, and redeploys

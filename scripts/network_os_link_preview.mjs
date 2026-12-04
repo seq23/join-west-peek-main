@@ -49,6 +49,9 @@ if (!unlink) {
     res = await fetch(`${process.env.NETWORK_OS_LINK_FETCH_BASE || origin}/api/intake/forms/current-update`, { headers: { accept: 'application/json', 'x-wp-network-os-intake-secret': secret }, signal: AbortSignal.timeout(10000) });
   } catch (e) { stop(2, `NAMED STOP ${NAME}: the Network OS preview ${origin} did not answer (${e.code || e.name}); is its PR's preview deployed?`); }
   const body = await res.json().catch(() => null);
+  // The door is deployed but its preview holds no shared secret at all: that is fixed on the Network
+  // OS side (its preview environment needs WP_NETWORK_OS_INTAKE_SECRET), not by deploying anything.
+  if (res.status === 503 && body?.error_code === 'SHARED_SECRET_MISSING') stop(2, `NAMED STOP ${NAME}: ${origin} has its forms doors but holds no WP_NETWORK_OS_INTAKE_SECRET (503 SHARED_SECRET_MISSING); set it on the west-peek-network-os PREVIEW environment, then run this again`);
   if (res.status === 401 || res.status === 403) stop(2, `NAMED STOP ${NAME}: ${origin} refused the shared secret (${res.status}); its preview needs the same WP_NETWORK_OS_INTAKE_SECRET`);
   if (!body || typeof body !== 'object' || (res.status !== 200 && res.status !== 404)) stop(2, `NAMED STOP ${NAME}: ${origin}/api/intake/forms/current-update answered ${res.status} ${body ? 'json' : 'not json'}; the Network OS forms doors are not on that preview yet`);
   door = res.status === 200 ? 'answered(update form open)' : 'answered(no update form)';
