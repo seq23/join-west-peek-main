@@ -414,6 +414,10 @@ const GA4 = {
     const configs = (html.match(/gtag\(\s*["']config["']/g) || []).length;
     const gtm = /googletagmanager\.com\/gtm\.js|GTM-[A-Z0-9]+/.test(html);
     const foreign = allIds.filter((id) => id !== ga.id && html.includes(id));
+    // The loader is added by the config script on the real hosts only (Scooter, 1 Dec 2026); a plain
+    // <script src=".../gtag/js"> tag would load on every preview again.
+    if (/<script[^>]+src="https:\/\/www\.googletagmanager\.com\/gtag\/js/.test(html)) problems.push(`${rel}: gtag.js is a plain script tag, so previews would load it; only the host-gated loader may fetch it`);
+    if (!/if\(hosts\.indexOf\(l\.hostname\.toLowerCase\(\)\)<0\)\{window\["ga-disable-"\+id\]=true\}else\{var g=document\.createElement\("script"\)/.test(html)) problems.push(`${rel}: the gtag.js loader is not gated on the site's own hosts`);
     if (loaders !== 1 || configs !== 1 || gtm || foreign.length) {
       problems.push(`${rel}: ${loaders} gtag.js loader(s), ${configs} config call(s)${gtm ? ", a GTM container" : ""}${foreign.length ? `, foreign ID ${foreign.join(" ")}` : ""}`);
     }
