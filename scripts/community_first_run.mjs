@@ -109,7 +109,7 @@ const values = [...home.text.matchAll(/<dt>([^<]+)<\/dt><dd>([^<]+)<\/dd>/g)].ma
 ok("Core Values: his four, in his order", values.join("|") === "Integrity First|Authentic Connection|Progress Over Perfection|Community Over Competition", values.join("|"));
 const ddText = [...home.text.matchAll(/<dt>[^<]+<\/dt><dd>([^<]+)<\/dd>/g)].map((m) => m[1]);
 ok("Core Values: only the first sentence of each, word for word", JSON.stringify(ddText) === JSON.stringify(["We operate with honesty, transparency, and accountability.", "We prioritize genuine human relationships over transactional networking.", "We believe in taking initiative, embracing experimentation, and learning through doing.", "We believe there is enough opportunity for everyone."]), ddText.join(" | "));
-ok("Give & Take line, and the heading with his ampersand", home.text.includes("Ask for what you need. Give what you can.") && /<span>Give &amp; Take<\/span>/.test(home.text));
+ok("Give & Take line, and the heading with his ampersand", home.text.includes("Ask for what you need. Give what you can.") && /<span>Give &amp; <span class="wpc-keep">Take<span class="wpc-dot"/.test(home.text));
 const GT_DESCRIPTION = "Tell us one thing you could use help with. Then read what others have asked for and tell us if you can help. Help can look like giving honest feedback, making the right introduction, or sharing your experience on a call. We post every ask anonymously, and we only make an introduction when you both say yes.";
 ok("Give and Take description, word for word", home.text.includes(GT_DESCRIPTION));
 ok("no hover/tap instruction", !/\b(hover|tap)\b[^.]{0,60}\b(computer|phone)\b/i.test(text(home.text)));
