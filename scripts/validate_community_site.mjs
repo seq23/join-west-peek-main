@@ -186,11 +186,11 @@ function checkHomepage(label, dir) {
   const want = ["about", "values", "give", "podcasts", "pitch", "workshops", "faq"];
   if (order.join() !== want.join()) errors.push(`${label}/index.html: tiles are [${order.join(", ")}]; Scooter's order is [${want.join(", ")}]`);
   check();
-  const titles = [...html.matchAll(/class="wpc-tile__btn"[^>]*><span>([^<]+)<\/span>/g)].map((m) => m[1]);
+  const titles = [...html.matchAll(/class="wpc-tile__btn"[^>]*>([\s\S]*?)<\/button>/g)].map((m) => m[1].replace(/<span class="wpc-dot"[^>]*>\.<\/span>/, "").replace(/<[^>]+>/g, ""));
   if (titles.join("|") !== "About|Core Values|Give &amp; Take|Podcasts|Pitch Competitions|Workshops|FAQs") errors.push(`${label}/index.html: tile titles are "${titles.join(" | ")}"`);
   // A coloured period after every tile title (Scooter, 28 Nov 2026: "About., Core Values., and so on").
   check();
-  const dotted = (html.match(/class="wpc-tile__btn"[^>]*><span>[^<]+<\/span><span class="wpc-dot" aria-hidden="true">\.<\/span><\/button>/g) || []).length;
+  const dotted = (html.match(/class="wpc-tile__btn"[^>]*><span>[^<]*<span class="wpc-keep">[^<\s]+<span class="wpc-dot" aria-hidden="true">\.<\/span><\/span><\/span><\/button>/g) || []).length;
   if (dotted !== 7) errors.push(`${label}/index.html: ${dotted} of 7 tile titles carry the coloured period (Scooter: "a coloured period after each tile title")`);
   // The wordmark is his image: lowercase "west peek" with the period in olive (Scooter, 28 Nov 2026).
   check();
@@ -369,6 +369,19 @@ function checkTileChevronLane() {
     if (Number.isNaN(pad) || Number.isNaN(chev)) { errors.push(`community.css: could not read the ${sc} tile button padding and chevron position`); continue; }
     const need = chev + 1.6;
     if (pad < need) errors.push(`community.css: on ${sc} the tile button's right padding is ${pad}rem but its chevron sits at right ${chev}rem and needs ${need}rem; the tile title runs into the chevron`);
+  }
+  // The olive period is an inline-block (it hops), and Chrome may break a line before an inline-block
+  // even after a word joiner, so at 390px "Pitch Competitions" left its period alone on a second line.
+  // Each tile's last word and its period sit in one .wpc-keep span that never wraps.
+  if (!/\.wpc-keep \{[^}]*white-space: nowrap/.test(css)) errors.push("community.css: .wpc-keep must be white-space: nowrap, or a tile's period can wrap onto a line of its own");
+  for (const [label, dir] of [["sites", path.join(root, "sites", "community")], ["dist", path.join(root, "dist", "community")]]) {
+    const f = path.join(dir, "index.html");
+    if (!fs.existsSync(f)) continue;
+    const btns = [...fs.readFileSync(f, "utf8").matchAll(/<button[^>]*class="wpc-tile__btn"[^>]*>([\s\S]*?)<\/button>/g)];
+    if (btns.length < 7) errors.push(`${label}/index.html: expected the 7 homepage tiles, read ${btns.length}`);
+    for (const [, inner] of btns) {
+      if (!/<span class="wpc-keep">[^<\s]+<span class="wpc-dot" aria-hidden="true">\.<\/span><\/span><\/span>$/.test(inner)) errors.push(`${label}/index.html: the tile "${inner.replace(/<[^>]+>/g, "").trim()}" does not keep its last word and period together, so on a phone the period can wrap onto a line of its own`);
+    }
   }
 }
 

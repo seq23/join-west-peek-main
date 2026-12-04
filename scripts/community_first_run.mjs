@@ -61,7 +61,7 @@ ok("six tiles in his order, then FAQs", tiles.join() === "about,values,give,podc
 ok("each tile title is a button with aria-expanded", (home.text.match(/class="wpc-tile__btn"[^>]*aria-expanded=/g) || []).length === 7);
 ok("one rotating line with his four phrases", (home.text.match(/data-phrases=/g) || []).length === 1 && /less lonely building companies/.test(home.text) && /new ideas, opportunities, and relationships/.test(home.text));
 ok('wordmark is "west peek." lowercase with the olive period (his image)', /<h1 class="wpc-hero__mark">west peek<span class="wpc-dot">\.<\/span><\/h1>/.test(home.text));
-ok("a coloured period after each tile title", (home.text.match(/<\/span><span class="wpc-dot" aria-hidden="true">\.<\/span><\/button>/g) || []).length === 7);
+ok("a coloured period after each tile title", (home.text.match(/<span class="wpc-keep">[^<\s]+<span class="wpc-dot" aria-hidden="true">\.<\/span><\/span><\/span><\/button>/g) || []).length === 7);
 ok('the top bar carries the "west peek." wordmark next to the logo', /<span class="wpc-nav__mark">west peek<span class="wpc-dot">\.<\/span><\/span>/.test(home.text));
 const heroHtml = (/<header class="wpc-hero"[\s\S]*?<\/header>/.exec(home.text) || [""])[0];
 const signupHtml = (/<form class="wpc-signup"[\s\S]*?<\/form>/.exec(heroHtml) || [""])[0];
