@@ -8,7 +8,7 @@
   <link rel="canonical" href="https://joinwestpeek.com/privacy"/>
   <meta property="og:title" content="Privacy | West Peek Community">
   <meta property="og:description" content="How West Peek handles what you send through this site, and the tool it uses to count visits: Google Analytics.">
-  <meta property="og:image" content="https://joinwestpeek.com/assets/img/og-good-people.jpg">
+  <meta property="og:image" content="https://joinwestpeek.com/assets/img/og-west-peek-wordmark.png">
   <meta property="og:url" content="https://joinwestpeek.com/privacy">
   <meta property="og:type" content="website">
   <link rel="stylesheet" href="/assets/community.css">
@@ -23,7 +23,7 @@
 <body class="wpc-body">
 <nav class="wpc-nav" aria-label="Main navigation">
   <div class="wpc-nav__inner">
-    <a class="wpc-nav__logo" href="/"><img src="/assets/img/community-monogram.png" alt="West Peek"><span>West Peek</span></a>
+    <a class="wpc-nav__logo" href="/" aria-label="West Peek, home"><img src="/assets/img/community-monogram.png" alt=""><span class="wpc-nav__mark">west peek<span class="wpc-dot">.</span></span></a>
     <button class="wpc-nav__toggle" aria-label="Toggle menu" aria-expanded="false"><span></span><span></span><span></span></button>
     <div class="wpc-nav__links">
       <a href="/episodes">Podcast</a>
@@ -49,6 +49,21 @@
       <p>When you fill in a form we receive what you type (such as your name, email, company and message).</p>
       <p>Every form is emailed to our team so we can reply to you. The Join form and The Update also add you to the West Peek network list (a Google Sheet we keep) so we can stay in touch. We do not sell it.</p>
       <p>To stop spam, our server counts how many forms each internet (IP) address sends in an hour. The count clears after the hour.</p>
+      <!--GT:open-->
+      <!-- Scooter, 1 Dec 2026: "send me the privacy paragraph so I can approve the words first." This
+           section ships only when Give & Take opens (scripts/build.mjs keeps the GT open blocks only
+           while GIVE_TAKE_OPEN is true), and validate:community-site refuses an open build while
+           data-privacy-words is still "draft". On his approval: his words replace these, the attribute
+           becomes "approved <date>", and the "Last updated" date above moves to that day. -->
+      <section id="give-take-forms-privacy" data-privacy-words="draft">
+      <h2>Give &amp; Take and our forms</h2>
+      <p>When you post an ask or an offer on Give &amp; Take, or answer one of our forms, we keep what you send in Network OS, the private system where we keep the West Peek network list. Only the West Peek team can see it.</p>
+      <p>A person on our team reads every ask before it appears anywhere. Asks are posted without your name, email or company. Offers to help are never posted; only our team sees them. We share your name with someone only after you both say yes to an introduction.</p>
+      <p>To check that an email address belongs to the person using it, Give &amp; Take and the newsletter box send a 6-digit code to that address. We keep only a scrambled copy of the code and delete it after a day.</p>
+      <p>The box for West Peek news and event invites is separate, starts unticked and is optional. We add you to the news list only if you tick it and confirm your email.</p>
+      <p>We keep form answers for 24 months after the form closes, then delete them. We keep Give &amp; Take asks and offers for 12 months after the ask is introduced, declined or taken down, then delete them. Deleting answers does not take you off the network list; email us and we will.</p>
+      </section>
+      <!--/GT:open-->
 
 
       <h2>What we measure</h2>

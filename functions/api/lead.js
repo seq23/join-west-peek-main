@@ -67,6 +67,10 @@ import {
   PROBE_HEADER, PROBE_TO, verifyProbe, incidentsFor, alarmEmail, ALARM_INTERVAL_MS, parseAddressList
 } from '../_lib/lead-delivery.mjs';
 import { recordWebInquiry } from '../_lib/pd/deal.mjs';
+import { kindOf, giveTakeOpen, giveTakeProblem, giveTakeMail, giveTakePayload, wantsNewsletter } from '../_lib/give-take.mjs';
+import { codeStoreReady, checkCode, claimCode, releaseCode } from '../_lib/email-code.mjs';
+import { FORM_LEAD_TYPE, SAMPLE_SLUG, validSlug, normalizeForm, readAnswers, answersMail } from '../_lib/site-forms.mjs';
+import { fetchForm, postFormResponse, postGiveTake, submissionId as newSubmissionId } from '../_lib/network-os.mjs';
 
 const MAX_FIELD = 5000;
 const REQUIRED = ['email'];
@@ -157,8 +161,49 @@ export function siteForHost(hostname) {
   return 'unknown';
 }
 
-export function writesToSheet(hostname) {
+/**
+ * Forms whose people are never written straight onto the contacts tab, whatever the host. They go to
+ * Network OS's review queue instead (registered `intake_queue` in shared/forms-register.json):
+ *   - Give and Take (Scooter, 27 Nov 2026): "Submitting a Give and Take ask should not add anyone to
+ *     the network list. Someone posting an ask has not signed up for updates."
+ *   - every form made in Network OS, `site_form` (Scooter, 28 Nov 2026): "Answers land in the Network
+ *     OS review queue, next to the people and introductions already there."
+ * A ticked newsletter box travels with the record (`newsletter: "yes"`, the email confirmed by code),
+ * and Network OS carries that consent onto the contact when the reviewer adds the person.
+ */
+export const NEVER_SHEET_FORMS = ['give_and_take_ask', 'give_and_take_offer', FORM_LEAD_TYPE];
+
+export function writesToSheet(hostname, form) {
+  if (form && NEVER_SHEET_FORMS.includes(String(form).trim())) return false;
   return SHEET_SITES.includes(siteForHost(hostname));
+}
+
+/**
+ * Whether /api/email-code may hand the 6-digit code back in its answer (so `npm run first-run` can
+ * finish a TEST submission without reading a mailbox). BOTH must hold, because a hostname alone
+ * cannot tell a preview from production: west-peek-community.pages.dev and every
+ * <hash>.west-peek-community.pages.dev of a production deployment serve the live site.
+ *   1. the deployment's own environment carries GIVE_TAKE_PREVIEW_LINKS="on" (the name is kept from
+ *      PR #44), which `give-take:setup --env preview` sets on the PREVIEW environment only (and the
+ *      production run removes if it is ever found there);
+ *   2. the host is localhost or a branch preview, never a project's bare pages.dev alias.
+ */
+const PROJECT_ALIASES = ['west-peek-community.pages.dev', 'join-west-peek-main.pages.dev'];
+export function mayReturnTestCode(env, hostname) {
+  if (String(env?.GIVE_TAKE_PREVIEW_LINKS || '').trim() !== 'on') return false;
+  const host = String(hostname || '').toLowerCase();
+  if (host === 'localhost' || host === '127.0.0.1') return true;
+  return host.endsWith('.pages.dev') && !PROJECT_ALIASES.includes(host) && host.split('.').length >= 4;
+}
+
+/**
+ * Served from `wrangler pages dev` on this machine. It runs whichever site's dist/ it was given, so the
+ * community-only routes (Network OS forms, Give and Take) answer there too, for first-run and
+ * screenshots. A deployed site is never localhost.
+ */
+export function isLocalHost(hostname) {
+  const host = String(hostname || '').toLowerCase();
+  return host === 'localhost' || host === '127.0.0.1';
 }
 
 /** A preview deployment or a local run: the only places Cloudflare's published test keys are accepted. */
@@ -296,7 +341,7 @@ async function addToNetworkSheet(fields, env, request, site) {
 
   // The owner's rule, before anything else happens. A productions submission is
   // a client's, and it goes to Scooter's inbox only.
-  if (!writesToSheet(site)) {
+  if (!writesToSheet(site, form)) {
     const property = siteForHost(site);
     if (property === 'unknown') {
       console.error('lead sheet write skipped: unrecognised host', JSON.stringify({ site, form }));
@@ -391,7 +436,12 @@ export async function onRequestPost({ request, env, waitUntil }) {
     } else {
       const form = await request.formData();
       for (const [k, v] of form.entries()) {
-        if (typeof v === 'string') { fields[k] = v; continue; }
+        if (typeof v === 'string') {
+          // A checkboxes question sends one value per ticked box; keep them all (site-forms.mjs).
+          if (k.startsWith('q_') && k in fields) fields[k] = [].concat(fields[k], v);
+          else fields[k] = v;
+          continue;
+        }
         // The file is kept UNREAD here. Its bytes are read only once the bot check has passed.
         if (k === FILE_FIELD && !upload) upload = v;
         fields[k] = '';
@@ -410,6 +460,14 @@ export async function onRequestPost({ request, env, waitUntil }) {
   if (HONEYPOT_FIELDS.some((key) => clean(fields[key]))) {
     console.error('lead dropped', JSON.stringify({ reason: 'honeypot', form: formName, host }));
     return json({ ok: true, sheet: 'skipped' }, 200);
+  }
+
+  // Give and Take is closed for the first launch (Scooter, 28 Nov 2026: "Nothing should collect
+  // names, emails or asks yet, and nothing should be added to any list"). A closed ask or offer is
+  // refused here, before the bot check, any count, email, sheet or store write: nothing is kept.
+  if (!isProbe && kindOf(fields) && !giveTakeOpen(env)) {
+    console.error('lead refused', JSON.stringify({ reason: 'give_take_closed', form: formName, host }));
+    return json({ ok: false, error: 'give_take_closed', message: 'Give & Take is opening soon. Nothing was sent or kept.' }, 410);
   }
 
   // Bot checks, every site, before any email, sheet write or file read (jwp-lead-lock, 23 Nov 2026;
@@ -457,6 +515,58 @@ export async function onRequestPost({ request, env, waitUntil }) {
   }
   if (!looksLikeEmail(email)) return json({ ok: false, error: 'invalid_email' }, 400);
 
+  // Give and Take and the forms made in Network OS (joinwestpeek.com only). Checked before any count,
+  // email or Network OS write, so nothing half-happens: an incomplete ask, a form that is not
+  // published (or closed), an answer that does not fit the form as Network OS has it now, or a
+  // missing or wrong email code is refused here.
+  const gtKind = isProbe ? null : kindOf(fields);
+  const isSiteForm = !isProbe && clean(fields.lead_type) === FORM_LEAD_TYPE;
+  let siteForm = null;
+  let formAnswers = null;
+  if ((gtKind || isSiteForm) && siteForHost(host) !== 'community' && !isLocalHost(host)) return json({ ok: false, error: 'not_found' }, 404);
+  if (gtKind) {
+    const problem = giveTakeProblem(gtKind, fields);
+    if (problem) return json({ ok: false, error: problem }, 400);
+  }
+  if (isSiteForm) {
+    const slug = clean(fields.form_slug).toLowerCase();
+    if (!validSlug(slug)) return json({ ok: false, error: 'form_not_found' }, 404);
+    if (slug === SAMPLE_SLUG) return json({ ok: false, error: 'sample_form', message: 'This is a preview sample. Nothing was sent.' }, 400);
+    const got = await fetchForm(env, slug);
+    if (got.state === 'not_found') return json({ ok: false, error: 'form_not_found' }, 404);
+    const norm = got.state === 'ok' ? normalizeForm(got.data.form) : null;
+    if (!norm || !norm.form) {
+      console.error(`lead refused${got.state === 'not_configured' ? ' NAMED_STOP=NETWORK_OS_INTAKE_NOT_CONFIGURED' : ''}`, JSON.stringify({ reason: 'form_read', state: got.state, record: norm?.error, form: slug, host }));
+      return json({ ok: false, error: 'forms_unavailable', message: 'We could not take that just now. Please try again in a few minutes.' }, 503);
+    }
+    siteForm = norm.form;
+    const read = readAnswers(siteForm, fields);
+    if (read.error === 'form_closed') return json({ ok: false, error: 'form_closed', message: 'This form is closed. Nothing was sent.' }, 410);
+    if (read.error) return json({ ok: false, error: read.error, question: read.id }, 400);
+    formAnswers = read.answers;
+  }
+  // The 6-digit email code (Scooter, 28 Nov 2026: "Verified email: yes, by a 6-digit email code.
+  // Use it for Give and Take and the newsletter box"). Every Give and Take ask and offer, and every
+  // form answer with the newsletter box ticked, needs the newest code sent to that address by
+  // /api/email-code. Spent only once the record is kept in Network OS.
+  let codeId = null;
+  let codeClaimedAt = null;
+  let confirmedAt = null;
+  if (gtKind || (isSiteForm && wantsNewsletter(fields))) {
+    if (!codeStoreReady(env)) {
+      console.error('lead refused NAMED_STOP=EMAIL_CODE_STORE_NOT_SET_UP', JSON.stringify({ form: formName, host }));
+      return json({ ok: false, error: 'code_unavailable', message: gtKind ? 'We could not take that just now. Please try again in a few minutes.' : 'We could not confirm your email just now. Untick the news box to send without it, or try again in a few minutes.' }, 503);
+    }
+    let verdict;
+    try { verdict = await checkCode(env, email, fields.email_code); } catch (err) {
+      console.error('lead refused', JSON.stringify({ reason: 'email_code_read', form: formName, host, error: String(err).slice(0, 200) }));
+      return json({ ok: false, error: 'code_unavailable', message: 'We could not take that just now. Please try again in a few minutes.' }, 503);
+    }
+    if (!verdict.ok) return json({ ok: false, error: verdict.error }, 400);
+    codeId = verdict.id;
+    confirmedAt = Date.now();
+  }
+
   // The deck: checked lane only. An unchecked caller's file is never read; the email says one was
   // sent and the visitor is asked to email it instead.
   let deckFile = null;
@@ -494,12 +604,57 @@ export async function onRequestPost({ request, env, waitUntil }) {
       : clean(env.LEAD_TO) || 'scooter@westpeek.ventures';
   const site = host;
 
+  // Give and Take and Network OS forms: KEPT in Network OS before anything is sent, so the review
+  // queue always has what Scooter's email announces. A door that will not take it refuses the
+  // submission (nothing emailed); Network OS's own refusals (an offer on an ask that is not on the
+  // board, the asker's own, a second offer) come back to the visitor as they are.
+  let nosMail = null;
+  let nosId = null;
+  if (gtKind || isSiteForm) {
+    const test = isTestInquiry(fields, request.url);
+    const sid = newSubmissionId();
+    const at = confirmedAt || Date.now();
+    const payload = gtKind
+      ? giveTakePayload(gtKind, fields, { submissionId: sid, host, confirmedAt: at, test })
+      : {
+          submission_id: sid, host, form_slug: siteForm.slug, form_updated_at: siteForm.updated_at, form_title: siteForm.title,
+          name: clean(fields.name), email: email.toLowerCase(), answers: formAnswers,
+          newsletter: wantsNewsletter(fields) ? 'yes' : 'no', email_confirmed_at: confirmedAt ? new Date(confirmedAt).toISOString() : '',
+          test, submitted_at: new Date(at).toISOString()
+        };
+    if (codeId) {
+      // Claimed before the write, so two submissions racing with one code cannot both be kept.
+      codeClaimedAt = Date.now();
+      let claimed = false;
+      try { claimed = await claimCode(env, codeId, codeClaimedAt); } catch (err) {
+        console.error('lead refused', JSON.stringify({ reason: 'email_code_claim', form: formName, host, error: String(err).slice(0, 200) }));
+        return json({ ok: false, error: 'code_unavailable', message: 'We could not take that just now. Please try again in a few minutes.' }, 503);
+      }
+      if (!claimed) return json({ ok: false, error: 'code_not_sent' }, 400);
+    }
+    const kept = gtKind ? await postGiveTake(env, payload) : await postFormResponse(env, payload);
+    if (kept.state !== 'ok' && codeId) await releaseCode(env, codeId, codeClaimedAt);
+    if (kept.state === 'refused' && ['ask_not_found', 'own_ask', 'already_offered', 'form_closed', 'form_not_found'].includes(kept.error)) {
+      return json({ ok: false, error: kept.error }, kept.error === 'form_closed' ? 410 : kept.error.endsWith('not_found') ? 404 : 409);
+    }
+    if (kept.state !== 'ok') {
+      console.error(`lead refused${kept.state === 'not_configured' ? ' NAMED_STOP=NETWORK_OS_INTAKE_NOT_CONFIGURED' : ''}`, JSON.stringify({ reason: 'network_os_keep', state: kept.state, status: kept.status, error: kept.error, form: formName, host }));
+      return json({ ok: false, error: gtKind ? 'give_take_unavailable' : 'forms_unavailable', message: 'We could not take that just now. Please try again in a few minutes.' }, 503);
+    }
+    nosId = String(kept.data.id || kept.data.response_id || '');
+    nosMail = gtKind
+      ? giveTakeMail(gtKind, payload)
+      : answersMail(siteForm, formAnswers, { name: payload.name, email: payload.email, newsletter: payload.newsletter === 'yes', submittedAt: payload.submitted_at });
+  }
+
   // The sheet write starts now and is awaited at the end, so it runs alongside
   // the email rather than after it. It is started even when delivery is
   // unconfigured: the person still belongs in the network sheet, and losing
   // them because a mail key is missing would be a second failure caused by the
   // first. A probe never writes.
-  const sheetWrite = isProbe ? Promise.resolve('skipped') : addToNetworkSheet(fields, env, request, site);
+  // Give and Take and Network OS forms never write the contacts tab from here (NEVER_SHEET_FORMS):
+  // they are already in Network OS's review queue, newsletter consent included.
+  const sheetWrite = isProbe ? Promise.resolve('skipped') : nosMail ? Promise.resolve('not_applicable') : addToNetworkSheet(fields, env, request, site);
   // A productions inquiry also lands in Scooter's own dashboard (his private database on this same
   // Pages project), beside his form's responses (Scooter, 14 Nov 2026: "Wire the forms on my live
   // sites to feed this same flow"). Never a network sheet; it never changes what the visitor sees.
@@ -520,10 +675,10 @@ export async function onRequestPost({ request, env, waitUntil }) {
     to,
     replyTo: email,
     // One line, always: no visitor text can add a header. A TEST submission says so up front.
-    subject: `${isProbe ? '[probe] ' : ''}${!inquiry && !isProbe && isTestInquiry(fields, request.url) ? 'TEST: ' : ''}${inquiry ? inquiry.subject : isCommunityViabilityAssessment
+    subject: `${isProbe ? '[probe] ' : ''}${!inquiry && !isProbe && isTestInquiry(fields, request.url) ? 'TEST: ' : ''}${inquiry ? inquiry.subject : nosMail ? nosMail.subject : isCommunityViabilityAssessment
       ? `New Community Viability Assessment — ${clean(fields.organization) || email}`
       : `New enquiry from ${site}`}`.replace(/[\r\n]+/g, ' '),
-    text: inquiry ? inquiry.text : `${lines}\n\nSubmitted from: ${request.url}`,
+    text: inquiry ? inquiry.text : nosMail ? `${nosMail.text}\n\nSubmitted from: ${request.url}` : `${lines}\n\nSubmitted from: ${request.url}`,
     ...(inquiry ? { html: inquiry.html } : {}),
     deckFile
   };
@@ -553,7 +708,9 @@ export async function onRequestPost({ request, env, waitUntil }) {
     bot_check: botCheck, quota, error, detail: delivery.detail
   }));
 
-  if (!delivered) {
+  // A Give and Take ask or a form answer is already KEPT in Network OS's review queue, so a failed
+  // email (alarmed above) does not lose it and the visitor is not asked to send it twice.
+  if (!delivered && !nosMail) {
     console.error('lead delivery failed on every channel', JSON.stringify({ host, form: formName, channels: delivery.channels, detail: delivery.detail }));
     await dashboardKept;
     return json({ ok: false, error, sheet: await sheetWrite, bot_check: botCheck, lane, deck, channels: delivery.channels }, bothUnconfigured ? 503 : 502);
@@ -562,7 +719,9 @@ export async function onRequestPost({ request, env, waitUntil }) {
   // The email is delivered, so the visitor succeeded. The sheet result is
   // reported, never allowed to overturn that.
   await dashboardKept;
-  return json({ ok: true, sheet: await sheetWrite, bot_check: botCheck, lane, deck, delivered_by: delivery.deliveredBy, channels: delivery.channels }, 200);
+  const nosOut = nosMail ? { kept: 'network_os', ...(gtKind ? { give_take: 'saved' } : { form: 'saved' }), ...(nosId ? { id: nosId } : {}) } : {};
+  const sheet = await sheetWrite;
+  return json({ ok: true, sheet, bot_check: botCheck, lane, deck, delivered_by: delivery.deliveredBy, channels: delivery.channels, ...nosOut }, 200);
 }
 
 const escapeHtml = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
@@ -729,7 +888,7 @@ export async function sendViaResend(env, mail) {
  * LEAD_TO, Resend ALSO sends to LEAD_TO, so the lead recipient gets every lead unchanged.
  * Without FORMS_PROBE_CF_TO, channel 1 tries LEAD_TO itself.
  */
-async function deliver(env, mail, { both = false } = {}) {
+export async function deliver(env, mail, { both = false } = {}) {
   const channels = { cloudflare: 'not_configured', resend: 'skipped' };
   const details = [];
   let deliveredBy = null;
