@@ -508,7 +508,10 @@ html { overflow-x: hidden; }
 
 @media (max-width: 480px) {
   .wpc-tiles { padding: 0 1rem 3rem; gap: .8rem; }
-  .wpc-tile__btn { padding: 1.2rem 1.15rem 1.1rem; min-height: 76px; }
+  /* The right padding is the chevron's lane: a bare 4-value shorthand here once wiped it, and on a
+     phone "Pitch Competitions." ran its period into the chevron. The chevron moves in to match. */
+  .wpc-tile__btn { padding: 1.2rem 3.4rem 1.1rem 1.15rem; min-height: 76px; }
+  .wpc-tile__btn::after { right: 1.15rem; }
   .wpc-tile__inner { padding: 0 1.15rem; }
   .wpc-hero { padding-top: 4rem; }
 }

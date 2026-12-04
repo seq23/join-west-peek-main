@@ -338,6 +338,40 @@ function checkReducedMotion() {
   if (!/function heroTyping\(\)[\s\S]{0,900}if \(reduceMotion\) return;/.test(js)) errors.push("community.js: the typing line must not start under prefers-reduced-motion");
 }
 
+// A tile title never runs into its chevron. The chevron is absolutely placed at `right: R` and is
+// 14px wide (about 1rem rotated), so every rule that sets the tile button's padding must leave a
+// right lane of at least R + 1.6rem. A bare 3-value shorthand in the phone block once set the right
+// padding to 1.15rem and "Pitch Competitions." ran its period into the chevron at 390px.
+function checkTileChevronLane() {
+  check();
+  const css = fs.readFileSync(path.join(root, "sites", "community", "assets", "community.css"), "utf8");
+  const rem = (v) => { const m = /^([\d.]+)(rem|px)?$/.exec(String(v).trim()); return m ? Number(m[1]) / (m[2] === "px" ? 16 : 1) : NaN; };
+  const phoneAt = css.indexOf("@media (max-width: 480px) {");
+  const phoneEnd = phoneAt < 0 ? -1 : css.indexOf("\n}", phoneAt);
+  const inPhone = (i) => phoneAt >= 0 && i > phoneAt && i < phoneEnd;
+  const inOtherMedia = (i) => { const at = css.lastIndexOf("@media", i); return at >= 0 && at !== phoneAt && css.indexOf("\n}", at) > i; };
+  // Apply the tile button rules in cascade order: desktop = every rule outside @media; phone = desktop
+  // then the 480px block.
+  const lanes = { desktop: { pad: NaN, chev: NaN }, phone: { pad: NaN, chev: NaN } };
+  for (const m of css.matchAll(/\.wpc-tile__btn(::after)? \{([^}]*)\}/g)) {
+    if (inOtherMedia(m.index) && !inPhone(m.index)) continue;
+    const scopes = inPhone(m.index) ? ["phone"] : ["desktop", "phone"];
+    for (const decl of m[2].split(";")) {
+      const [k, ...v] = decl.split(":"); const key = (k || "").trim(); const val = v.join(":").trim();
+      for (const sc of scopes) {
+        if (m[1] && key === "right") lanes[sc].chev = rem(val);
+        if (!m[1] && key === "padding") { const p = val.split(/\s+/); lanes[sc].pad = rem(p.length === 1 ? p[0] : p[1]); }
+        if (!m[1] && key === "padding-right") lanes[sc].pad = rem(val);
+      }
+    }
+  }
+  for (const [sc, { pad, chev }] of Object.entries(lanes)) {
+    if (Number.isNaN(pad) || Number.isNaN(chev)) { errors.push(`community.css: could not read the ${sc} tile button padding and chevron position`); continue; }
+    const need = chev + 1.6;
+    if (pad < need) errors.push(`community.css: on ${sc} the tile button's right padding is ${pad}rem but its chevron sits at right ${chev}rem and needs ${need}rem; the tile title runs into the chevron`);
+  }
+}
+
 // Give and Take and forms made in Network OS never write the contacts tab directly (Scooter, 27 and
 // 28 Nov 2026: review first), while the Join form still does; and the board never passes on a name or
 // an email, whatever Network OS sends. Executed, not pattern-matched.
@@ -358,6 +392,7 @@ async function checkGiveTake() {
 checkHomepage("sites", path.join(root, "sites", "community"));
 checkHomepage("dist", path.join(root, "dist", "community"));
 checkReducedMotion();
+checkTileChevronLane();
 await checkGiveTake();
 
 // Built episode pages: every "More episodes" row is newest first by number (Scooter, 27 Nov 2026:
