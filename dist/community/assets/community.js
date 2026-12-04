@@ -18,12 +18,24 @@
     openGroup.push(member);
     return function opening(anchor) {
       if (!oneAtATime()) return;
-      var before = anchor && anchor.getBoundingClientRect ? anchor.getBoundingClientRect().top : null;
+      var start = anchor ? docTop(anchor) : null;
       openGroup.forEach(function (m) { if (m !== member && m.isOpen()) m.close(); });
-      if (before === null) return;
-      var after = anchor.getBoundingClientRect().top;
-      if (Math.abs(after - before) > 1) window.scrollBy(0, after - before);
+      if (start === null) return;
+      // The section above folds over ~0.4s (a CSS transition), so follow the opened one frame by
+      // frame for that long and scroll by exactly what it moved. Layout position (offsetTop), not the
+      // on-screen box, so the opening "pop" (a transform) never makes the page shake.
+      var until = Date.now() + 650;
+      (function follow() {
+        var moved = docTop(anchor) - start;
+        if (Math.abs(moved) > 0.5) { window.scrollBy(0, moved); start += moved; }
+        if (Date.now() < until) window.requestAnimationFrame(follow);
+      })();
     };
+  }
+  function docTop(el) {
+    var y = 0;
+    for (var n = el; n; n = n.offsetParent) y += n.offsetTop;
+    return y;
   }
 
   var nav = document.querySelector('.wpc-nav');
