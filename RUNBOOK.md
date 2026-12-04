@@ -154,7 +154,9 @@ where is declared in `shared/forms-register.json` and enforced by rule FORM-10.
   reads **"Join the other X community members"**, X from `/api/member-count` (`functions/api/member-count.js`:
   Network OS's `GET /api/intake/member-count`, the door secret, 60-second edge cache; only a whole
   number 1 to 10,000,000 passes, anything else is 503 and the button keeps "Join West Peek"; on the live
-  site first-run fails without a real count). About is his new paragraph with an **"Our history"**
+  site first-run fails without a real count). "Goes up every time someone joins" means each page load
+  reads the count afresh, at most 60 seconds behind Network OS; it does not tick inside a page already
+  open (a visitor who joins sees the "You're in." panel in place of the form and button). About is his new paragraph with an **"Our history"**
   button (`/about`); Pitch Competitions' button is **"Apply now"** (the application link `/pitch` uses);
   Workshops says **"Coming soon"** with no button or calendar list; FAQs are his seven, word for word,
   in `faqs.json` (an answer may end in one `link: { label, href }`; "Read our history" opens `/#about`);
