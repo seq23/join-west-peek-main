@@ -21,6 +21,7 @@ import * as gtBoard from '../functions/api/give-take/board.js';
 import * as memberCount from '../functions/api/member-count.js';
 import * as formRoute from '../functions/f/[slug].js';
 import * as updateRoute from '../functions/update.js';
+import { checkMemberCount } from './live_links.mjs';
 
 const handlerPath = resolve(process.env.LEAD_HANDLER || 'functions/api/lead.js');
 const lead = await import(pathToFileURL(handlerPath).href);
@@ -942,6 +943,14 @@ try {
     check('member count: no Network OS configured is 503', cOff.status === 503);
     const cVent = await count(world(), 'westpeek.ventures');
     check('member count: only joinwestpeek.com answers it', cVent.status === 404);
+    // LAND's live-links run must see the real number on the live homepage, or it fails.
+    check('live-links: a real count on joinwestpeek.com passes and is printed', checkMemberCount('joinwestpeek.com', 200, { ok: true, count: 4712 }).errs.length === 0 && /4712/.test(checkMemberCount('joinwestpeek.com', 200, { ok: true, count: 4712 }).note));
+    for (const [st, body] of [[503, { ok: false, error: 'count_unavailable' }], [200, { ok: true, count: 0 }], [200, { ok: true, count: '4712' }], [200, { ok: false }], [404, null], [0, null]]) {
+      check(`live-links: joinwestpeek.com answering ${st} ${JSON.stringify(body)} fails`, checkMemberCount('joinwestpeek.com', st, body).errs.length === 1);
+    }
+    check('live-links: www.joinwestpeek.com is held to the same rule', checkMemberCount('www.joinwestpeek.com', 503, { ok: false }).errs.length === 1);
+    check('live-links: an unlinked preview (503) is reported, not failed', checkMemberCount('work-x.west-peek-community.pages.dev', 503, { ok: false }).errs.length === 0);
+    check('live-links: a preview answering a bad count still fails', checkMemberCount('work-x.west-peek-community.pages.dev', 200, { ok: true, count: -1 }).errs.length === 1);
   }
 } finally {
   console.error = quiet;
