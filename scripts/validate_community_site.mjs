@@ -107,6 +107,72 @@ function checkTree(label, dir, isBuilt) {
 checkTree("sites", path.join(root, "sites", "community"), false);
 checkTree("dist", path.join(root, "dist", "community"), true);
 
+// His Give & Take words, 1 Dec 2026, on the homepage tile and /give-and-take alike.
+const GT_DESCRIPTION = "Tell us one thing you could use help with. Then read what others have asked for and tell us if you can help. Help can look like giving honest feedback, making the right introduction, or sharing your experience on a call. We post every ask anonymously, and we only make an introduction when you both say yes.";
+
+// Scooter, 1 Dec 2026, on every community page:
+//  - "it's 'Give & Take' with the ampersand in the heading everywhere": no visible "Give and Take" in
+//    a menu, title, breadcrumb or heading;
+//  - the link preview is the "west peek." wordmark card (his file, 1200x630 PNG), never the old card.
+function checkEveryPage(label, dir) {
+  const shareFile = path.join(dir, "assets", "img", "og-west-peek-wordmark.png");
+  check();
+  if (!fs.existsSync(shareFile)) errors.push(`${label}: assets/img/og-west-peek-wordmark.png (his share card) is missing`);
+  else {
+    const b = fs.readFileSync(shareFile);
+    const png = b.subarray(0, 8).toString("hex") === "89504e470d0a1a0a";
+    if (!png || b.readUInt32BE(16) !== 1200 || b.readUInt32BE(20) !== 630) errors.push(`${label}: the share card must be a 1200x630 PNG`);
+  }
+  const pages = [];
+  const walk = (d) => { for (const e of fs.readdirSync(d, { withFileTypes: true })) { const p = path.join(d, e.name); if (e.isDirectory()) { if (e.name !== "assets") walk(p); } else if (e.name.endsWith(".html")) pages.push(p); } };
+  walk(dir);
+  for (const f of pages) {
+    const rel = path.relative(dir, f);
+    const html = fs.readFileSync(f, "utf8");
+    const visible = html.replace(/<!--[\s\S]*?-->/g, " ").replace(/<script[\s\S]*?<\/script>/g, " ");
+    check();
+    if (/>\s*Give and Take\s*<|<title>Give and Take|content="Give and Take|\/ Give and Take</.test(visible)) errors.push(`${label}/${rel}: shows "Give and Take"; his heading is "Give & Take"`);
+    if (rel === "404.html" || /name="robots" content="noindex/.test(html) && !/og:image/.test(html)) continue;
+    check();
+    const og = [...html.matchAll(/<meta (?:property="og:image"|name="twitter:image") content="([^"]+)"/g)].map((m) => m[1]);
+    if (og.length && og.some((u) => u !== "https://joinwestpeek.com/assets/img/og-west-peek-wordmark.png")) errors.push(`${label}/${rel}: the link preview must be the wordmark card, not ${og.find((u) => !u.endsWith("og-west-peek-wordmark.png"))}`);
+    if (/og-good-people/.test(html)) errors.push(`${label}/${rel}: still names the old share card`);
+  }
+}
+checkEveryPage("sites", path.join(root, "sites", "community"));
+checkEveryPage("dist", path.join(root, "dist", "community"));
+
+// His FAQs, word for word (1 Dec 2026), in his order; the last answer ends in "Read our history",
+// which opens the About section. And each released episode carries the one line that replaced
+// "Out now" on the Podcasts tile.
+function checkFaqsAndEpisodes() {
+  const data = (n) => JSON.parse(fs.readFileSync(path.join(root, "sites", "community", "assets", "data", n), "utf8"));
+  const faqs = data("faqs.json");
+  const qs = ["Who is West Peek for?", "What is West Peek?", "Is it free?", "What is Give & Take?", "What do you do with my information?", "How can I get involved?", "Who runs West Peek?"];
+  check();
+  if (faqs.map((f) => f.q).join("|") !== qs.join("|")) errors.push(`assets/data/faqs.json: the questions are [${faqs.map((f) => f.q).join(" | ")}], his are [${qs.join(" | ")}]`);
+  check();
+  if (faqs.some((f) => typeof f.a !== "string" || f.a.trim().length < 20)) errors.push("assets/data/faqs.json: every question needs his answer");
+  check();
+  const who = faqs.find((f) => f.q === "Who runs West Peek?");
+  if (!who || who.link?.label !== "Read our history" || who.link?.href !== "/#about") errors.push('assets/data/faqs.json: "Who runs West Peek?" must end with "Read our history", linking to the About section (/#about)');
+  check();
+  if (faqs.some((f) => f.a.includes("Give and Take"))) errors.push('assets/data/faqs.json: an answer says "Give and Take"; his words are "Give & Take"');
+  const js = fs.readFileSync(path.join(root, "sites", "community", "assets", "community.js"), "utf8");
+  check();
+  if (/'Out now'/.test(js)) errors.push("community.js: the Podcasts tile still says \"Out now\"; each episode shows its one line (Scooter, 1 Dec 2026)");
+  check();
+  for (const ep of data("episodes.json")) if (ep.youtube && !(typeof ep.line === "string" && ep.line.trim().length >= 20)) errors.push(`assets/data/episodes.json: episode ${ep.number} (${ep.guest}) is released but has no one-line description`);
+  check();
+  // One open at a time on a phone (1 Dec 2026): the menu, the tiles and the history rows all join
+  // the same group, and only a phone-sized or no-hover screen closes the others.
+  const joins = (js.match(/joinGroup\(/g) || []).length;
+  if (joins < 4 || !/matchMedia\('\(max-width: 760px\), \(hover: none\)'\)/.test(js) || !/if \(pinned\) opening\(btn\);/.test(js) || !/if \(open\) navOpening\(null\);/.test(js)) errors.push("community.js: on a phone, opening the menu, a tile or a history row must close the one that is open (joinGroup)");
+  check();
+  if (!/'Join the other ' \+ n\.toLocaleString\('en-US'\) \+ ' community members'/.test(js) || !/fetch\('\/api\/member-count'/.test(js)) errors.push('community.js: the Join button must read "Join the other X community members" from /api/member-count');
+}
+checkFaqsAndEpisodes();
+
 // The homepage, Scooter 27 Nov 2026. Each rule here is his words, checked on the built page too.
 function checkHomepage(label, dir) {
   const file = path.join(dir, "index.html");
@@ -121,7 +187,7 @@ function checkHomepage(label, dir) {
   if (order.join() !== want.join()) errors.push(`${label}/index.html: tiles are [${order.join(", ")}]; Scooter's order is [${want.join(", ")}]`);
   check();
   const titles = [...html.matchAll(/class="wpc-tile__btn"[^>]*><span>([^<]+)<\/span>/g)].map((m) => m[1]);
-  if (titles.join("|") !== "About|Core Values|Give and Take|Podcasts|Pitch Competitions|Workshops|FAQs") errors.push(`${label}/index.html: tile titles are "${titles.join(" | ")}"`);
+  if (titles.join("|") !== "About|Core Values|Give &amp; Take|Podcasts|Pitch Competitions|Workshops|FAQs") errors.push(`${label}/index.html: tile titles are "${titles.join(" | ")}"`);
   // A coloured period after every tile title (Scooter, 28 Nov 2026: "About., Core Values., and so on").
   check();
   const dotted = (html.match(/class="wpc-tile__btn"[^>]*><span>[^<]+<\/span><span class="wpc-dot" aria-hidden="true">\.<\/span><\/button>/g) || []).length;
@@ -150,25 +216,47 @@ function checkHomepage(label, dir) {
     const at = hisValues.findIndex((v, i) => JSON.stringify(v) !== JSON.stringify(values[i]));
     errors.push(`${label}/index.html: Core Values differ from his words at value ${at + 1}: page has ${JSON.stringify(values[at] || null)}, his is ${JSON.stringify(hisValues[at] || null)} (${values.length} of 4 values on the page)`);
   }
-  // About is his paragraph, word for word, and the 2020 story is gone (Scooter, 28 Nov 2026).
+  // About is his paragraph, word for word (Scooter, 1 Dec 2026), its button reads "Our history", and
+  // the 2020 story is gone (28 Nov 2026).
   check();
-  const about = "West Peek is a community for creatives, professionals and entrepreneurs. We run tactical workshops, host pitch competitions with Sengo, and make a podcast, Good People Should Meet Good People, where every episode is an introduction.";
+  const about = "West Peek is a community for creatives, professionals, and entrepreneurs to learn, partner, and connect. We believe good people should meet good people, and together we can accomplish our goals. To accomplish your biggest dreams, you need like-minded people who can help you along the way.";
   const aboutTile = (/data-tile="about"[\s\S]*?<\/section>/.exec(html) || [""])[0];
   if (!aboutTile.includes(about)) errors.push(`${label}/index.html: the About tile is not his paragraph, word for word`);
+  check();
+  if (!/<a class="wpc-btn" href="\/about">Our history<\/a>/.test(aboutTile)) errors.push(`${label}/index.html: the About button must read "Our history" and open /about`);
+  // Pitch Competitions: the button reads "Apply now" and opens the application (1 Dec 2026).
+  check();
+  const pitchTile = (/data-tile="pitch"[\s\S]*?<\/section>/.exec(html) || [""])[0];
+  if (!/<a class="wpc-btn" href="https:\/\/airtable\.com\/[^"]+" target="_blank" rel="noopener">Apply now<\/a>/.test(pitchTile)) errors.push(`${label}/index.html: the Pitch Competitions button must read "Apply now" and open the application`);
+  // Workshops: "Coming soon" for now (1 Dec 2026), with no button or calendar list.
+  check();
+  const workshopTile = (/data-tile="workshops"[\s\S]*?<\/section>/.exec(html) || [""])[0];
+  if (!/<p class="wpc-soon[^"]*">Coming soon<\/p>/.test(workshopTile) || /wpc-btn|id="tile-upcoming"/.test(workshopTile)) errors.push(`${label}/index.html: the Workshops tile must say "Coming soon" and carry no button or calendar list`);
   if (/2020|pandemic/.test(text(aboutTile))) errors.push(`${label}/index.html: the About tile still tells the 2020 story ("that is history, not the About")`);
-  // The sign-up form sits in the hero under the line (Scooter, 28 Nov 2026): first name, last name,
-  // company, email, city and a Join button; no red "Join the community" button; it posts to
-  // /api/lead as community_join_home with the bot check and the OS-inbox fallback.
+  // The sign-up form sits in the hero under the line (Scooter, 28 Nov 2026); his fields and line,
+  // 1 Dec 2026: name, email, city, "What describes you best?" (entrepreneur, creative, professional,
+  // investor, student; a student is asked for their college or university), "Where do you work?",
+  // "What are you looking to accomplish in the next 12 months?"; the button carries the live count;
+  // no red "Join the community" button; it posts to /api/lead as community_join_home with the bot
+  // check and the OS-inbox fallback.
   check();
   const hero = (/<header class="wpc-hero"[\s\S]*?<\/header>/.exec(html) || [""])[0];
   const signup = (/<form class="wpc-signup"[\s\S]*?<\/form>/.exec(hero) || [""])[0];
   if (!signup) errors.push(`${label}/index.html: the hero has no sign-up form under the line`);
   else {
-    const names = [...signup.matchAll(/<input[^>]*name="([a-z_]+)"/g)].map((m) => m[1]).filter((n) => !["site", "lead_type", "website"].includes(n));
-    if (names.join() !== "first_name,last_name,company,email,city") errors.push(`${label}/index.html: the sign-up fields are [${names.join(", ")}], his are first name, last name, company, email, city`);
+    const names = [...signup.matchAll(/<(?:input|select|textarea)[^>]*name="([a-z_]+)"/g)].map((m) => m[1]).filter((n) => !["site", "lead_type", "website"].includes(n));
+    if (names.join() !== "name,email,city,role,college,company,description") errors.push(`${label}/index.html: the sign-up fields are [${names.join(", ")}], his are name, email, city, role, college (students), company ("Where do you work?"), description (12-month goal)`);
+    const labelFor = (id) => ((new RegExp(`<label for="${id}">([^<]+)</label>`)).exec(signup) || [])[1];
+    if (labelFor("su-role") !== "What describes you best?" || labelFor("su-company") !== "Where do you work?" || labelFor("su-goal") !== "What are you looking to accomplish in the next 12 months?") errors.push(`${label}/index.html: the sign-up labels must be his: "What describes you best?", "Where do you work?", "What are you looking to accomplish in the next 12 months?"`);
+    const roles = [...((/<select id="su-role"[\s\S]*?<\/select>/.exec(signup) || [""])[0]).matchAll(/<option>([^<]+)<\/option>/g)].map((m) => m[1]);
+    if (roles.join() !== "Entrepreneur,Creative,Professional,Investor,Student") errors.push(`${label}/index.html: "What describes you best?" offers [${roles.join(", ")}], his are Entrepreneur, Creative, Professional, Investor, Student`);
+    if (!/<select id="su-role" name="role" required data-student-toggle="su-college-field">/.test(signup) || !/id="su-college-field"/.test(signup)) errors.push(`${label}/index.html: picking Student must open the college or university box (data-student-toggle)`);
+    if (!/<button type="submit" class="wpc-btn wpc-signup__join" id="signup-join" data-member-count>Join West Peek<\/button>/.test(signup)) errors.push(`${label}/index.html: the Join button must carry data-member-count and read "Join West Peek" until the live count arrives`);
+    const intro = "More than 5,000 operators, investors, creators, and builders are in the community. It&rsquo;s free to join and we&rsquo;ll only email you when we want to introduce you to new ideas, opportunities, or relationships that can benefit you.";
+    const introAt = hero.indexOf(`<p class="wpc-signup__intro" id="signup-intro">${intro}</p>`);
+    if (introAt < 0 || introAt > hero.indexOf("<form class=\"wpc-signup\"")) errors.push(`${label}/index.html: his line must sit above the sign-up form, word for word`);
     if (!/name="lead_type" value="community_join_home"/.test(signup)) errors.push(`${label}/index.html: the sign-up form must post lead_type community_join_home`);
     if (!/action="\/api\/lead"/.test(signup) || !/data-bot-check="turnstile"/.test(signup)) errors.push(`${label}/index.html: the sign-up form must post to /api/lead with the bot check`);
-    if (!/<button type="submit" class="wpc-btn[^"]*">Join<\/button>/.test(signup)) errors.push(`${label}/index.html: the sign-up form's button must read "Join"`);
     if (hero.indexOf("wpc-signup") < hero.indexOf('id="hero-title"')) errors.push(`${label}/index.html: the sign-up form must come after the wordmark and its line`);
   }
   if (/wpc-hero__cta|>Join the community</.test(hero)) errors.push(`${label}/index.html: the hero still carries the "Join the community" button he asked to replace`);
@@ -180,7 +268,7 @@ function checkHomepage(label, dir) {
   check();
   if (!html.includes("Ask for what you need. Give what you can.")) errors.push(`${label}/index.html: the Give and Take tile lacks "Ask for what you need. Give what you can."`);
   check();
-  const gtDescription = "Tell us one thing you could use help with. We read every ask, post it anonymously, and introduce you to someone who can help, only if you both say yes.";
+  const gtDescription = GT_DESCRIPTION;
   if (!html.includes(gtDescription)) errors.push(`${label}/index.html: the Give and Take tile lacks his description, word for word`);
   // Closed for the first launch (Scooter, 28 Nov 2026: "show 'Opening soon' and no form ... keep the
   // form built behind it"). The source keeps the ask box and the board link inside <!--GT:open-->;
@@ -222,7 +310,9 @@ function checkGiveTakePage(label, dir) {
   check();
   if (!fs.existsSync(f)) { errors.push(`${label}/give-and-take.html is missing`); return; }
   const html = fs.readFileSync(f, "utf8");
-  if (!html.includes("Tell us one thing you could use help with. We read every ask, post it anonymously, and introduce you to someone who can help, only if you both say yes.")) errors.push(`${label}/give-and-take.html: lacks his description, word for word`);
+  if (!html.includes(GT_DESCRIPTION)) errors.push(`${label}/give-and-take.html: lacks his description, word for word`);
+  check();
+  if (!/<h1>Give &amp; Take<\/h1>/.test(html)) errors.push(`${label}/give-and-take.html: the heading must read "Give & Take" (his ampersand)`);
   check();
   if (label === "sites") {
     const openBlock = (/<!--GT:open-->([\s\S]*?)<!--\/GT:open-->/.exec(html) || [])[1] || "";

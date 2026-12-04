@@ -33,7 +33,7 @@ export async function onRequestPost({ request, env }) {
   try { body = await request.json(); } catch { body = {}; }
   const purpose = String(body?.purpose ?? '').trim();
   if (purpose !== 'give_take' && purpose !== 'form') return json({ ok: false, error: 'bad_purpose' }, 400);
-  if (purpose === 'give_take' && !giveTakeOpen(env)) return json({ ok: false, error: 'give_take_closed', message: 'Give and Take is opening soon. Nothing was sent or kept.' }, 410);
+  if (purpose === 'give_take' && !giveTakeOpen(env)) return json({ ok: false, error: 'give_take_closed', message: 'Give & Take is opening soon. Nothing was sent or kept.' }, 410);
   if (!sameOrigin(request, host)) return json({ ok: false, error: 'forbidden' }, 403);
   const email = String(body?.email ?? '').trim();
   if (!looksLikeEmail(email)) return json({ ok: false, error: 'invalid_email' }, 400);

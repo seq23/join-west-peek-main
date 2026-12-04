@@ -144,8 +144,27 @@ where is declared in `shared/forms-register.json` and enforced by rule FORM-10.
   Competitions tile keeps its copy and adds "Latest winners" (the four newest in `winners.json`, sorted
   by `winDate` "<Month> <year>", never row order; a new winner is one row plus a webp in
   `assets/img/pitch-winners/`). The hero's "Join the community" button is replaced by the **sign-up
-  form** under the line (first name, last name, company, email, city, Join; `lead_type`
-  `community_join_home`, emailed to Scooter and written to the network sheet like `/join`). Every page's
+  form** under the line (`lead_type` `community_join_home`, emailed to Scooter and written to the
+  network sheet like `/join`).
+  **1 Dec 2026 (Scooter, his words are pinned by `validate:community-site` and `first-run`):** his line
+  sits above the sign-up form word for word; the fields are name, email, city, "What describes you
+  best?" (Entrepreneur, Creative, Professional, Investor, Student; picking Student shows and requires
+  "Your college or university", `college`), "Where do you work?" (`company`) and "What are you looking
+  to accomplish in the next 12 months?" (`description`): the same field names as `/join`. The button
+  reads **"Join the other X community members"**, X from `/api/member-count` (`functions/api/member-count.js`:
+  Network OS's `GET /api/intake/member-count`, the door secret, 60-second edge cache; only a whole
+  number 1 to 10,000,000 passes, anything else is 503 and the button keeps "Join West Peek"; on the live
+  site first-run fails without a real count). About is his new paragraph with an **"Our history"**
+  button (`/about`); Pitch Competitions' button is **"Apply now"** (the application link `/pitch` uses);
+  Workshops says **"Coming soon"** with no button or calendar list; FAQs are his seven, word for word,
+  in `faqs.json` (an answer may end in one `link: { label, href }`; "Read our history" opens `/#about`);
+  the Podcasts tile and `/episodes` show each episode's one line (`line` in `episodes.json`; the build
+  fails a released episode without one; "Out now" is gone). **"Give & Take"** with the ampersand in every
+  menu, title, breadcrumb and heading (the URL stays `/give-and-take`), and his Give & Take paragraph on
+  the tile and the page. **On a phone** (760px and down, or no hover) the top menu, the tiles and the
+  `/about` history rows are one group: opening one closes the one that is open, holding the opened one
+  still on screen (`joinGroup` in `community.js`). **The link preview** on every community page is his
+  wordmark card, `assets/img/og-west-peek-wordmark.png` (1200x630; the old dark card is deleted). Every page's
   top bar carries the same "west peek." wordmark next to the logo (`.wpc-nav__mark`). `/podcast` and `/history` 301 to `/episodes` and `/about` (`sites/community/_redirects`).
   Guard: `npm run validate:community-site`.
 - **The hero is live** (Scooter, 27 Nov 2026, corrected screenshot): the wordmark stays
@@ -476,7 +495,7 @@ where is declared in `shared/forms-register.json` and enforced by rule FORM-10.
   `G-Y7371XLG0L`. Never paste a Google tag into a page under `sites/`: the build fails on any page
   with zero or two tags, a GTM container or another site's ID. No personal data leaves: page_location
   is origin + path plus only `utm_*`/`gclid`/`gbraid`/`wbraid`, the referrer loses its query, Google
-  signals and ad personalisation are off, and any non-production host (`*.pages.dev`, localhost) sets
+  signals and ad personalisation are off, gtag.js itself is fetched only on the site's own hosts (Scooter, 1 Dec 2026: preview traffic was mixing into the real numbers; the config script adds the loader there alone, so a preview sends Google nothing), and any non-production host (`*.pages.dev`, localhost) also sets
   `ga-disable-<ID>`. CTA and form events (`cta_*`, `form_submit_*`; names and `page_path` only) are in
   `shared/assets/js/wp-analytics.js`, matched by a link's or button's visible label (never a form's
   submit button); form events fire only from forms.js's confirmed-success guard

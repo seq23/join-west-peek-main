@@ -4,6 +4,28 @@
  * get the same interaction as a mouse click.
  */
 (function () {
+  // ---------------------------------------------------------------- One open at a time on a phone
+  // Scooter, 1 Dec 2026: "On mobile, opening one menu or section has to close the one that's open."
+  // On a phone-sized screen (760px and down) or any screen with no hover (a tablet), the top menu,
+  // the homepage tiles and the /about history rows are one group: opening one closes whichever
+  // other is open. The section being opened is held still on screen while the one above it folds
+  // away, so the page never jumps under a finger. A desktop with a mouse keeps several open.
+  var phoneQuery = window.matchMedia ? window.matchMedia('(max-width: 760px), (hover: none)') : null;
+  var openGroup = [];
+  function oneAtATime() { return !!(phoneQuery && phoneQuery.matches); }
+  function joinGroup(isOpen, close) {
+    var member = { isOpen: isOpen, close: close };
+    openGroup.push(member);
+    return function opening(anchor) {
+      if (!oneAtATime()) return;
+      var before = anchor && anchor.getBoundingClientRect ? anchor.getBoundingClientRect().top : null;
+      openGroup.forEach(function (m) { if (m !== member && m.isOpen()) m.close(); });
+      if (before === null) return;
+      var after = anchor.getBoundingClientRect().top;
+      if (Math.abs(after - before) > 1) window.scrollBy(0, after - before);
+    };
+  }
+
   var nav = document.querySelector('.wpc-nav');
   if (nav) {
     var toggle = nav.querySelector('.wpc-nav__toggle');
@@ -12,8 +34,11 @@
       if (open) nav.setAttribute('data-open', ''); else nav.removeAttribute('data-open');
       toggle.setAttribute('aria-expanded', open ? 'true' : 'false');
     }
+    var navOpening = joinGroup(function () { return nav.hasAttribute('data-open'); }, function () { setOpen(false); });
     if (toggle) toggle.addEventListener('click', function () {
-      setOpen(!nav.hasAttribute('data-open'));
+      var open = !nav.hasAttribute('data-open');
+      if (open) navOpening(null);
+      setOpen(open);
     });
     nav.addEventListener('click', function (e) {
       if (e.target.closest && e.target.closest('a')) setOpen(false);
@@ -181,6 +206,12 @@
         if (open) tile.setAttribute('data-open', ''); else tile.removeAttribute('data-open');
       }
       function isOpen() { return btn.getAttribute('aria-expanded') === 'true'; }
+      var opening = joinGroup(isOpen, function () {
+        clearTimeout(openTimer);
+        clearTimeout(closeTimer);
+        pinned = false;
+        set(false);
+      });
       set(false);
       tile.setAttribute('data-js', '');
       tile.addEventListener('pointerenter', function (e) {
@@ -202,17 +233,23 @@
         clearTimeout(closeTimer);
         if (isOpen() && !pinned && tile.matches(':hover')) { pinned = true; return; } // hover opened it; the click keeps it
         pinned = !isOpen();
+        if (pinned) opening(btn);
         set(pinned);
       });
       tile.addEventListener('focusin', function () { clearTimeout(closeTimer); });
     });
-    // A link to a tile (/#give-and-take) opens it.
-    var hash = (window.location.hash || '').slice(1);
-    var target = hash && document.getElementById(hash);
-    if (target && target.classList.contains('wpc-tile')) {
+    // A link to a tile (/#give-and-take, or the FAQ's "Read our history" to /#about) opens it, on
+    // arrival and when the link is followed from this same page.
+    function openFromHash() {
+      var hash = (window.location.hash || '').slice(1);
+      var target = hash && document.getElementById(hash);
+      if (!target || !target.classList.contains('wpc-tile')) return;
       var b = target.querySelector('.wpc-tile__btn');
-      if (b) b.click();
+      if (b && b.getAttribute('aria-expanded') !== 'true') b.click();
+      target.scrollIntoView({ block: 'start' });
     }
+    openFromHash();
+    window.addEventListener('hashchange', openFromHash);
   }
   wireTiles();
 
@@ -549,6 +586,12 @@
         name.textContent = ep.guest;
         body.appendChild(num);
         body.appendChild(name);
+        if (ep.line) {
+          var line = document.createElement('p');
+          line.className = 'wpc-card__line';
+          line.textContent = ep.line;
+          body.appendChild(line);
+        }
         card.appendChild(body);
 
         episodeGrid.appendChild(card);
@@ -585,7 +628,7 @@
       var rows = data.feedOnly.map(function (it) {
         return { href: it.link, external: true, title: it.title, sub: 'New' + (it.date ? ' · ' + shortDate(it.date) : '') + ' · Listen on Spotify' };
       }).concat(data.records.map(function (ep) {
-        return { href: '/episodes/' + ep.slug + '/', title: 'Episode ' + ep.number + ': ' + ep.guest, sub: ep.youtube ? 'Out now' : soonText(ep), soon: !ep.youtube };
+        return { href: '/episodes/' + ep.slug + '/', title: 'Episode ' + ep.number + ': ' + ep.guest, sub: ep.youtube ? (ep.line || 'Watch the episode') : soonText(ep), soon: !ep.youtube };
       })).slice(0, 3);
       tileEpisodes.textContent = '';
       rows.forEach(function (row) {
@@ -655,6 +698,38 @@
     }).catch(function () { showNone(); });
   }
 
+  // ---------------------------------------------------------------- Homepage sign-up (1 Dec 2026)
+  // "if someone picks student, ask for their college or university": the college box shows, and is
+  // required, only while Student is picked. Without JavaScript it stays visible and optional.
+  Array.prototype.forEach.call(document.querySelectorAll('select[data-student-toggle]'), function (select) {
+    var field = document.getElementById(select.getAttribute('data-student-toggle'));
+    var input = field && field.querySelector('input');
+    if (!field || !input) return;
+    function sync() {
+      var student = select.value === 'Student';
+      field.hidden = !student;
+      input.required = student;
+      if (!student) input.value = '';
+    }
+    select.addEventListener('change', sync);
+    sync();
+  });
+
+  // "The Join button should read 'Join the other X community members' with a live count that goes up
+  // every time someone joins. Use the real number." /api/member-count is Network OS's own count of the
+  // network list (60-second cache). Until it answers, or if it cannot, the button reads "Join West
+  // Peek": never a made-up number.
+  Array.prototype.forEach.call(document.querySelectorAll('[data-member-count]'), function (btn) {
+    fetch('/api/member-count', { headers: { accept: 'application/json' } }).then(function (r) {
+      return r.ok ? r.json() : null;
+    }).then(function (d) {
+      var n = d && d.ok ? d.count : null;
+      if (typeof n !== 'number' || !isFinite(n) || n < 1 || Math.floor(n) !== n) return;
+      btn.textContent = 'Join the other ' + n.toLocaleString('en-US') + ' community members';
+      btn.setAttribute('data-count', String(n));
+    }).catch(function () {});
+  });
+
   // ---------------------------------------------------------------- the 6-digit email code
   // "Email me a code" sends a 6-digit code to the address typed (/api/email-code); the form then
   // needs that code to send (Scooter, 28 Nov 2026: "Verified email: yes, by a 6-digit email code. Use
@@ -664,7 +739,7 @@
     invalid_email: 'Type your email address above first, then press the button.',
     code_rate_limited: 'We have sent this address several codes in the last hour. Use the newest one, or try again later.',
     code_not_emailed: 'We could not email a code just now. Try again in a minute.',
-    give_take_closed: 'Give and Take is opening soon. Nothing was sent.',
+    give_take_closed: 'Give & Take is opening soon. Nothing was sent.',
     code_unavailable: 'We could not send a code just now. Try again in a minute.',
     bot_check_failed: 'We could not check this browser just now. Reload the page and press the button again.',
     bot_check_unavailable: 'We could not send a code just now. Try again in a minute.',
@@ -872,6 +947,15 @@
           dt.textContent = f.q;
           var dd = document.createElement('dd');
           dd.textContent = f.a;
+          // One link may follow the answer, his words for its label (Who runs West Peek?: "Read our history").
+          if (f.link && f.link.label && /^\/[^/]/.test(String(f.link.href || ''))) {
+            var a = document.createElement('a');
+            a.href = f.link.href;
+            a.textContent = f.link.label;
+            dd.appendChild(document.createTextNode(' '));
+            dd.appendChild(a);
+            dd.appendChild(document.createTextNode('.'));
+          }
           row.appendChild(dt);
           row.appendChild(dd);
           dl.appendChild(row);
@@ -942,10 +1026,15 @@
         btn.appendChild(chevron);
 
         var cue = null;
+        var opening = joinGroup(function () { return item.hasAttribute('data-open'); }, function () {
+          item.removeAttribute('data-open');
+          btn.setAttribute('aria-expanded', 'false');
+        });
         btn.addEventListener('click', function () {
           var open = item.hasAttribute('data-open');
           if (open) { item.removeAttribute('data-open'); btn.setAttribute('aria-expanded', 'false'); }
           else {
+            opening(btn);
             item.setAttribute('data-open', '');
             btn.setAttribute('aria-expanded', 'true');
             // The carousel was display:none until now; measure it once it is visible.

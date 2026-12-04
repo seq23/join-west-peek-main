@@ -6,8 +6,11 @@
  *
  * 1. The homepage: his "west peek." wordmark, six tiles in his order, each a button with its coloured period; his rotating line; his four Core Values word for
  *    word; Give and Take's line; no hover/tap instruction; no placeholder.
- * 2. The podcast: episodes.json newest first (6 Kimberly coming soon, 5 Ila, 4 Meka, 3, 2, 1), Ila's
- *    and Meka's YouTube ids, every episode page 200, /api/podcast-feed answering.
+ * 2. The podcast: episodes.json newest first (6 Kimberly, out since 1 Dec, 5 Ila, 4 Meka, 3, 2, 1), each
+ *    released episode with its one line, every episode page 200, /api/podcast-feed answering.
+ * 1b. His 1 Dec 2026 changes: the line above the sign-up, his fields, the Join button's live count
+ *    (/api/member-count: a real number on the live site; on a preview a number or 503), the wordmark
+ *    share card, his seven FAQs, "Our history", "Apply now", Workshops "Coming soon".
  * 3. Workshops: /api/workshops answers ok with an `upcoming` list (each with a title, start and link).
  * 4. Give and Take. CLOSED for the first launch (Scooter, 28 Nov 2026; GIVE_TAKE_OPEN in
  *    functions/_lib/give-take.mjs): the tile and /give-and-take say "Opening soon" with his
@@ -62,10 +65,30 @@ ok("a coloured period after each tile title", (home.text.match(/<\/span><span cl
 ok('the top bar carries the "west peek." wordmark next to the logo', /<span class="wpc-nav__mark">west peek<span class="wpc-dot">\.<\/span><\/span>/.test(home.text));
 const heroHtml = (/<header class="wpc-hero"[\s\S]*?<\/header>/.exec(home.text) || [""])[0];
 const signupHtml = (/<form class="wpc-signup"[\s\S]*?<\/form>/.exec(heroHtml) || [""])[0];
-const signupFields = [...signupHtml.matchAll(/<input[^>]*name="([a-z_]+)"/g)].map((m) => m[1]).filter((n) => !["site", "lead_type", "website"].includes(n));
-ok("sign-up form in the hero: first name, last name, company, email, city, Join", signupFields.join() === "first_name,last_name,company,email,city" && />Join<\/button>/.test(signupHtml) && /value="community_join_home"/.test(signupHtml), signupFields.join());
+const signupFields = [...signupHtml.matchAll(/<(?:input|select|textarea)[^>]*name="([a-z_]+)"/g)].map((m) => m[1]).filter((n) => !["site", "lead_type", "website"].includes(n));
+// His fields and line, 1 Dec 2026.
+ok("sign-up form in the hero: name, email, city, what describes you best (with Student and the college box), where you work, the 12-month goal", signupFields.join() === "name,email,city,role,college,company,description" && /<option>Student<\/option>/.test(signupHtml) && /data-student-toggle="su-college-field"/.test(signupHtml) && />Where do you work\?</.test(signupHtml) && /value="community_join_home"/.test(signupHtml), signupFields.join());
+ok("his line sits above the sign-up form", heroHtml.indexOf("More than 5,000 operators, investors, creators, and builders are in the community.") > -1 && heroHtml.indexOf("More than 5,000 operators") < heroHtml.indexOf('<form class="wpc-signup"'));
+ok('the Join button waits for the live count ("Join West Peek" until it arrives)', /data-member-count>Join West Peek<\/button>/.test(signupHtml));
+// "Join the other X community members ... Use the real number." On the live site the count must come
+// from Network OS; a preview not linked to a Network OS that has the count door answers 503 and the
+// button keeps its plain label (said in the OK line, never passed off as a count).
+const mc = await get("/api/member-count");
+let mcb = {}; try { mcb = JSON.parse(mc.text); } catch {}
+const memberCount = mc.status === 200 && mcb.ok === true && Number.isInteger(mcb.count) && mcb.count >= 1 ? mcb.count : null;
+if (isPreview) ok("/api/member-count answers a whole number, or 503 count_unavailable (never a 200 without one)", memberCount !== null || (mc.status === 503 && mcb.error === "count_unavailable"), `${mc.status} ${mc.text.slice(0, 120)}`);
+else ok("/api/member-count answers Network OS's real count on the live site", memberCount !== null, `${mc.status} ${mc.text.slice(0, 120)}`);
+const shareUrl = (/<meta property="og:image" content="([^"]+)"/.exec(home.text) || [])[1] || "";
+const share = await fetch(base + "/assets/img/og-west-peek-wordmark.png");
+const shareBytes = Buffer.from(await share.arrayBuffer());
+ok("the link preview is his wordmark card (1200x630 PNG)", shareUrl.endsWith("/assets/img/og-west-peek-wordmark.png") && share.status === 200 && shareBytes.readUInt32BE(16) === 1200 && shareBytes.readUInt32BE(20) === 630, `${shareUrl} ${share.status}`);
+const faqRes = await get("/assets/data/faqs.json");
+let faqs = []; try { faqs = JSON.parse(faqRes.text); } catch {}
+ok("his seven FAQs, in his order, the last linking to the About section", faqs.length === 7 && faqs[0]?.q === "Who is West Peek for?" && faqs[6]?.q === "Who runs West Peek?" && faqs[6]?.link?.href === "/#about", faqs.map((f) => f.q).join(" | "));
+const homeTile = (name) => (new RegExp(`data-tile="${name}"[\\s\\S]*?</section>`).exec(home.text) || [""])[0];
+ok('About: "Our history"; Pitch: "Apply now"; Workshops: "Coming soon"', />Our history<\/a>/.test(homeTile("about")) && />Apply now<\/a>/.test(homeTile("pitch")) && />Coming soon</.test(homeTile("workshops")) && !/wpc-btn/.test(homeTile("workshops")));
 ok('no red "Join the community" button in the hero', !/>Join the community</.test(heroHtml));
-ok("About is his paragraph and the 2020 story is gone", home.text.includes("West Peek is a community for creatives, professionals and entrepreneurs. We run tactical workshops, host pitch competitions with Sengo, and make a podcast, Good People Should Meet Good People, where every episode is an introduction.") && !/Started in 2020/.test(home.text));
+ok("About is his paragraph (1 Dec 2026) and the 2020 story is gone", home.text.includes("West Peek is a community for creatives, professionals, and entrepreneurs to learn, partner, and connect. We believe good people should meet good people, and together we can accomplish our goals. To accomplish your biggest dreams, you need like-minded people who can help you along the way.") && !/Started in 2020/.test(home.text));
 const winRes = await get("/assets/data/winners.json");
 let winners = [];
 try { winners = JSON.parse(winRes.text); } catch {}
@@ -86,8 +109,8 @@ const values = [...home.text.matchAll(/<dt>([^<]+)<\/dt><dd>([^<]+)<\/dd>/g)].ma
 ok("Core Values: his four, in his order", values.join("|") === "Integrity First|Authentic Connection|Progress Over Perfection|Community Over Competition", values.join("|"));
 const ddText = [...home.text.matchAll(/<dt>[^<]+<\/dt><dd>([^<]+)<\/dd>/g)].map((m) => m[1]);
 ok("Core Values: only the first sentence of each, word for word", JSON.stringify(ddText) === JSON.stringify(["We operate with honesty, transparency, and accountability.", "We prioritize genuine human relationships over transactional networking.", "We believe in taking initiative, embracing experimentation, and learning through doing.", "We believe there is enough opportunity for everyone."]), ddText.join(" | "));
-ok("Give and Take line", home.text.includes("Ask for what you need. Give what you can."));
-const GT_DESCRIPTION = "Tell us one thing you could use help with. We read every ask, post it anonymously, and introduce you to someone who can help, only if you both say yes.";
+ok("Give & Take line, and the heading with his ampersand", home.text.includes("Ask for what you need. Give what you can.") && /<span>Give &amp; Take<\/span>/.test(home.text));
+const GT_DESCRIPTION = "Tell us one thing you could use help with. Then read what others have asked for and tell us if you can help. Help can look like giving honest feedback, making the right introduction, or sharing your experience on a call. We post every ask anonymously, and we only make an introduction when you both say yes.";
 ok("Give and Take description, word for word", home.text.includes(GT_DESCRIPTION));
 ok("no hover/tap instruction", !/\b(hover|tap)\b[^.]{0,60}\b(computer|phone)\b/i.test(text(home.text)));
 ok("no placeholder on the homepage", !PLACEHOLDER.test(text(home.text)));
@@ -98,14 +121,17 @@ let eps = [];
 try { eps = JSON.parse(epRes.text); } catch {}
 const sorted = eps.slice().sort((a, b) => b.number - a.number);
 ok("episodes newest first: 6 Kimberly, 5 Ila, 4 Meka, 3, 2, 1", sorted.map((e) => e.number).join() === "6,5,4,3,2,1" && /Kimberly/.test(sorted[0]?.guest) && /Ila/.test(sorted[1]?.guest) && /Meka/.test(sorted[2]?.guest), sorted.map((e) => `${e.number}:${e.guest}`).join(" "));
-ok("Kimberly coming soon (no video), releaseDate 2026-11-30", !sorted[0]?.youtube && sorted[0]?.releaseDate === "2026-11-30");
+// Scooter, 1 Dec 2026: "Kimberly's episode link: https://youtu.be/pJHAD2dBxRo", and one line under each episode instead of "Out now".
+ok("Kimberly is out: video pJHAD2dBxRo", sorted[0]?.youtube === "pJHAD2dBxRo");
+ok("every released episode has its one line", sorted.filter((e) => e.youtube).every((e) => typeof e.line === "string" && e.line.length >= 20));
+
 ok("Ila's video TO_ReslR9hc, Meka's mAlul3Tfal4", sorted[1]?.youtube === "TO_ReslR9hc" && sorted[2]?.youtube === "mAlul3Tfal4");
 for (const e of sorted) {
   const p = await get(`/episodes/${e.slug}/`);
   ok(`/episodes/${e.slug}/ 200, no placeholder`, p.status === 200 && !PLACEHOLDER.test(text(p.text)), p.status);
 }
 const kim = await get("/episodes/kimberly-gant/");
-ok("Kimberly's page says Episode 6 and has no video", /Episode 6/.test(text(kim.text)) && !/youtube(-nocookie)?\.com\/embed/.test(kim.text));
+ok("Kimberly's page says Episode 6 and plays her video", /Episode 6/.test(text(kim.text)) && /youtube-nocookie\.com\/embed\/pJHAD2dBxRo/.test(kim.text));
 const img = await get("/assets/img/episodes/ep6-kimberly-gant.webp");
 ok("Kimberly's image renumbered ep6", img.status === 200, img.status);
 const feed = await get("/api/podcast-feed");
@@ -235,4 +261,4 @@ if (isPreview) {
 }
 
 if (fails.length) { console.log(`FIRST_RUN FAIL community ${fails.length} of ${steps} step(s): ${fails.join("; ")}`); process.exit(1); }
-console.log(`FIRST_RUN OK community ${steps} step(s) on ${base} end_to_end=${endToEnd}`);
+console.log(`FIRST_RUN OK community ${steps} step(s) on ${base} end_to_end=${endToEnd} member_count=${memberCount ?? "unavailable"}`);

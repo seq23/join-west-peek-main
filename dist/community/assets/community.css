@@ -204,6 +204,8 @@ html { overflow-x: hidden; }
 .wpc-card__body { padding: 1rem 1.1rem 1.25rem; }
 .wpc-card__number { color: var(--wp-orange); font-size: .72rem; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; margin: 0 0 .35rem; }
 .wpc-card__name { font-size: 1rem; font-weight: 700; margin: 0; }
+.wpc-card__line { font-size: .88rem; line-height: 1.45; color: var(--wp-body); margin: .35rem 0 0; }
+.wpc-faq dd a { color: var(--wp-orange); text-decoration: underline; }
 .wpc-card__detail { display: none; padding: 0 1.1rem 1.25rem; }
 .wpc-card[aria-expanded="true"] .wpc-card__detail { display: block; }
 .wpc-card__detail p { color: var(--wp-body); font-size: .92rem; line-height: 1.55; margin: 0 0 1rem; }
@@ -360,24 +362,26 @@ html { overflow-x: hidden; }
 .wpc-nav__mark { font-family: 'Maax', -apple-system, sans-serif; font-weight: 700; font-size: 1.25rem; letter-spacing: -0.04em; color: var(--wpc-mark-ink); text-transform: lowercase; line-height: 1; }
 
 /* The sign-up form under the wordmark and line (Scooter, 28 Nov 2026: "Put the sign-up form right
-   at the top ... People should be able to join without leaving the front page"). Phone: one
-   column. Wider: first/last, company/city, then email beside Join. */
+   at the top ... People should be able to join without leaving the front page"). His fields, 1 Dec
+   2026: name, email, city, what describes you best (a student is asked for their college), where you
+   work, and the 12-month goal. Phone: one column. 600px and up: two columns, the goal and the Join
+   button full width. */
+.wpc-signup__intro { max-width: 62ch; margin: 0 0 1rem; color: var(--wp-text); font-size: 1rem; line-height: 1.55; }
 .wpc-signup { max-width: 720px; margin: 0 0 .5rem; }
 .wpc-signup__grid { display: grid; grid-template-columns: 1fr; gap: .75rem; align-items: end; }
 .wpc-signup__field { display: flex; flex-direction: column; gap: .3rem; min-width: 0; }
+.wpc-signup__field[hidden] { display: none; }
 .wpc-signup label { font-size: .82rem; font-weight: 700; color: var(--wp-text); }
-.wpc-signup input { width: 100%; box-sizing: border-box; font: inherit; font-size: 1rem; padding: .8rem .9rem; border: 1px solid var(--wp-line); border-radius: 10px; background: #fff; color: var(--wp-text); min-height: 48px; }
-.wpc-signup input:focus-visible { outline: 3px solid var(--wp-orange); outline-offset: 1px; border-color: var(--wp-orange); }
-.wpc-body .wpc-signup .wpc-signup__join, .wpc-body .wpc-signup .wpc-signup__join:hover { justify-content: center; min-height: 48px; font-size: 1rem; padding: .8rem 2rem; border-radius: 10px; color: #fff; }
+.wpc-signup input, .wpc-signup select, .wpc-signup textarea { width: 100%; box-sizing: border-box; font: inherit; font-size: 1rem; padding: .8rem .9rem; border: 1px solid var(--wp-line); border-radius: 10px; background: #fff; color: var(--wp-text); min-height: 48px; }
+.wpc-signup textarea { resize: vertical; min-height: 5.5rem; line-height: 1.45; }
+.wpc-signup input:focus-visible, .wpc-signup select:focus-visible, .wpc-signup textarea:focus-visible { outline: 3px solid var(--wp-orange); outline-offset: 1px; border-color: var(--wp-orange); }
+.wpc-body .wpc-signup .wpc-signup__join, .wpc-body .wpc-signup .wpc-signup__join:hover { justify-content: center; min-height: 48px; font-size: 1rem; padding: .8rem 1.5rem; border-radius: 10px; color: #fff; text-align: center; white-space: normal; line-height: 1.25; }
 .wpc-signup [data-form-status]:not(:empty) { margin-top: .6rem; }
-/* His order: first name, last name, company, email, city, Join. Phone: first and last side by
-   side, the rest full width. Wider: two columns (first|last, company|email, city|Join). */
-@media (min-width: 340px) {
-  .wpc-signup__grid { grid-template-columns: 1fr 1fr; }
-  .wpc-signup__grid > :nth-child(n+3) { grid-column: 1 / -1; }
-}
 @media (min-width: 600px) {
-  .wpc-signup__grid > :nth-child(n+3) { grid-column: auto; }
+  .wpc-signup__grid { grid-template-columns: 1fr 1fr; }
+  .wpc-signup__wide, .wpc-signup__join { grid-column: 1 / -1; }
+  /* No student picked: the college box is hidden and "Where do you work?" takes the whole row. */
+  .wpc-signup__field[hidden] + .wpc-signup__field { grid-column: 1 / -1; }
 }
 .wpc-hero .wpc-signup + .wpc-hero__photo[data-loaded] { margin-top: 2rem; }
 

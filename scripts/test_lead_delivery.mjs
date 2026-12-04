@@ -18,6 +18,7 @@ import { MIGRATIONS as GT_MIGRATIONS, resetCodeSchemaMemo, resetCodePurgeMemo, i
 import { NEWSLETTER_LABEL, renderForm, normalizeForm, sampleForm, pageFor, readAnswers } from '../functions/_lib/site-forms.mjs';
 import * as gtCode from '../functions/api/email-code.js';
 import * as gtBoard from '../functions/api/give-take/board.js';
+import * as memberCount from '../functions/api/member-count.js';
 import * as formRoute from '../functions/f/[slug].js';
 import * as updateRoute from '../functions/update.js';
 
@@ -63,7 +64,7 @@ function world({ cloudflare = 'up', resend = 'up', kv = memKV(), unverified = []
   const sent = { cloudflare: [], resend: [] };
   const verify = [];
   const sheet = [];
-  const nos = { forms: {}, update: null, responses: [], gt: [], board: [], calls: [], down: false };
+  const nos = { forms: {}, update: null, responses: [], gt: [], board: [], calls: [], down: false, members: 4712 };
   let currentHost = '';
   const workerEnv = {
     FORMS_MAILER_SECRET: 'mailer-secret',
@@ -120,6 +121,7 @@ function world({ cloudflare = 'up', resend = 'up', kv = memKV(), unverified = []
         return Response.json({ ok: true, response_id: `resp_${nos.responses.length}` });
       }
       if (path === '/api/intake/give-take/board') return Response.json({ ok: true, asks: nos.board });
+      if (path === '/api/intake/member-count') return nos.members === 'missing' ? Response.json({ ok: false, error_code: 'NOT_FOUND' }, { status: 404 }) : Response.json({ ok: true, count: nos.members });
       if (path === '/api/intake/give-take') {
         const body = JSON.parse(init.body);
         if (body.kind === 'offer') {
@@ -906,6 +908,40 @@ try {
     const upProd = await page(fw, '/update', 'westpeekproductions.com', updateRoute);
     check('forms page: /update on the ventures and productions hosts is their own static answer, with no Network OS call', /BUILT UPDATE PAGE/.test(upVent.text) && /BUILT UPDATE PAGE/.test(upProd.text) && !/The Update, Q1 2027/.test(upVent.text + upProd.text) && fw.nos.calls.length === nosBefore, `${upVent.status} ${upVent.text.slice(0, 80)} calls+${fw.nos.calls.length - nosBefore}`);
     void pageFor;
+  }
+
+  // The homepage Join button's live count (Scooter, 1 Dec 2026: "Join the other X community members
+  // ... Use the real number."): only Network OS's whole number passes; anything else is 503 and the
+  // button keeps "Join West Peek".
+  {
+    const count = async (wd, host = 'joinwestpeek.com') => {
+      const real = globalThis.fetch;
+      globalThis.fetch = wd.fetchStub;
+      try { const r = await memberCount.onRequestGet({ request: new Request(`https://${host}/api/member-count`), env: wd.pagesEnv }); return { status: r.status, body: await r.json(), cache: r.headers.get('cache-control') }; } finally { globalThis.fetch = real; }
+    };
+    const mw = world();
+    const c1 = await count(mw);
+    const sent = mw.nos.calls.at(-1);
+    check('member count: Network OS\'s number reaches the button, read with the door secret, cached a minute', c1.status === 200 && c1.body.ok === true && c1.body.count === 4712 && sent?.path === '/api/intake/member-count' && sent?.secret === 'intake-secret' && /max-age=60/.test(c1.cache || ''), JSON.stringify(c1));
+    mw.nos.members = 4713;
+    const c2 = await count(mw);
+    check('member count: a new member shows on the next read (it goes up)', c2.body.count === 4713, JSON.stringify(c2.body));
+    for (const bad of [0, -3, 2.5, 'lots', null, 99999999]) {
+      mw.nos.members = bad;
+      const c = await count(mw);
+      check(`member count: Network OS answering ${JSON.stringify(bad)} is not shown (503)`, c.status === 503 && c.body.ok === false && c.body.count === undefined && /no-store/.test(c.cache || ''), JSON.stringify(c));
+    }
+    mw.nos.members = 'missing';
+    const cMissing = await count(mw);
+    check('member count: a Network OS without the count door is 503, never a number', cMissing.status === 503 && cMissing.body.count === undefined);
+    mw.nos.members = 4712;
+    mw.nos.down = true;
+    const cDown = await count(mw);
+    check('member count: Network OS down is 503, never a number', cDown.status === 503 && cDown.body.count === undefined);
+    const cOff = await count(world({ pages: { WP_NETWORK_OS_INTAKE_URL: '', WP_NETWORK_OS_INTAKE_SECRET: '' } }));
+    check('member count: no Network OS configured is 503', cOff.status === 503);
+    const cVent = await count(world(), 'westpeek.ventures');
+    check('member count: only joinwestpeek.com answers it', cVent.status === 404);
   }
 } finally {
   console.error = quiet;

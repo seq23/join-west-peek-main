@@ -467,7 +467,7 @@ export async function onRequestPost({ request, env, waitUntil }) {
   // refused here, before the bot check, any count, email, sheet or store write: nothing is kept.
   if (!isProbe && kindOf(fields) && !giveTakeOpen(env)) {
     console.error('lead refused', JSON.stringify({ reason: 'give_take_closed', form: formName, host }));
-    return json({ ok: false, error: 'give_take_closed', message: 'Give and Take is opening soon. Nothing was sent or kept.' }, 410);
+    return json({ ok: false, error: 'give_take_closed', message: 'Give & Take is opening soon. Nothing was sent or kept.' }, 410);
   }
 
   // Bot checks, every site, before any email, sheet write or file read (jwp-lead-lock, 23 Nov 2026;

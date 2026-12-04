@@ -88,6 +88,11 @@ if (target === "community") {
     const episodes = JSON.parse(fs.readFileSync(episodesPath, "utf8")).sort((a, b) => b.number - a.number);
     const numbers = episodes.map((e) => e.number);
     if (new Set(numbers).size !== numbers.length) fail(`community episodes: two episodes share a number (${numbers.join(", ")})`);
+    // "Podcast: under each episode, instead of 'Out now', one line that describes the episode" (Scooter,
+    // 1 Dec 2026). A released episode with no line would fall back to a generic label, so it fails here.
+    for (const ep of episodes) {
+      if (ep.youtube && !(typeof ep.line === "string" && ep.line.trim().length >= 20)) fail(`community episode "${ep.guest}": a released episode needs its one-line description ("line") in episodes.json`);
+    }
     const esc = (v) => String(v ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
     // "Coming Monday, Nov 30" while the release date is ahead; community.js turns it back into
     // "Coming soon" on the visitor's screen once the date has passed and there is still no video,
@@ -113,7 +118,7 @@ if (target === "community") {
       : `<p class="wpc-placeholder-line">Synopsis to come${ep.youtube ? "; watch the episode above" : ""}.</p>`;
     const numberLine = (ep) => `Episode ${ep.number}${ep.youtube ? "" : ` &middot; <span${releaseAttr(ep)} data-soon-label>${esc(soonLabel(ep))}</span>`}`;
     const otherEpisodeCard = (ep) =>
-      `      <a class="wpc-card" href="/episodes/${esc(ep.slug)}/">${photoTag(ep, "wpc-card__photo")}<div class="wpc-card__body"><p class="wpc-card__number">${numberLine(ep)}</p><h3 class="wpc-card__name">${esc(ep.guest)}</h3></div></a>`;
+      `      <a class="wpc-card" href="/episodes/${esc(ep.slug)}/">${photoTag(ep, "wpc-card__photo")}<div class="wpc-card__body"><p class="wpc-card__number">${numberLine(ep)}</p><h3 class="wpc-card__name">${esc(ep.guest)}</h3>${ep.line ? `<p class="wpc-card__line">${esc(ep.line)}</p>` : ""}</div></a>`;
 
     for (const ep of episodes) {
       if (!ep.slug) fail(`community episode "${ep.guest}" has no slug; cannot generate /episodes/${"<slug>"}`);
@@ -366,8 +371,11 @@ copyRecursive(sharedAssets, outAssets);
 // GA needs and nothing personal: page_location is origin + path plus only the
 // campaign/click keys (a value that looks like an email address is dropped),
 // the referrer loses its query string and hash, Google signals and ad
-// personalisation are off. On any host that is not the site's own domain
-// (*.pages.dev previews, localhost) Google's own opt-out flag is set, so test
+// personalisation are off. gtag.js itself is fetched only on the site's own
+// domain (Scooter, 1 Dec 2026: "the preview sites load the production Google
+// Analytics tag, so preview traffic is mixing into the real numbers"): on a
+// *.pages.dev preview or localhost the loader is never added, so not one request
+// reaches Google, and Google's own opt-out flag is set as well, so test
 // visits never reach the counts; events still land in dataLayer for checking.
 // The CTA and form events live in shared/assets/js/wp-analytics.js.
 const GA4 = {
@@ -381,10 +389,9 @@ const GA4 = {
   const keep = ["utm_source", "utm_medium", "utm_campaign", "utm_term", "utm_content", "utm_id", "gclid", "gbraid", "wbraid"];
   const snippet = [
     `<!-- Google tag (gtag.js) -->`,
-    `<script async src="https://www.googletagmanager.com/gtag/js?id=${ga.id}" data-wp-ga></script>`,
     `<script data-wp-ga-config>`,
     `window.dataLayer=window.dataLayer||[];function gtag(){dataLayer.push(arguments);}`,
-    `(function(id,hosts,keep){var l=window.location;if(hosts.indexOf(l.hostname.toLowerCase())<0)window["ga-disable-"+id]=true;var q="";try{var i=new URLSearchParams(l.search),o=new URLSearchParams();keep.forEach(function(k){var v=i.get(k);if(v&&!/@|%40/.test(v))o.set(k,v)});q=o.toString()}catch(e){}var r="";try{if(document.referrer){var u=new URL(document.referrer);r=u.origin+u.pathname}}catch(e){}`,
+    `(function(id,hosts,keep){var l=window.location;if(hosts.indexOf(l.hostname.toLowerCase())<0){window["ga-disable-"+id]=true}else{var g=document.createElement("script");g.async=true;g.src="https://www.googletagmanager.com/gtag/js?id=${ga.id}";g.setAttribute("data-wp-ga","");document.head.appendChild(g)}var q="";try{var i=new URLSearchParams(l.search),o=new URLSearchParams();keep.forEach(function(k){var v=i.get(k);if(v&&!/@|%40/.test(v))o.set(k,v)});q=o.toString()}catch(e){}var r="";try{if(document.referrer){var u=new URL(document.referrer);r=u.origin+u.pathname}}catch(e){}`,
     `gtag("js",new Date());gtag("set",{page_location:l.origin+l.pathname+(q?"?"+q:""),page_referrer:r,allow_google_signals:false,allow_ad_personalization_signals:false});gtag("config",id)})(${JSON.stringify(ga.id)},${JSON.stringify(ga.hosts)},${JSON.stringify(keep)});`,
     `</script>`,
     `<script src="/assets/js/wp-analytics.js" defer data-wp-analytics data-site="${target}"></script>`,

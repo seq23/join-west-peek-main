@@ -19,6 +19,8 @@
  *          share_consent_at, newsletter, email_confirmed_at, test, submitted_at }   -> { ok, id }
  *        refused 404 ask_not_found (unknown or not approved), 409 own_ask / already_offered
  *   GET  /api/intake/give-take/board        { ok, asks: [{ id, ask, help, approved }] } approved words only
+ *   GET  /api/intake/member-count           { ok, count } the real members in the network list now
+ *        (TEST rows not counted); the homepage Join button reads it through /api/member-count
  *
  * Each function answers a small result object and never throws: no outcome here may crash a page.
  * `state` is 'ok', 'not_found', 'not_configured' (no URL or secret on this deployment), 'refused'
@@ -103,6 +105,14 @@ export function postGiveTake(env, payload) {
 }
 export function fetchBoard(env) {
   return call(env, 'GET', '/api/intake/give-take/board');
+}
+/**
+ * GET /api/intake/member-count -> { ok, count }: how many people are in the network list now
+ * (Scooter, 1 Dec 2026: "Join the other X community members ... with a live count that goes up every
+ * time someone joins. Use the real number."). A number only; never a name, address or row.
+ */
+export function fetchMemberCount(env) {
+  return call(env, 'GET', '/api/intake/member-count');
 }
 
 /** One id per submission, so Network OS's replay guard turns a retry into the same record. */
