@@ -952,6 +952,32 @@ try {
     check('live-links: an unlinked preview (503) is reported, not failed', checkMemberCount('work-x.west-peek-community.pages.dev', 503, { ok: false }).errs.length === 0);
     check('live-links: a preview answering a bad count still fails', checkMemberCount('work-x.west-peek-community.pages.dev', 200, { ok: true, count: -1 }).errs.length === 1);
   }
+
+  // Form answers are kept 24 months after a form closes, then deleted (Scooter, 28 Nov 2026). That
+  // clock runs where the answers are kept: Scooter's inbox and Network OS. This site must keep NO
+  // copy of a form answer, so it never holds one past the 24 months. Every community form the
+  // register sends to the sheet is submitted with a real store and KV bound; the answer must be
+  // delivered (email + Network OS) and nothing written to any store on this site may carry it.
+  {
+    const register = JSON.parse(readFileSync('shared/forms-register.json', 'utf8'));
+    const forms = register.forms.filter((r) => r.repo === 'join-west-peek-main' && r.site === 'community' && r.destination === 'sheet' && r.form);
+    check('form answers: the register names the community sheet forms this check covers', forms.length >= 3, JSON.stringify(forms.map((f) => f.form)));
+    for (const f of forms) {
+      const marker = `answer-${f.form}-${nextIp}`;
+      const db = fakeD1();
+      const kv = memKV();
+      const w = world({ kv, pages: { GIVE_TAKE_DB: db, GIVE_TAKE_SIGNING_KEY: 'k'.repeat(43) } });
+      const r = await submit(w, { body: { lead_type: f.form, site: 'community', name: `Keep Nothing ${marker}`, first_name: 'Keep', last_name: 'Nothing', company: marker, city: marker, email: `${marker}@example.test`, message: marker, wins: marker, asks: marker } });
+      const writes = db.statements.filter((s) => /^\s*(insert|update|replace)/i.test(s));
+      const tables = (db.sqlite.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all() || []).map((t) => t.name);
+      const heldInDb = tables.some((t) => JSON.stringify(db.sqlite.prepare(`SELECT * FROM "${t}"`).all()).includes(marker));
+      const heldInKv = [...kv.map.entries()].some(([k, v]) => `${k} ${typeof v === 'string' ? v : JSON.stringify(v)}`.includes(marker));
+      const delivered = allLeads(w).some((m) => JSON.stringify(m).includes(marker)) && w.sheet.some((s) => JSON.stringify(s).includes(marker));
+      check(`form answers (${f.form}): delivered to Scooter and Network OS, and no copy kept on this site`,
+        r.status === 200 && delivered && writes.length === 0 && !heldInDb && !heldInKv,
+        JSON.stringify({ status: r.status, body: r.body, delivered, writes, heldInDb, heldInKv }));
+    }
+  }
 } finally {
   console.error = quiet;
   console.log = loud;
