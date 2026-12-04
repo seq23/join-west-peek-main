@@ -325,6 +325,34 @@ function checkGiveTakePage(label, dir) {
 checkGiveTakePage("sites", path.join(root, "sites", "community"));
 checkGiveTakePage("dist", path.join(root, "dist", "community"));
 
+// The Give & Take and Forms privacy section (Scooter, 1 Dec 2026: "send me the privacy paragraph so I
+// can approve the words first ... Once ... I've approved the privacy words and they're up, open Give &
+// Take"). It is built inside <!--GT:open--> so it goes up with the opening and never before; Give &
+// Take can never open while the section's words are still the unapproved draft.
+function checkGiveTakePrivacy(label, dir) {
+  const f = path.join(dir, "privacy.html");
+  check();
+  if (!fs.existsSync(f)) { errors.push(`${label}/privacy.html is missing`); return; }
+  const html = fs.readFileSync(f, "utf8");
+  const section = /<section id="give-take-forms-privacy" data-privacy-words="([^"]*)">([\s\S]*?)<\/section>/.exec(html);
+  if (label === "sites") {
+    const openBlock = (/<!--GT:open-->([\s\S]*?)<!--\/GT:open-->/.exec(html) || [])[1] || "";
+    if (!section || !openBlock.includes('id="give-take-forms-privacy"')) errors.push(`${label}/privacy.html: the Give & Take and Forms privacy section must stay built inside <!--GT:open-->`);
+    else for (const need of ["24 months after the form closes", "12 months after the ask is introduced, declined or taken down", "separate, starts unticked and is optional", "only after you both say yes"]) {
+      if (!section[2].replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").includes(need)) errors.push(`${label}/privacy.html: the Give & Take privacy section lacks "${need}" (his retention and consent answers, 28 Nov 2026)`);
+    }
+  }
+  check();
+  if (GIVE_TAKE_OPEN) {
+    if (!section) errors.push(`${label}/privacy.html: Give & Take is open but the privacy page lacks its Give & Take and Forms section`);
+    else if (!/^approved \d{4}-\d{2}-\d{2}$/.test(section[1])) errors.push(`${label}/privacy.html: Give & Take cannot open while its privacy words are "${section[1]}"; Scooter approves the words first`);
+  } else if (label === "dist" && section) {
+    errors.push(`${label}/privacy.html: Give & Take is closed but the built privacy page carries its Give & Take section`);
+  }
+}
+checkGiveTakePrivacy("sites", path.join(root, "sites", "community"));
+checkGiveTakePrivacy("dist", path.join(root, "dist", "community"));
+
 // The motion is off under prefers-reduced-motion: the stylesheet's reduced-motion block turns off
 // every transition and the tile/button transforms (lift, spring, rise, squish).
 function checkReducedMotion() {

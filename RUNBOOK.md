@@ -201,6 +201,12 @@ where is declared in `shared/forms-register.json` and enforced by rule FORM-10.
   Take code. Only code opens it (the tests' `GIVE_TAKE_TEST_OPEN` must be the boolean `true`, which no
   Pages variable can be). **To open it** (only on his words): `GIVE_TAKE_OPEN = true` in a PR, first-run
   on the preview. (The code store it needs is set up on production before the Forms merge: see the 6-digit email code below.)
+  The same PR carries his approved privacy words: `sites/community/privacy.html` keeps the Give & Take
+  and Forms section inside `<!--GT:open-->` (so it goes up with the opening, never before) with
+  `data-privacy-words="draft"`; on his written approval his words replace the draft, the attribute
+  becomes `approved YYYY-MM-DD` and "Last updated" moves to that day. `validate:community-site` refuses
+  an open build while the words are a draft, a closed build that carries the section, and a section
+  missing his 24-month, 12-month, unticked-box or both-say-yes terms. Legal copy: asked, never decided.
 - **Give and Take and Forms are run from Network OS** (Scooter, 28 Nov 2026: "I want to manage
   everything from Network OS (network.joinwestpeek.com), not a separate tool"). This repo is the
   public half; `west-peek-network-os` holds the records, the review, the export and the deletion.
