@@ -213,7 +213,7 @@ if (!GIVE_TAKE_OPEN) {
     const nt = await fetch(base + "/api/email-code", { method: "POST", headers: { origin: base, "content-type": "application/json" }, body: JSON.stringify({ email: "delivered@resend.dev", purpose: "form" }) });
     let ntb = {}; try { ntb = await nt.json(); } catch {}
     ok("the email-code door refuses a request with no bot-check token (nothing emailed)", nt.status === 400 && ntb.error === "bot_check_failed", `${nt.status} ${JSON.stringify(ntb)}`);
-    const nc = await fetch(base + "/api/email-code", { method: "POST", headers: { origin: base, "content-type": "application/json" }, body: JSON.stringify({ email: "delivered@resend.dev", purpose: "form", "cf-turnstile-response": "XXXX.DUMMY.TOKEN.XXXX" }) });
+    const nc = await fetch(base + "/api/email-code", { method: "POST", headers: { origin: base, "content-type": "application/json" }, body: JSON.stringify({ email: `delivered+first-run-code-${Date.now().toString(36)}@resend.dev`, purpose: "form", "cf-turnstile-response": "XXXX.DUMMY.TOKEN.XXXX" }) });
     let ncb = {}; try { ncb = await nc.json(); } catch {}
     ok("the newsletter box's code store is set up: a ticked box gets a 6-digit code (never 503 code_unavailable)", nc.status === 200 && /^\d{6}$/.test(ncb.test_code || ""), `${nc.status} ${JSON.stringify(ncb)}`);
   }
