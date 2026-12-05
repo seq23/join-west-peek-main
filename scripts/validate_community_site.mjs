@@ -180,6 +180,11 @@ function checkFaqsAndEpisodes() {
   if (!/function openTileById\(/.test(js) || !/window\.location\.hash === '#' \+ id/.test(js)) errors.push("community.js: same-page tile links (like Read our history -> /#about) must reopen the target tile even when the hash already matches");
   check();
   if (!/'Join the other ' \+ n\.toLocaleString\('en-US'\) \+ ' community members'/.test(js) || !/fetch\('\/api\/member-count'/.test(js)) errors.push('community.js: the Join button must read "Join the other X community members" from /api/member-count');
+  // A preview without the count says why in a marked "Preview only" line, gated on a BRANCH preview
+  // host (4+ labels on pages.dev, or localhost), so the live site can never show it.
+  if (!js.includes("var countPreview = /^localhost$|^127\\.0\\.0\\.1$/.test(countHost) || (/\\.pages\\.dev$/.test(countHost) && countHost.split('.').length >= 4);")
+    || !js.includes("if (!countPreview || btn.getAttribute('data-count-note')) return;")
+    || !js.includes('Preview only: this button reads "Join the other X community members"')) errors.push('community.js: the Join button\'s "Preview only" count note must show only on a branch preview or localhost (countPreview), never on the live site');
 }
 checkFaqsAndEpisodes();
 
