@@ -71,6 +71,7 @@ import { kindOf, giveTakeOpen, giveTakeProblem, giveTakeMail, giveTakePayload, w
 import { codeStoreReady, checkCode, claimCode, releaseCode } from '../_lib/email-code.mjs';
 import { FORM_LEAD_TYPE, SAMPLE_SLUG, validSlug, normalizeForm, readAnswers, answersMail } from '../_lib/site-forms.mjs';
 import { fetchForm, postFormResponse, postGiveTake, submissionId as newSubmissionId } from '../_lib/network-os.mjs';
+import { invalidateMemberCountCache } from './member-count.js';
 
 const MAX_FIELD = 5000;
 const REQUIRED = ['email'];
@@ -721,6 +722,9 @@ export async function onRequestPost({ request, env, waitUntil }) {
   await dashboardKept;
   const nosOut = nosMail ? { kept: 'network_os', ...(gtKind ? { give_take: 'saved' } : { form: 'saved' }), ...(nosId ? { id: nosId } : {}) } : {};
   const sheet = await sheetWrite;
+  if (sheet === 'ok' && (formName === 'community_join' || formName === 'community_join_home')) {
+    await invalidateMemberCountCache(host);
+  }
   return json({ ok: true, sheet, bot_check: botCheck, lane, deck, delivered_by: delivery.deliveredBy, channels: delivery.channels, ...nosOut }, 200);
 }
 

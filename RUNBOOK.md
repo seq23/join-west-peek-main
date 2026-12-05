@@ -152,12 +152,12 @@ where is declared in `shared/forms-register.json` and enforced by rule FORM-10.
   "Your college or university", `college`), "Where do you work?" (`company`) and "What are you looking
   to accomplish in the next 12 months?" (`description`): the same field names as `/join`. The button
   reads **"Join the other X community members"**, X from `/api/member-count` (`functions/api/member-count.js`:
-  Network OS's `GET /api/intake/member-count`, the door secret, 60-second edge cache; only a whole
+  Network OS's `GET /api/intake/member-count`, the door secret, 60-second edge cache keyed per host and invalidated immediately when `lead.js` writes a `community_join` / `community_join_home` row to the sheet; only a whole
   number 1 to 10,000,000 passes, anything else is 503 and the button keeps "Join West Peek"; on the live
-  site first-run fails without a real count). "Goes up every time someone joins" means each page load
-  reads the count afresh, at most 60 seconds behind Network OS; it does not tick inside a page already
+  site first-run fails without a real count). `/join` carries the same intro line, fields (including Student -> college/university and "Where do you work?") and live count button. "Goes up every time someone joins" means each page load
+  reads the count afresh (immediately after a join on that host, and at most 60 seconds behind Network OS otherwise); it does not tick inside a page already
   open (a visitor who joins sees the "You're in." panel in place of the form and button). About is his new paragraph with an **"Our history"**
-  button (`/about`); Pitch Competitions' button is **"Apply now"** (the application link `/pitch` uses);
+  button (`/about`); Pitch Competitions' button (homepage tile and `/pitch`) is **"Apply now"** (the application link `/pitch` uses);
   Workshops says **"Coming soon"** with no button or calendar list; FAQs are his seven, word for word,
   in `faqs.json` (an answer may end in one `link: { label, href }`; "Read our history" opens `/#about`);
   the Podcasts tile and `/episodes` show each episode's one line (`line` in `episodes.json`; the build

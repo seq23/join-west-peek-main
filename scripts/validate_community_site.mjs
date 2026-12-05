@@ -544,6 +544,37 @@ async function checkNewsletterBox() {
 }
 await checkNewsletterBox();
 
+// /join and /pitch stay consistent with Scooter's 1 Dec 2026 homepage changes: /join carries the
+// same intro line, fields (including Student -> college/university, Where do you work?, 12-month
+// goal) and live member-count Join button, and /pitch's button reads "Apply now".
+function checkJoinAndPitch(label, dir) {
+  const joinPath = path.join(dir, "join.html");
+  if (fs.existsSync(joinPath)) {
+    const html = fs.readFileSync(joinPath, "utf8");
+    const form = (/<form\b[\s\S]*?<\/form>/.exec(html) || [""])[0];
+    check();
+    const intro = "More than 5,000 operators, investors, creators, and builders are in the community. It&rsquo;s free to join and we&rsquo;ll only email you when we want to introduce you to new ideas, opportunities, or relationships that can benefit you.";
+    if (!html.includes(intro)) errors.push(`${label}/join.html: lacks Scooter's 1 Dec intro line word for word`);
+    check();
+    const names = [...form.matchAll(/<(?:input|select|textarea)[^>]*name="([a-z_]+)"/g)].map((m) => m[1]).filter((n) => !["site", "lead_type", "website"].includes(n));
+    if (names.join() !== "name,email,city,role,college,company,description") errors.push(`${label}/join.html: fields are [${names.join(", ")}], expected name,email,city,role,college,company,description`);
+    check();
+    if (!/data-student-toggle="join-college-field"/.test(form) || !/id="join-college-field"/.test(form) || !/<option>Student<\/option>/.test(form)) errors.push(`${label}/join.html: picking Student must reveal the college/university box`);
+    check();
+    if (!/<label for="join-role">What describes you best\?<\/label>/.test(form) || !/<label for="join-company">Where do you work\?<\/label>/.test(form)) errors.push(`${label}/join.html: labels must read "What describes you best?" and "Where do you work?"`);
+    check();
+    if (!/<button type="submit" class="wpc-btn" data-member-count>Join West Peek<\/button>/.test(form)) errors.push(`${label}/join.html: the Join button must carry data-member-count and read "Join West Peek" until the live count arrives`);
+  }
+  const pitchPath = path.join(dir, "pitch.html");
+  if (fs.existsSync(pitchPath)) {
+    const html = fs.readFileSync(pitchPath, "utf8");
+    check();
+    if (!/<a class="wpc-btn" href="https:\/\/airtable\.com\/[^"]+" target="_blank" rel="noopener">Apply now<\/a>/.test(html)) errors.push(`${label}/pitch.html: the Pitch Competition button must read "Apply now"`);
+  }
+}
+checkJoinAndPitch("sites", path.join(root, "sites", "community"));
+checkJoinAndPitch("dist", path.join(root, "dist", "community"));
+
 console.log(`validate:community-site: ${checks} check(s) run`);
 if (errors.length) {
   console.error(`\nvalidate:community-site FAILED - ${errors.length} problem(s):`);

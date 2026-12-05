@@ -14,7 +14,12 @@ import { siteForHost } from './lead.js';
 import { fetchMemberCount } from '../_lib/network-os.mjs';
 
 const TTL_SECONDS = 60;
-const CACHE_KEY = 'https://joinwestpeek.com/__member-count';
+
+/** Per-host edge cache key so previews and production never share a cached count. */
+export function memberCountCacheKey(hostname) {
+  const host = String(hostname || 'joinwestpeek.com').trim().toLowerCase() || 'joinwestpeek.com';
+  return `https://${host}/__member-count`;
+}
 
 function json(body, status, cacheSeconds = 0) {
   return new Response(JSON.stringify(body), {
@@ -36,11 +41,20 @@ function edgeCache() {
   try { return globalThis.caches && globalThis.caches.default ? globalThis.caches.default : null; } catch { return null; }
 }
 
+/** Clear the edge-cached count after a successful community join so the next load sees the new total. */
+export async function invalidateMemberCountCache(hostname) {
+  const cache = edgeCache();
+  if (!cache || typeof cache.delete !== 'function') return false;
+  try { return Boolean(await cache.delete(memberCountCacheKey(hostname))); } catch { return false; }
+}
+
 export async function onRequestGet({ request, env }) {
-  if (siteForHost(new URL(request.url).hostname) !== 'community') return json({ ok: false, error: 'not_found' }, 404);
+  const host = new URL(request.url).hostname;
+  if (siteForHost(host) !== 'community') return json({ ok: false, error: 'not_found' }, 404);
+  const cacheKey = memberCountCacheKey(host);
   const cache = edgeCache();
   if (cache) {
-    const hit = await cache.match(CACHE_KEY).catch(() => null);
+    const hit = await cache.match(cacheKey).catch(() => null);
     if (hit) return new Response(hit.body, hit);
   }
   const got = await fetchMemberCount(env || {});
@@ -50,6 +64,6 @@ export async function onRequestGet({ request, env }) {
     return json({ ok: false, error: 'count_unavailable' }, 503);
   }
   const res = json({ ok: true, count }, 200, TTL_SECONDS);
-  if (cache) await cache.put(CACHE_KEY, res.clone()).catch(() => {});
+  if (cache) await cache.put(cacheKey, res.clone()).catch(() => {});
   return res;
 }

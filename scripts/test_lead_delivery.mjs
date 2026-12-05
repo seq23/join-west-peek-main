@@ -943,6 +943,32 @@ try {
     check('member count: no Network OS configured is 503', cOff.status === 503);
     const cVent = await count(world(), 'westpeek.ventures');
     check('member count: only joinwestpeek.com answers it', cVent.status === 404);
+    // Edge cache: scoped per host and invalidated immediately when a community join writes to the
+    // sheet, so the very next load sees the incremented count instead of waiting 60 seconds.
+    {
+      const entries = new Map();
+      const fakeCache = {
+        match: async (k) => { const v = entries.get(String(k)); return v ? v.clone() : undefined; },
+        put: async (k, r) => { entries.set(String(k), r.clone()); },
+        delete: async (k) => entries.delete(String(k))
+      };
+      const prevCaches = globalThis.caches;
+      globalThis.caches = { default: fakeCache };
+      try {
+        const cw = world();
+        const first = await count(cw, 'joinwestpeek.com');
+        const callsAfterFirst = cw.nos.calls.length;
+        cw.nos.members = 4713;
+        const cached = await count(cw, 'joinwestpeek.com');
+        const otherHost = await count(cw, 'work-branch.west-peek-community.pages.dev');
+        check('member count: edge cache serves within TTL and keys per host', first.body.count === 4712 && cached.body.count === 4712 && cw.nos.calls.length === callsAfterFirst + 1 && otherHost.body.count === 4713, JSON.stringify({ first: first.body, cached: cached.body, otherHost: otherHost.body }));
+        const joined = await submit(cw, { host: 'joinwestpeek.com', body: { lead_type: 'community_join_home', site: 'community', name: 'New Member', email: 'new-member@example.test', role: 'Founder' } });
+        const afterJoin = await count(cw, 'joinwestpeek.com');
+        check('member count: a successful community join invalidates the edge cache so the next load sees the incremented count', joined.status === 200 && joined.body.sheet === 'ok' && afterJoin.body.count === 4713, JSON.stringify({ joined: joined.body, afterJoin: afterJoin.body }));
+      } finally {
+        if (prevCaches === undefined) delete globalThis.caches; else globalThis.caches = prevCaches;
+      }
+    }
     // LAND's live-links run must see the real number on the live homepage, or it fails.
     check('live-links: a real count on joinwestpeek.com passes and is printed', checkMemberCount('joinwestpeek.com', 200, { ok: true, count: 4712 }).errs.length === 0 && /4712/.test(checkMemberCount('joinwestpeek.com', 200, { ok: true, count: 4712 }).note));
     for (const [st, body] of [[503, { ok: false, error: 'count_unavailable' }], [200, { ok: true, count: 0 }], [200, { ok: true, count: '4712' }], [200, { ok: false }], [404, null], [0, null]]) {
