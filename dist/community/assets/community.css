@@ -158,14 +158,14 @@ html { overflow-x: hidden; }
    takes the accent on the h2 itself and sits a step below the h2 scale. */
 .wpc-section h2.wpc-section__heading { font-size: clamp(1.35rem, 2.6vw, 1.8rem); line-height: 1.3; max-width: 36ch; margin-bottom: .5rem; }
 
-/* a.wpc-btn, not just .wpc-btn: a class+element selector is more specific than
-   a single class, so ".wpc-body a { color: var(--wp-orange) }" above would
-   otherwise win regardless of source order and print orange text on an
-   orange button - invisible. Caught on the preview screenshot, 23 Sep 2026. */
-.wpc-body a.wpc-btn, .wpc-btn { display: inline-flex; align-items: center; gap: .5rem; background: var(--wp-orange); color: #fff; padding: .85rem 1.6rem; border-radius: 6px; font-weight: 700; font-size: .92rem; border: 0; cursor: pointer; transition: background .2s; }
-.wpc-body a.wpc-btn:hover, .wpc-body a.wpc-btn:focus-visible, .wpc-btn:hover, .wpc-btn:focus-visible { background: var(--wp-orange-hover); text-decoration: none; color: #fff; }
-.wpc-body a.wpc-btn--ghost, .wpc-btn--ghost { background: transparent; border: 1px solid var(--wp-line); color: var(--wp-text); }
-.wpc-body a.wpc-btn--ghost:hover, .wpc-btn--ghost:hover { border-color: var(--wp-orange); color: var(--wp-text); }
+/* a.wpc-btn and button.wpc-btn, not just .wpc-btn: a class+element selector is
+   more specific than a single class, so ".wpc-body a" and ".wpc-body button"
+   above would otherwise win regardless of source order (orange-on-orange links
+   caught 23 Sep 2026; dark-on-orange submit buttons on /join caught 5 Dec 2026). */
+.wpc-body a.wpc-btn, .wpc-body button.wpc-btn, .wpc-btn { display: inline-flex; align-items: center; gap: .5rem; background: var(--wp-orange); color: #fff; padding: .85rem 1.6rem; border-radius: 6px; font-weight: 700; font-size: .92rem; border: 0; cursor: pointer; transition: background .2s; }
+.wpc-body a.wpc-btn:hover, .wpc-body a.wpc-btn:focus-visible, .wpc-body button.wpc-btn:hover, .wpc-body button.wpc-btn:focus-visible, .wpc-btn:hover, .wpc-btn:focus-visible { background: var(--wp-orange-hover); text-decoration: none; color: #fff; }
+.wpc-body a.wpc-btn--ghost, .wpc-body button.wpc-btn--ghost, .wpc-btn--ghost { background: transparent; border: 1px solid var(--wp-line); color: var(--wp-text); }
+.wpc-body a.wpc-btn--ghost:hover, .wpc-body button.wpc-btn--ghost:hover, .wpc-btn--ghost:hover { border-color: var(--wp-orange); color: var(--wp-text); }
 
 .wpc-page-head { width: 100%; padding: 3.5rem 1.5rem 1rem; max-width: 1080px; margin: 0 auto; }
 .wpc-page-head h1 { font-size: clamp(1.8rem, 4vw, 2.6rem); margin: 0 0 .75rem; }
