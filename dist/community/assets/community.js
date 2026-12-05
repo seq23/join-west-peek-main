@@ -251,17 +251,31 @@
       tile.addEventListener('focusin', function () { clearTimeout(closeTimer); });
     });
     // A link to a tile (/#give-and-take, or the FAQ's "Read our history" to /#about) opens it, on
-    // arrival and when the link is followed from this same page.
-    function openFromHash() {
-      var hash = (window.location.hash || '').slice(1);
-      var target = hash && document.getElementById(hash);
-      if (!target || !target.classList.contains('wpc-tile')) return;
+    // arrival, on hashchange, and even on a repeat tap when the address bar already ends in #about.
+    function openTileById(id) {
+      var target = id && document.getElementById(id);
+      if (!target || !target.classList.contains('wpc-tile')) return false;
       var b = target.querySelector('.wpc-tile__btn');
       if (b && b.getAttribute('aria-expanded') !== 'true') b.click();
       target.scrollIntoView({ block: 'start' });
+      return true;
+    }
+    function openFromHash() {
+      openTileById((window.location.hash || '').slice(1));
     }
     openFromHash();
     window.addEventListener('hashchange', openFromHash);
+    document.addEventListener('click', function (e) {
+      var a = e.target && e.target.closest ? e.target.closest('a[href^="#"], a[href^="/#"]') : null;
+      if (!a) return;
+      var id = (a.getAttribute('href') || '').replace(/^\/?#/, '');
+      var target = id && document.getElementById(id);
+      if (!target || !target.classList.contains('wpc-tile')) return;
+      if (window.location.hash === '#' + id) {
+        e.preventDefault();
+        openTileById(id);
+      }
+    });
   }
   wireTiles();
 
@@ -407,8 +421,13 @@
       renderDetail.expand(detail, record);
       card.appendChild(detail);
 
+      var cardOpening = joinGroup(
+        function () { return card.getAttribute('aria-expanded') === 'true'; },
+        function () { card.setAttribute('aria-expanded', 'false'); }
+      );
       card.addEventListener('click', function () {
         var open = card.getAttribute('aria-expanded') === 'true';
+        if (!open) cardOpening(card);
         card.setAttribute('aria-expanded', open ? 'false' : 'true');
       });
 
