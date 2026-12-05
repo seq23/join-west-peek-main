@@ -571,6 +571,12 @@ function checkJoinAndPitch(label, dir) {
     check();
     if (!/<a class="wpc-btn" href="https:\/\/airtable\.com\/[^"]+" target="_blank" rel="noopener">Apply now<\/a>/.test(html)) errors.push(`${label}/pitch.html: the Pitch Competition button must read "Apply now"`);
   }
+  const cssPath = path.join(dir, "assets", "community.css");
+  if (fs.existsSync(cssPath)) {
+    const css = fs.readFileSync(cssPath, "utf8");
+    check();
+    if (!/\.wpc-body button\.wpc-btn\b[^{]*\{[^}]*color:\s*#fff/.test(css)) errors.push(`${label}/assets/community.css: .wpc-body button.wpc-btn must set color: #fff so submit buttons on /join, /update and /f/ outrank .wpc-body button`);
+  }
 }
 checkJoinAndPitch("sites", path.join(root, "sites", "community"));
 checkJoinAndPitch("dist", path.join(root, "dist", "community"));
