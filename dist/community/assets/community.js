@@ -750,15 +750,29 @@
   // every time someone joins. Use the real number." /api/member-count is Network OS's own count of the
   // network list (60-second cache). Until it answers, or if it cannot, the button reads "Join West
   // Peek": never a made-up number.
+  // On a BRANCH preview with no count (the preview not yet linked to Network OS), a marked
+  // "Preview only" line under the button says why it reads "Join West Peek", so the preview never
+  // looks like the ask was missed. The live site and the project's own alias never show it.
+  var countHost = window.location.hostname;
+  var countPreview = /^localhost$|^127\.0\.0\.1$/.test(countHost) || (/\.pages\.dev$/.test(countHost) && countHost.split('.').length >= 4);
+  function countPreviewNote(btn) {
+    if (!countPreview || btn.getAttribute('data-count-note')) return;
+    btn.setAttribute('data-count-note', 'shown');
+    var p = document.createElement('p');
+    p.className = 'small wpc-placeholder-line wpc-count-note';
+    if (btn.classList.contains('wpc-signup__join')) p.className += ' wpc-signup__wide';
+    p.textContent = 'Preview only: this button reads "Join the other X community members" with the real count from Network OS once this preview is linked to it. The live site never shows this note.';
+    btn.parentNode.insertBefore(p, btn.nextSibling);
+  }
   Array.prototype.forEach.call(document.querySelectorAll('[data-member-count]'), function (btn) {
     fetch('/api/member-count', { headers: { accept: 'application/json' } }).then(function (r) {
       return r.ok ? r.json() : null;
     }).then(function (d) {
       var n = d && d.ok ? d.count : null;
-      if (typeof n !== 'number' || !isFinite(n) || n < 1 || Math.floor(n) !== n) return;
+      if (typeof n !== 'number' || !isFinite(n) || n < 1 || Math.floor(n) !== n) { countPreviewNote(btn); return; }
       btn.textContent = 'Join the other ' + n.toLocaleString('en-US') + ' community members';
       btn.setAttribute('data-count', String(n));
-    }).catch(function () {});
+    }).catch(function () { countPreviewNote(btn); });
   });
 
   // ---------------------------------------------------------------- the 6-digit email code
