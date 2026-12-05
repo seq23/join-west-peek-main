@@ -114,7 +114,7 @@ where is declared in `shared/forms-register.json` and enforced by rule FORM-10.
   motion on the homepage and about page (`[data-parallax-speed]` elements, transform-only, JS in
   `assets/community.js`) is off under `prefers-reduced-motion`.
 - **Community nav is one list, same on every page**: Podcast &middot; Update &middot; Pitch &middot;
-  Workshops &rarr; `/episodes`, `/update`, `/pitch`, `/workshops`. Dinners was removed from the
+  Workshops &middot; Give &amp; Take &rarr; `/episodes`, `/update`, `/pitch`, `/workshops`, `/give-and-take`. Dinners was removed from the
   nav and the homepage 27 Sep 2026 (Scooter: no photos yet); the copy and code are not deleted,
   only unlinked, so it can come back with a nav row and a homepage section when there are photos.
   No navigation from joinwestpeek.com to westpeek.ventures, westpeekproductions.com or

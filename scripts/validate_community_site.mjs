@@ -136,7 +136,15 @@ function checkEveryPage(label, dir) {
     check();
     const og = [...html.matchAll(/<meta (?:property="og:image"|name="twitter:image") content="([^"]+)"/g)].map((m) => m[1]);
     if (og.length && og.some((u) => u !== "https://joinwestpeek.com/assets/img/og-west-peek-wordmark.png")) errors.push(`${label}/${rel}: the link preview must be the wordmark card, not ${og.find((u) => !u.endsWith("og-west-peek-wordmark.png"))}`);
+    if (/<meta property="og:image"/.test(html) && !/<meta name="twitter:image" content="https:\/\/joinwestpeek\.com\/assets\/img\/og-west-peek-wordmark\.png"/.test(html)) errors.push(`${label}/${rel}: has og:image but lacks twitter:image for the wordmark share card`);
     if (/og-good-people/.test(html)) errors.push(`${label}/${rel}: still names the old share card`);
+    const navMatch = /<div class="wpc-nav__links">([\s\S]*?)<\/div>/.exec(html);
+    if (navMatch) {
+      check();
+      const navItems = [...navMatch[1].matchAll(/<a\b[^>]*href="([^"]+)"[^>]*>([^<]+)<\/a>/g)].map((m) => `${m[1]}=${m[2].trim()}`);
+      const wantNav = "/episodes=Podcast|/update=Update|/pitch=Pitch|/workshops=Workshops|/give-and-take=Give &amp; Take";
+      if (navItems.join("|") !== wantNav) errors.push(`${label}/${rel}: top nav is [${navItems.join(" | ")}], expected [${wantNav}]`);
+    }
   }
 }
 checkEveryPage("sites", path.join(root, "sites", "community"));
@@ -164,10 +172,12 @@ function checkFaqsAndEpisodes() {
   check();
   for (const ep of data("episodes.json")) if (ep.youtube && !(typeof ep.line === "string" && ep.line.trim().length >= 20)) errors.push(`assets/data/episodes.json: episode ${ep.number} (${ep.guest}) is released but has no one-line description`);
   check();
-  // One open at a time on a phone (1 Dec 2026): the menu, the tiles and the history rows all join
-  // the same group, and only a phone-sized or no-hover screen closes the others.
+  // One open at a time on a phone (1 Dec 2026): the menu, the tiles, the pitch winner cards and the
+  // history rows all join the same group, and only a phone-sized or no-hover screen closes the others.
   const joins = (js.match(/joinGroup\(/g) || []).length;
-  if (joins < 4 || !/matchMedia\('\(max-width: 760px\), \(hover: none\)'\)/.test(js) || !/if \(pinned\) opening\(btn\);/.test(js) || !/if \(open\) navOpening\(null\);/.test(js)) errors.push("community.js: on a phone, opening the menu, a tile or a history row must close the one that is open (joinGroup)");
+  if (joins < 5 || !/matchMedia\('\(max-width: 760px\), \(hover: none\)'\)/.test(js) || !/if \(pinned\) opening\(btn\);/.test(js) || !/if \(open\) navOpening\(null\);/.test(js) || !/if \(!open\) cardOpening\(card\);/.test(js)) errors.push("community.js: on a phone, opening the menu, a tile, a winner card or a history row must close the one that is open (joinGroup)");
+  check();
+  if (!/function openTileById\(/.test(js) || !/window\.location\.hash === '#' \+ id/.test(js)) errors.push("community.js: same-page tile links (like Read our history -> /#about) must reopen the target tile even when the hash already matches");
   check();
   if (!/'Join the other ' \+ n\.toLocaleString\('en-US'\) \+ ' community members'/.test(js) || !/fetch\('\/api\/member-count'/.test(js)) errors.push('community.js: the Join button must read "Join the other X community members" from /api/member-count');
 }
