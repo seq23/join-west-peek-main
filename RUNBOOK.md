@@ -114,7 +114,7 @@ where is declared in `shared/forms-register.json` and enforced by rule FORM-10.
   motion on the homepage and about page (`[data-parallax-speed]` elements, transform-only, JS in
   `assets/community.js`) is off under `prefers-reduced-motion`.
 - **Community nav is one list, same on every page**: Podcast &middot; Update &middot; Pitch &middot;
-  Workshops &rarr; `/episodes`, `/update`, `/pitch`, `/workshops`. Dinners was removed from the
+  Workshops &middot; Give &amp; Take &rarr; `/episodes`, `/update`, `/pitch`, `/workshops`, `/give-and-take`. Dinners was removed from the
   nav and the homepage 27 Sep 2026 (Scooter: no photos yet); the copy and code are not deleted,
   only unlinked, so it can come back with a nav row and a homepage section when there are photos.
   No navigation from joinwestpeek.com to westpeek.ventures, westpeekproductions.com or
@@ -122,16 +122,157 @@ where is declared in `shared/forms-register.json` and enforced by rule FORM-10.
   graph on the homepage is exempt, since structured data is not navigation. `/join` carries the
   same nav and the community's sheet-writing join form, reachable from the hero Join button and
   the footer. **Footer carries no LinkedIn link** (27 Sep 2026). Guard (sister links, personal address, Update consent and gate): `npm run validate:community-site`.
-- **Community homepage order is fixed**: Hero (the brief's exact line, a Join button, and a photo
-  slot that stays hidden until `assets/data/hero.json` names a photo) &middot; Origin/History
-  &middot; Podcast &middot; The Update &middot; Pitch Competition &middot; Workshops. `/podcast`
-  and `/history` are retired and 301 to `/episodes` and `/about` respectively, in
-  `sites/community/_redirects`.
-- **The hero is live** (Scooter, 28 Sep 2026): "West Peek" stays fixed while the phrases in the
-  h1's `data-phrases` type out, backspace and rotate (`assets/community.js`, `heroTyping`). The
-  brief's exact line remains the h1's real shipped text (`#hero-line`) - what no-JS and
-  `prefers-reduced-motion` visitors see and what screen readers hear; the typed copy is
-  `aria-hidden`. Change the phrases in `sites/community/index.html`.
+- **Community homepage order is fixed** (Scooter, 27 Nov 2026): Hero &middot; six coloured tiles in
+  this order: About, Core Values, Give and Take, Podcasts, Pitch Competitions, Workshops. Each tile
+  title is a `<button aria-expanded>`; a mouse resting ~250 ms opens it, a tap (or Enter/Space)
+  toggles it, and without JS every tile ships open (`wireTiles` in `assets/community.js`). No
+  "hover on a computer, tap on a phone" line anywhere (his words: "Hover and tap should just work").
+  Motion (lift, spring, staggered rise, button grow/squish) is transform/opacity only and fully off
+  under `prefers-reduced-motion`; the pop on opening and the period's hop animate the separate
+  `scale`/`translate` properties so they stack on the hover lift. Every tile title ends in a coloured
+  period (`<span class="wpc-dot" aria-hidden="true">.</span>`, olive `--wpc-mark-olive`; Scooter,
+  28 Nov 2026: "About., Core Values., and so on"). Core Values are his FOUR values word for word, in
+  his order (28 Nov 2026): Integrity First, Authentic Connection, Action Over Perfection, Community
+  Over Competition (the three proposed on 27 Nov are gone). The Give and Take line is exactly "Ask
+  for what you need. Give what you can." followed by his description (28 Nov 2026) word for word;
+  the description proposed on 27 Nov was NOT approved and must not ship. The Update left the homepage and stays in the nav and at
+  `/update`. **28 Nov 2026, 12:48 UTC (Scooter):** Core Values keep only the FIRST sentence of each,
+  and the third is "Progress Over Perfection"; About is his paragraph ("West Peek is a community for
+  creatives, professionals and entrepreneurs ...") with no 2020 story; a seventh tile, **FAQs**, follows
+  Workshops, rendered from `assets/data/faqs.json` (`[{ "q", "a" }]`, his words only): with no rows the
+  live site hides the tile and a preview host shows a marked "Preview only" note; the Pitch
+  Competitions tile keeps its copy and adds "Latest winners" (the four newest in `winners.json`, sorted
+  by `winDate` "<Month> <year>", never row order; a new winner is one row plus a webp in
+  `assets/img/pitch-winners/`). The hero's "Join the community" button is replaced by the **sign-up
+  form** under the line (`lead_type` `community_join_home`, emailed to Scooter and written to the
+  network sheet like `/join`).
+  **1 Dec 2026 (Scooter, his words are pinned by `validate:community-site` and `first-run`):** his line
+  sits above the sign-up form word for word; the fields are name, email, city, "What describes you
+  best?" (Entrepreneur, Creative, Professional, Investor, Student; picking Student shows and requires
+  "Your college or university", `college`), "Where do you work?" (`company`) and "What are you looking
+  to accomplish in the next 12 months?" (`description`): the same field names as `/join`. The button
+  reads **"Join the other X community members"**, X from `/api/member-count` (`functions/api/member-count.js`:
+  Network OS's `GET /api/intake/member-count`, the door secret, 60-second edge cache keyed per host and invalidated immediately when `lead.js` writes a `community_join` / `community_join_home` row to the sheet; only a whole
+  number 1 to 10,000,000 passes, anything else is 503 and the button keeps "Join West Peek"; on the live
+  site first-run fails without a real count). `/join` carries the same intro line, fields (including Student -> college/university and "Where do you work?") and live count button. "Goes up every time someone joins" means each page load
+  reads the count afresh (immediately after a join on that host, and at most 60 seconds behind Network OS otherwise); it does not tick inside a page already
+  open (a visitor who joins sees the "You're in." panel in place of the form and button). About is his new paragraph with an **"Our history"**
+  button (`/about`); Pitch Competitions' button (homepage tile and `/pitch`) is **"Apply now"** (the application link `/pitch` uses);
+  Workshops says **"Coming soon"** with no button or calendar list; FAQs are his seven, word for word,
+  in `faqs.json` (an answer may end in one `link: { label, href }`; "Read our history" opens `/#about`);
+  the Podcasts tile and `/episodes` show each episode's one line (`line` in `episodes.json`; the build
+  fails a released episode without one; "Out now" is gone). **"Give & Take"** with the ampersand in every
+  menu, title, breadcrumb and heading (the URL stays `/give-and-take`), and his Give & Take paragraph on
+  the tile and the page. **On a phone** (760px and down, or no hover) the top menu, the tiles and the
+  `/about` history rows are one group: opening one closes the one that is open, holding the opened one
+  still on screen (`joinGroup` in `community.js`). **The link preview** on every community page is his
+  wordmark card, `assets/img/og-west-peek-wordmark.png` (1200x630; the old dark card is deleted). Every page's
+  top bar carries the same "west peek." wordmark next to the logo (`.wpc-nav__mark`). `/podcast` and `/history` 301 to `/episodes` and `/about` (`sites/community/_redirects`).
+  Guard: `npm run validate:community-site`.
+- **The hero is live** (Scooter, 27 Nov 2026, corrected screenshot): the wordmark stays
+  fixed and ONE line under it types, backspaces and rotates through the four phrases in the line's
+  `data-phrases` (`heroTyping`), in his order. The first phrase is the line's real text (`#hero-line`):
+  what no-JS and reduced-motion visitors see and screen readers hear; the typed copy is `aria-hidden`
+  and a sizer holds the longest phrase so nothing below jumps. Change the phrases in
+  `sites/community/index.html`. **The wordmark is his image** (Scooter, 28 Nov 2026,
+  "wordmark-IMG_2840.png"): `west peek` lowercase, bold, dark (`--wpc-mark-ink: #21211f`) with the
+  period olive (`--wpc-mark-olive: #868b5f`), both sampled from the image. The nav logo is unchanged.
+- **Episodes**: sorted newest first by `number` in code (`community.js` and `scripts/build.mjs`),
+  never by row order. A record with no `youtube` is "coming soon"; with a `releaseDate` it reads
+  "Coming <weekday>, <Mon d>" until that day passes, then "Coming soon". A record with no headshot or
+  synopsis shows a marked initials tile / "Synopsis to come" (never invented).
+- **Podcast feed** (`functions/api/podcast-feed.js`, `/api/podcast-feed`): reads
+  `https://anchor.fm/s/1010e60d0/podcast/rss` server-side, 15-minute cache, `{ok:false, items:[]}` on
+  any failure. `episodes.json` stays the record and wins (numbers, slugs, headshots, YouTube ids). A
+  record matches a feed item by `feedGuid`, else by the guest's name in the title, and a released match
+  gains "Listen on Spotify". A feed item with no record shows on `/episodes` and the Podcasts tile with
+  its Spotify link until its record is added. The feed never releases a coming-soon record.
+- **Workshops feed** (`functions/api/workshops.js`): the Luma calendar ICS, 15-minute cache; each
+  upcoming event carries `title`, `start`, `end`, `url`; an event stays listed until it ENDS. None, or
+  the feed unreadable: the tile says "Coming soon" with the Luma calendar link.
+- **Give and Take is CLOSED until Scooter opens it** (Scooter, 28 Nov 2026: "Give and Take stays on
+  "Opening soon" until the review queue, saving, email code, export, privacy words and consent box all
+  work in a test with fake entries, and I've seen the privacy words. Then I'll tell you to open it.").
+  ONE switch: `GIVE_TAKE_OPEN` in `functions/_lib/give-take.mjs` (false). The source pages keep
+  the ask box, board and offer form between `<!--GT:open-->` / `<!--/GT:open-->` and "Opening soon"
+  between `<!--GT:closed-->` / `<!--/GT:closed-->`; `scripts/build.mjs` keeps one block and fails a
+  closed build that still carries a form. `lead.js` refuses an ask or offer 410 `give_take_closed`
+  before the bot check, any count, email or Network OS call, and `/api/email-code` sends no Give and
+  Take code. Only code opens it (the tests' `GIVE_TAKE_TEST_OPEN` must be the boolean `true`, which no
+  Pages variable can be). **To open it** (only on his words): `GIVE_TAKE_OPEN = true` in a PR, first-run
+  on the preview. (The code store it needs is set up on production before the Forms merge: see the 6-digit email code below.)
+  The same PR carries his approved privacy words: `sites/community/privacy.html` keeps the Give & Take
+  and Forms section inside `<!--GT:open-->` (so it goes up with the opening, never before) with
+  `data-privacy-words="draft"`; on his written approval his words replace the draft, the attribute
+  becomes `approved YYYY-MM-DD` and "Last updated" moves to that day. `validate:community-site` refuses
+  an open build while the words are a draft, a closed build that carries the section, and a section
+  missing his 24-month, 12-month, unticked-box or both-say-yes terms. Legal copy: asked, never decided.
+- **Give and Take and Forms are run from Network OS** (Scooter, 28 Nov 2026: "I want to manage
+  everything from Network OS (network.joinwestpeek.com), not a separate tool"). This repo is the
+  public half; `west-peek-network-os` holds the records, the review, the export and the deletion.
+  The contract is `functions/_lib/network-os.mjs`: every call is server to server with the site-form
+  door's own secret and header (`WP_NETWORK_OS_INTAKE_SECRET`, `x-wp-network-os-intake-secret`) on the
+  host of `WP_NETWORK_OS_INTAKE_URL`, so no new variable. Doors: `GET /api/intake/forms/<slug>`,
+  `GET /api/intake/forms/current-update`, `POST /api/intake/form-response`,
+  `POST /api/intake/give-take`, `GET /api/intake/give-take/board`. PR #44's own Give and Take D1 store,
+  its emailed review links, `give-take:export` and `give-take:rehearse` are retired (replaced, not
+  kept beside): review, reviewer, export and the 12-month deletion are Network OS screens.
+  - **Forms** (`functions/_lib/site-forms.mjs`, `functions/f/[slug].js`): a form published in Network
+    OS is drawn at `joinwestpeek.com/f/<slug>` on every request (no-store, no build), in the community
+    look (the built `sites/community/form-page.html` shell, noindex, itself a 404 at `/form-page`).
+    Open: the form; closed: "This form is closed" (answers kept in Network OS); unknown: a plain 404;
+    Network OS down: a plain 503 naming os@joinwestpeek.com. A record this site cannot draw (unknown
+    question type, bad id, no options) is refused whole, never guessed. Question types: short, long,
+    email, choice, checkboxes. Every form is drawn with name, email and the separate, UNTICKED,
+    optional newsletter box in his words, "Send me West Peek news and event invites (optional)."; a
+    form builder cannot drop or pre-tick it. `/update` serves the open Update form from Network OS
+    (`current-update`) and falls back to the built `update.html` exactly as before. A preview host also
+    serves a labelled sample at `/f/preview-sample` whose button cannot send; production never does.
+    Answers post to `/api/lead` as `lead_type=site_form` + `form_slug` with every gate the other forms
+    have; the server re-reads the form from Network OS and refuses a closed form (410), an unpublished
+    one (404), a choice not on the list or a missing required answer (400). Kept answers go to
+    `form-response` (Network OS's `form_responses` tab and Intake Queue), then Scooter's email lists
+    each question and answer. Never the contacts tab directly (`NEVER_SHEET_FORMS`, register
+    `intake_queue`).
+  - **Give and Take, when open** (`functions/_lib/give-take.mjs`, `/give-and-take`): asks and offers
+    post to `/api/lead` (`give_and_take_ask` / `give_and_take_offer`), are kept in Network OS through
+    `POST /api/intake/give-take` as waiting BEFORE Scooter's email (which says to review it in Network
+    OS and carries no action links). Network OS refuses an offer on an ask that is not approved, on
+    one's own ask, or a second from one giver; the visitor is told. The board
+    (`/api/give-take/board`) passes on only `id`, `ask`, `help`, `approved` from Network OS, whatever
+    else it sends (`boardRows`). Offers need the giver's consent box and are never shown;
+    introductions are by hand (his words: "Introductions: by hand for launch. No automatic anonymous
+    relay."). Never the contacts tab directly.
+  - **The 6-digit email code** (`functions/_lib/email-code.mjs`, `/api/email-code`; his words:
+    "Verified email: yes, by a 6-digit email code. Use it for Give and Take and the newsletter box."):
+    every Give and Take ask and offer, and every form answer with the newsletter box ticked, needs the
+    newest code sent to that address. Emailed through the existing mail channels (nothing new or
+    paid); only an HMAC is kept in the small D1 bound as `GIVE_TAKE_DB` with key `GIVE_TAKE_SIGNING_KEY`
+    (names kept from PR #44; set by `give-take:setup`); 15 minutes, works once, newest only, 5 wrong
+    tries lock it, 3 an hour per address / 10 per connection / 300 a day site-wide, deleted after a
+    day. The door runs the same Turnstile check as `/api/lead` and sends a code only on a PASS (no
+    token, a bad token or another site's token is 400; no keys or siteverify down is 503), before
+    anything is counted, stored or sent; the code button asks the form's own widget for a token
+    (`form.westpeekBotToken`, set by `shared/assets/js/forms.js`). It is spent only once Network OS has kept the record, so a Network OS outage never burns it.
+    **The code store is needed by Forms, not only Give and Take**: Forms are not behind `GIVE_TAKE_OPEN`,
+    so every published form's ticked newsletter box needs it the moment Forms lands. Without it a ticked
+    box is refused 503 with "untick the news box to send without it". So `give-take:setup -- --env
+    preview --branch <branch>` runs in BUILD and `give-take:setup -- --env production` runs BEFORE the
+    Forms merge (then `--env production --redeploy` after the deploy), never left for when Give and Take
+    opens. first-run on a preview fails unless a `purpose: "form"` code is issued. The code is claimed
+    before the record goes to Network OS (two racing submissions keep one) and released if Network OS
+    does not keep it. A branch preview with `GIVE_TAKE_PREVIEW_LINKS=on` (preview environment only)
+    returns the code as `test_code` so first-run can type it; never `west-peek-community.pages.dev`.
+    The store's schema is the code table only (`migrations/give-take/0001_code_store.sql`); a new
+    database gets no ask, offer or review table. The preview database PR #44 made keeps its old, unused
+    tables (nothing reads them); production never had them.
+  - The newsletter consent travels with the record (`newsletter: "yes"`, `email_confirmed_at`); Network
+    OS carries it onto the contact when the reviewer adds the person. The privacy page is NOT changed
+    until Scooter approves the drafted paragraph.
+  Guards: `npm run test:lead` (fake Network OS: forms, Give and Take, the code, the page routes),
+  `validate:forms` (draws forms through the real renderer into the built shell and runs every form
+  rule on them), `validate:community-site` (the newsletter box; executed sheet gate; board fields),
+  `first-run`.
 - **Pitch competition naming** (Scooter, 28 Sep 2026): it is "the pitch competition" or the
   "Sengo pitch competition", never "West Peek pitch competition"; the partner is spelled Sengo (owner, 28 Sep 2026; "Sango" was a misspelling).
   `/pitch` carries one winners heading, not a tag plus an h2.
@@ -362,7 +503,7 @@ where is declared in `shared/forms-register.json` and enforced by rule FORM-10.
   `G-Y7371XLG0L`. Never paste a Google tag into a page under `sites/`: the build fails on any page
   with zero or two tags, a GTM container or another site's ID. No personal data leaves: page_location
   is origin + path plus only `utm_*`/`gclid`/`gbraid`/`wbraid`, the referrer loses its query, Google
-  signals and ad personalisation are off, and any non-production host (`*.pages.dev`, localhost) sets
+  signals and ad personalisation are off, gtag.js itself is fetched only on the site's own hosts (Scooter, 1 Dec 2026: preview traffic was mixing into the real numbers; the config script adds the loader there alone, so a preview sends Google nothing), and any non-production host (`*.pages.dev`, localhost) also sets
   `ga-disable-<ID>`. CTA and form events (`cta_*`, `form_submit_*`; names and `page_path` only) are in
   `shared/assets/js/wp-analytics.js`, matched by a link's or button's visible label (never a form's
   submit button); form events fire only from forms.js's confirmed-success guard
@@ -457,14 +598,49 @@ Derived by Porter from this repo's `package.json` because the RUNBOOK had no suc
   4. Then `dashboard:status -- --env production`: its `OUTPUT` line is the live answer to "does the live dashboard read and write my tracker, and what is still disconnected" (reads_tracker / writes_tracker / not_connected), and its `email_obfuscation=` reading plus the merged `no-transform` header and `email_off` markers are the live proof for "[email protected]". It is read-only and safe before his approval: BUILD asks for it on production through `needs_runs` (his 19 Nov email asked for this confirmation), so the tracker answer is production's own; `address_readable=after_land` there is the observed proof that the address fix waits only on the merge, and LAND runs it again for `yes`.
 - `dashboard:status` — `node scripts/dashboard_status.mjs --env preview|production`: READ ONLY (SELECT statements only, refused otherwise) against that environment's D1: each connection (connected / broken / not connected), which sheets are named, synced kinds with row counts, whether his tracker is read (Google connected, tracker or Work sheet named, deals synced with rows) and written (count and time of the last saved-and-checked tracker write), and site inquiries kept; on production it also reads the westpeekproductions.com zone's Email Address Obfuscation setting (a GET; the cause of "[email protected]", which the dashboard opts out of with `no-transform` and `email_off` markers). Prints states, counts and times only, never a row, name, sheet title, address or figure; on production it also reads the live `/dashboard` Cache-Control header (no cookie, one GET) and gives `address_readable=yes|after_land|unknown`: `yes` when obfuscation is off or production already serves `no-transform`, `after_land` while production still serves the code before this fix, never `yes` on a missing reading; also reads whether the Google sign-in app's keys are on that environment (`google_app=set|not_set|unknown`: the Pages project's variable NAMES, or a pair pasted on Connections; never a value) and prints `next=`, the steps still between it and "reads and writes your tracker, addresses readable", in order: `land` (production still serves the old code), `set_google_app` (ask `pages_env` for `GOOGLE_OAUTH_CLIENT_ID`/`_SECRET` on `west-peek-productions`), `connect_google` (Scooter presses Connect Google on the live Connections page), `name_tracker_sheet`, `first_tracker_write`, `check_again` (a reading was missing), or `none`; ends with `OUTPUT dashboard:status env=… reads_tracker=… writes_tracker=… connected=… not_connected=… sheets_named=… site_inquiries=… email_obfuscation=… address_readable=… google_app=… next=…`. NAMED STOP (exit 2) on a missing `CLOUDFLARE_API_TOKEN`/`CLOUDFLARE_ACCOUNT_ID`, an unknown env, no database or no owner row. Safe on production at any time (it changes nothing); it answers "does the live dashboard read and write my tracker".
 - `validate:dashboard-privacy` — `node scripts/validate_dashboard_privacy.mjs`
-- `first-run` — `node scripts/first_run_all.mjs` runs, with the same `--url`, (1) `node scripts/dashboard_first_run.mjs --url <preview>` (or `FIRST_RUN_URL`): public pages load clean; signed out shows nothing; on a preview (or `http://localhost:<port>`, which the dashboard treats as a preview), signs in with the sample identity, sees rows on every tab (the Pipeline board: his six columns, days on every card, a See all per column, no add-to-tracker step), moves one deal a stage from its column's See all (confirmed), reloads, sees it on a second device, opens a deal from the Pipeline (tracker form, notes, steps, ← Pipeline) and saves a note that persists on reload and the second device, builds a team directory and a quote whose roles price from it (price, costs and a provisional margin on the second device), checks the proposal and portal carry no role, person, rate or cost, opens Who can see what, signs out and proves that session dead; checks Help asks for no app key by email and that sample mode refuses to save app keys; then the quote tool: saves settings (hourly cost shown on the second device), a rate-list person and a catalog service's components, walks the five-step quote (a clean first step with the eight kinds of work and no money, settings link or warning; a catalog line and an unfinished custom line that reload on the second device still flagged; the price box empty beside the suggestion; a price saved on step 4; the review step showing the client view), and checks the client view shows services, descriptions and the price with no person, rate, cost, margin or flag; then ticks Virtual events while one of its services is already in (its tile shown part-filled, never ticked) and checks every one of its services arrives once, on the second device. Prints `FIRST_RUN OK`.
-- `live-links` — `node scripts/live_links.mjs [--url https://<host> …]` (no `--url` = the three production hosts): fetches each site's home and /privacy (Productions also /work, /what-we-do, /about, /get-in-touch) and fails on a non-200, not exactly one GA4 tag with that site's ID, another site's ID, Clarity or any other tracker, and on Productions a favicon other than the WP mark, a link preview other than the "We make people care" card, or the old preview/client-permission line. Prints each link and `LIVE_LINKS OK <n> links`. LAND runs it with no `--url` after the deploy; its lines are the live links sent to Scooter (19 Nov 2026: "Please reply with the live links once complete").
+- `give-take:setup` — `node scripts/give_take_setup.mjs --env preview|production [--branch <git branch>] [--redeploy]`: sets up
+  the 6-digit email code's store (every Network OS form's newsletter box, and Give and Take). Finds the
+  Pages project serving joinwestpeek.com, finds or creates D1 `west-peek-community-give-take-<env>`,
+  applies the additive migrations (`MIGRATIONS` in `functions/_lib/email-code.mjs`, mirrored in
+  `migrations/give-take/`), binds `GIVE_TAKE_DB`, adds `GIVE_TAKE_SIGNING_KEY` if absent (never
+  printed), sets `GIVE_TAKE_PREVIEW_LINKS=on` on PREVIEW only (and REMOVES it if ever found on
+  production), and redeploys that environment's newest deployment when anything changed. Safe to repeat.
+  Prints `GIVE_TAKE_SETUP OK`. Order, as for the dashboard: preview in BUILD; production BEFORE the
+  merge (after Scooter approves the preview); after the deploy `--env production --redeploy`.
+  The Pages project list pages at 10 (a larger `per_page` is refused 400 8000024); the script walks the
+  pages. `test:give-take-setup` (`scripts/test_give_take_setup.mjs`, in `validate` and CI) runs it against
+  a fake API that refuses per_page > 10 and puts the project on page 2, and proves a second run is a no-op.
+  On preview always pass `--branch <the PR's branch>`: other branches share the preview environment, and
+  without it the redeploy would rebuild whichever branch deployed last.
+- `network-os:link-preview` — `node scripts/network_os_link_preview.mjs --env preview --url https://<branch>.west-peek-network-os.pages.dev --branch <this PR's branch> [--unlink]`:
+  links this project's PREVIEW environment to a Network OS BRANCH preview so the two previews run the
+  end-to-end test with TEST entries. Refuses (NAMED STOP, exit 2, nothing changed) any env but preview,
+  network.joinwestpeek.com, the bare west-peek-network-os.pages.dev alias (it serves production), http,
+  any other host, a missing --branch, and a Network OS preview that refuses the shared secret on
+  `/api/intake/forms/current-update` (a 503 `SHARED_SECRET_MISSING` there is named as the Network OS preview
+  holding no `WP_NETWORK_OS_INTAKE_SECRET`, fixed on the west-peek-network-os side). Sets `WP_NETWORK_OS_PREVIEW_URL` (plain) and
+  `WP_NETWORK_OS_INTAKE_SECRET` (secret, the runner's injected vault value, never printed) on preview
+  only, NEVER `WP_NETWORK_OS_INTAKE_URL` (so the older direct contacts write in `lead.js` stays off on
+  every preview), removes `WP_NETWORK_OS_PREVIEW_URL` if ever found on production, and redeploys
+  --branch's own preview. `--unlink` removes both after the test. Prints `NETWORK_OS_LINK OK`.
+  `test:network-os-link` (in `validate` and CI) proves every refusal and that a linked preview makes no
+  contacts write. Order: once the Network OS PR's preview is up and publishes a TEST form named
+  `first-run-test`, run it, then `first-run -- --url <this preview>` must end `end_to_end=kept_in_network_os`.
+- `first-run` — `node scripts/first_run_all.mjs` runs, with the same `--url`, on a community URL
+  `scripts/community_first_run.mjs` (homepage tiles and line, episode order and pages, both feeds, Give and Take
+  closed: "Opening soon", an ask and an offer refused 410 and no code sent; Forms: an unknown `/f/` slug in plain
+  words, `/form-page` 404, and on a preview the labelled sample with one unticked optional newsletter box, the bot
+  check, the honeypot and forms.js, which never sends), and (1) `node scripts/dashboard_first_run.mjs --url <preview>` (or `FIRST_RUN_URL`): public pages load clean; signed out shows nothing; on a preview (or `http://localhost:<port>`, which the dashboard treats as a preview), signs in with the sample identity, sees rows on every tab (the Pipeline board: his six columns, days on every card, a See all per column, no add-to-tracker step), moves one deal a stage from its column's See all (confirmed), reloads, sees it on a second device, opens a deal from the Pipeline (tracker form, notes, steps, ← Pipeline) and saves a note that persists on reload and the second device, builds a team directory and a quote whose roles price from it (price, costs and a provisional margin on the second device), checks the proposal and portal carry no role, person, rate or cost, opens Who can see what, signs out and proves that session dead; checks Help asks for no app key by email and that sample mode refuses to save app keys; then the quote tool: saves settings (hourly cost shown on the second device), a rate-list person and a catalog service's components, walks the five-step quote (a clean first step with the eight kinds of work and no money, settings link or warning; a catalog line and an unfinished custom line that reload on the second device still flagged; the price box empty beside the suggestion; a price saved on step 4; the review step showing the client view), and checks the client view shows services, descriptions and the price with no person, rate, cost, margin or flag; then ticks Virtual events while one of its services is already in (its tile shown part-filled, never ticked) and checks every one of its services arrives once, on the second device. Prints `FIRST_RUN OK`.
+- `live-links` — `node scripts/live_links.mjs [--url https://<host> …]` (no `--url` = the three production hosts): fetches each site's home and /privacy (Productions also /work, /what-we-do, /about, /get-in-touch) and fails on a non-200, not exactly one GA4 tag with that site's ID, another site's ID, Clarity or any other tracker, and on Productions a favicon other than the WP mark, a link preview other than the "We make people care" card, or the old preview/client-permission line; on joinwestpeek.com it also reads `/api/member-count` and fails unless the live Join button has a real count (1 or more), printing it (a preview not linked to Network OS may answer 503 and is reported, not failed; cases in `test:lead`). Prints each link and `LIVE_LINKS OK <n> links`. LAND runs it with no `--url` after the deploy; its lines are the live links sent to Scooter (19 Nov 2026: "Please reply with the live links once complete").
 - `dashboard:owners` — `node scripts/dashboard_owners.mjs --env preview|production --file <owners JSON outside the repo> [--url https://<site>] [--send]`: writes the owner row (`{"owners":[{"id","name","email"}]}`, Scooter alone) into that environment's D1; an unchanged email keeps his password and sessions; `--send` presses that site's "Forgot it?" for an owner with no password and no unused code. Prints ids and counts only.
   (2) `node scripts/first_run_privacy.mjs --url <preview>`: loads `/privacy` and every sitemap page plus the 404 on each preview given; fails on a missing footer link, an unnamed tool, a missing contact or date, a placeholder or a bad status; then runs `scripts/first_run.mjs` (the GA4 first-run) on the same previews; prints `FIRST_RUN OK` only when both pass.
   GA4 first-run alone: `node scripts/first_run.mjs --url <preview>` (repeatable; or `FIRST_RUN_URL`): loads every sitemap page and the 404 on that host, fails on a page without exactly one GA4 tag with its site's ID or with a placeholder, runs the deployed `wp-analytics.js`/`forms.js` against every link and button (each CTA sends one event carrying only `page_path`; submit buttons send none) and against a stubbed `/api/lead` (form event on success only). Prints `FIRST_RUN OK`. Sends nothing to Google or `/api/lead`.
 
 ## Secrets
 Per Pages project; set through `pages_env`, never by hand.
+- `join-west-peek-main` PREVIEW only: `WP_NETWORK_OS_PREVIEW_URL` + `WP_NETWORK_OS_INTAKE_SECRET`, set by
+  `npm run network-os:link-preview` (the runner injects the vault's `WP_NETWORK_OS_INTAKE_SECRET` for it),
+  never by hand. Production keeps `WP_NETWORK_OS_INTAKE_URL` + `WP_NETWORK_OS_INTAKE_SECRET` as before.
 - All three site projects (production): `RESEND_API_KEY` (vault `WP_FORMS_RESEND_API_KEY`), service
   binding `FORMS_MAILER` → `west-peek-forms-mailer`, `FORMS_MAILER_SECRET`, `FORMS_PROBE_SECRET`,
   `FORMS_ALARM_TO` (the alarm addresses; vault `WP_FORMS_ALARM_TO`, never committed), `FORMS_PROBE_CF_TO` (vault `WP_FORMS_PROBE_CF_TO`). The Worker holds

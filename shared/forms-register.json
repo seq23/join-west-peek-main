@@ -56,6 +56,16 @@
     {
       "repo": "join-west-peek-main",
       "site": "community",
+      "file": "sites/community/index.html",
+      "form": "community_join_home",
+      "host": "joinwestpeek.com",
+      "description": "Sign-up form at the top of the community homepage (first name, last name, company, email, city; Scooter, 28 Nov 2026)",
+      "destination": "sheet",
+      "via": "functions/api/lead.js -> west-peek-network-os /api/intake/site-form"
+    },
+    {
+      "repo": "join-west-peek-main",
+      "site": "community",
       "file": "sites/community/update.html",
       "form": "the_update",
       "host": "joinwestpeek.com",
@@ -63,6 +73,45 @@
       "destination": "sheet",
       "via": "functions/api/lead.js -> west-peek-network-os /api/intake/site-form",
       "note": "Replaces the 23 Sep 2026 named_stop row (the_update was on Airtable, unreachable from this repo). The Airtable base and its existing data are untouched — only the live form on joinwestpeek.com changed. Sequoia, 27 Sep 2026."
+    },
+    {
+      "repo": "join-west-peek-main",
+      "site": "community",
+      "file": "sites/community/give-and-take.html",
+      "form": "give_and_take_ask",
+      "host": "joinwestpeek.com",
+      "description": "Give and Take ask box (on /give-and-take and in the homepage Give and Take tile)",
+      "destination": "intake_queue",
+      "via": "functions/api/lead.js -> west-peek-network-os /api/intake/give-take (give_take tab, reviewed in Network OS > Give and Take); email to Scooter; never the contacts tab directly",
+      "reason": "Scooter, 28 Nov 2026: 'A person reviews every ask before it appears anywhere' and 'Answers land in the Network OS review queue'. The ticked newsletter box travels with the record (email confirmed by a 6-digit code).",
+      "named_by": "Scooter",
+      "date": "2026-11-28"
+    },
+    {
+      "repo": "join-west-peek-main",
+      "site": "community",
+      "file": "sites/community/give-and-take.html",
+      "form": "give_and_take_offer",
+      "host": "joinwestpeek.com",
+      "description": "Give and Take \"I can help with this\" offer form on /give-and-take",
+      "destination": "intake_queue",
+      "via": "functions/api/lead.js -> west-peek-network-os /api/intake/give-take (give_take tab, reviewed in Network OS > Give and Take); email to Scooter; never the contacts tab directly",
+      "reason": "Scooter, 28 Nov 2026: 'A person reviews every ask before it appears anywhere' and 'Answers land in the Network OS review queue'. The ticked newsletter box travels with the record (email confirmed by a 6-digit code).",
+      "named_by": "Scooter",
+      "date": "2026-11-28"
+    },
+    {
+      "repo": "join-west-peek-main",
+      "site": "community",
+      "file": "functions/_lib/site-forms.mjs",
+      "form": "site_form",
+      "host": "joinwestpeek.com",
+      "description": "Every form made and published in Network OS > Forms, drawn at joinwestpeek.com/f/<slug> (and /update while an Update form is open) by functions/f/[slug].js",
+      "destination": "intake_queue",
+      "via": "functions/api/lead.js -> west-peek-network-os /api/intake/form-response (form_responses tab + Intake Queue); email to Scooter; never the contacts tab directly",
+      "reason": "Scooter, 28 Nov 2026: 'Answers land in the Network OS review queue, next to the people and introductions already there. Marketing and newsletter consent is a separate unchecked box.'",
+      "named_by": "Scooter",
+      "date": "2026-11-28"
     },
     {
       "repo": "join-west-peek-main",

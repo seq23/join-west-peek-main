@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title><!--FORM:title-->West Peek form<!--/FORM:title--> | West Peek</title>
+  <meta name="robots" content="noindex">
+  <meta name="description" content="A form from West Peek. A person at West Peek reads every answer.">
+  <meta property="og:title" content="A form from West Peek">
+  <meta property="og:description" content="A person at West Peek reads every answer.">
+  <meta property="og:image" content="https://joinwestpeek.com/assets/img/og-west-peek-wordmark.png">
+  <meta property="og:type" content="website">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:image" content="https://joinwestpeek.com/assets/img/og-west-peek-wordmark.png">
+  <link rel="stylesheet" href="/assets/community.css">
+</head>
+<body class="wpc-body">
+<nav class="wpc-nav" aria-label="Main navigation">
+  <div class="wpc-nav__inner">
+    <a class="wpc-nav__logo" href="/" aria-label="West Peek, home"><img src="/assets/img/community-monogram.png" alt=""><span class="wpc-nav__mark">west peek<span class="wpc-dot">.</span></span></a>
+    <button class="wpc-nav__toggle" aria-label="Toggle menu" aria-expanded="false"><span></span><span></span><span></span></button>
+    <div class="wpc-nav__links">
+      <a href="/episodes">Podcast</a>
+      <a href="/update">Update</a>
+      <a href="/pitch">Pitch</a>
+      <a href="/workshops">Workshops</a>
+      <a href="/give-and-take">Give &amp; Take</a>    </div>
+  </div>
+</nav>
+
+<!--
+  The page for every form made in Network OS (Scooter, 28 Nov 2026: "Publishing a form creates its
+  page on joinwestpeek.com, so I don't need to ask anyone to build it."). Served at /f/<slug> (and
+  at /update while an Update form is open) by functions/f/[slug].js and functions/update.js, which
+  read the form from Network OS on each request and put it between the FORM:body markers
+  (functions/_lib/site-forms.mjs renderForm). This file is never a page of its own: noindex, kept out
+  of the sitemap, and /form-page answers 404 from functions/form-page.js.
+-->
+<div class="wpc-main wpc-form wpc-form--made">
+<!--FORM:body-->
+  <section class="wpc-form-page" data-form-state="loading">
+    <h1>Loading the form&hellip;</h1>
+    <p>If nothing appears, reload the page, or email <a href="mailto:os@joinwestpeek.com">os@joinwestpeek.com</a>.</p>
+  </section>
+<!--/FORM:body-->
+</div>
+
+<footer class="wpc-footer">
+  <div class="wpc-footer__links"><a href="/join">Join</a> &middot; <a href="https://www.youtube.com/@scootertaylor" target="_blank" rel="noopener">YouTube</a> &middot; <a href="https://www.instagram.com/westpeek" target="_blank" rel="noopener">Instagram</a> &middot; <a href="https://x.com/WestPeek" target="_blank" rel="noopener">X</a> &middot; <a href="/privacy">Privacy</a></div>
+  <div>Good people should meet good people.</div>
+  <div style="margin-top:.5rem">&copy; West Peek</div>
+</footer>
+<script src="/assets/community.js"></script>
+<script src="/assets/js/forms.js"></script>
+</body>
+</html>

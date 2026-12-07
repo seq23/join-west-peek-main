@@ -11,6 +11,17 @@ import { pathToFileURL } from 'node:url';
 import { resolve } from 'node:path';
 import { signProbe } from '../functions/_lib/lead-delivery.mjs';
 import worker from '../workers/forms-mailer/src/index.js';
+import { readFileSync, readdirSync } from 'node:fs';
+import { fakeD1 } from './lib/fake_d1.mjs';
+import { GIVE_TAKE_OPEN as GT_OPEN } from '../functions/_lib/give-take.mjs';
+import { MIGRATIONS as GT_MIGRATIONS, resetCodeSchemaMemo, resetCodePurgeMemo, issueCode, purgeCodes } from '../functions/_lib/email-code.mjs';
+import { NEWSLETTER_LABEL, renderForm, normalizeForm, sampleForm, pageFor, readAnswers } from '../functions/_lib/site-forms.mjs';
+import * as gtCode from '../functions/api/email-code.js';
+import * as gtBoard from '../functions/api/give-take/board.js';
+import * as memberCount from '../functions/api/member-count.js';
+import * as formRoute from '../functions/f/[slug].js';
+import * as updateRoute from '../functions/update.js';
+import { checkMemberCount } from './live_links.mjs';
 
 const handlerPath = resolve(process.env.LEAD_HANDLER || 'functions/api/lead.js');
 const lead = await import(pathToFileURL(handlerPath).href);
@@ -54,6 +65,7 @@ function world({ cloudflare = 'up', resend = 'up', kv = memKV(), unverified = []
   const sent = { cloudflare: [], resend: [] };
   const verify = [];
   const sheet = [];
+  const nos = { forms: {}, update: null, responses: [], gt: [], board: [], calls: [], down: false, members: 4712 };
   let currentHost = '';
   const workerEnv = {
     FORMS_MAILER_SECRET: 'mailer-secret',
@@ -88,8 +100,42 @@ function world({ cloudflare = 'up', resend = 'up', kv = memKV(), unverified = []
       return Response.json(answer ? answer(currentHost) : TOKENS.forged());
     }
     if (u.startsWith('https://intake.example.test/')) {
-      sheet.push(JSON.parse(init.body));
-      return Response.json({ ok: true, contact_id: 'c1', result: 'created' });
+      const path = new URL(u).pathname;
+      const hdr = (k) => (init.headers || {})[k];
+      if (path === '/api/intake/site-form') {
+        sheet.push(JSON.parse(init.body));
+        return Response.json({ ok: true, contact_id: 'c1', result: 'created' });
+      }
+      // The fake Network OS: the doors functions/_lib/network-os.mjs is written against.
+      nos.calls.push({ path, method: init.method || 'GET', secret: hdr('x-wp-network-os-intake-secret'), submission: hdr('x-wp-network-os-submission-id') });
+      if (nos.down) throw new TypeError('fetch failed');
+      if (hdr('x-wp-network-os-intake-secret') !== 'intake-secret') return Response.json({ ok: false, error_code: 'UNAUTHORIZED' }, { status: 401 });
+      if (path === '/api/intake/forms/current-update') return nos.update ? Response.json({ ok: true, form: nos.update }) : Response.json({ ok: false, error_code: 'NOT_FOUND' }, { status: 404 });
+      if (path.startsWith('/api/intake/forms/')) {
+        const f = nos.forms[decodeURIComponent(path.split('/').pop())];
+        return f ? Response.json({ ok: true, form: f }) : Response.json({ ok: false, error_code: 'NOT_FOUND' }, { status: 404 });
+      }
+      if (path === '/api/intake/form-response') {
+        const body = JSON.parse(init.body);
+        if (nos.forms[body.form_slug]?.status === 'closed') return Response.json({ ok: false, error_code: 'FORM_CLOSED' }, { status: 410 });
+        nos.responses.push(body);
+        return Response.json({ ok: true, response_id: `resp_${nos.responses.length}` });
+      }
+      if (path === '/api/intake/give-take/board') return Response.json({ ok: true, asks: nos.board });
+      if (path === '/api/intake/member-count') return nos.members === 'missing' ? Response.json({ ok: false, error_code: 'NOT_FOUND' }, { status: 404 }) : Response.json({ ok: true, count: nos.members });
+      if (path === '/api/intake/give-take') {
+        const body = JSON.parse(init.body);
+        if (body.kind === 'offer') {
+          const ask = nos.gt.find((r) => r.kind === 'ask' && r.id === body.ask_id && r.status === 'approved');
+          if (!ask) return Response.json({ ok: false, error_code: 'ASK_NOT_FOUND' }, { status: 404 });
+          if (ask.email === body.email) return Response.json({ ok: false, error_code: 'OWN_ASK' }, { status: 409 });
+          if (nos.gt.some((r) => r.kind === 'offer' && r.ask_id === body.ask_id && r.email === body.email)) return Response.json({ ok: false, error_code: 'ALREADY_OFFERED' }, { status: 409 });
+        }
+        const id = `gt${String(nos.gt.length + 1).padStart(6, '0')}`;
+        nos.gt.push({ ...body, id, status: 'waiting' });
+        return Response.json({ ok: true, id });
+      }
+      return Response.json({ ok: false, error_code: 'NOT_FOUND' }, { status: 404 });
     }
     throw new Error(`unexpected fetch ${u}`);
   };
@@ -107,7 +153,7 @@ function world({ cloudflare = 'up', resend = 'up', kv = memKV(), unverified = []
     WP_NETWORK_OS_INTAKE_SECRET: 'intake-secret',
     ...pages
   };
-  return { sent, workerEnv, pagesEnv, fetchStub: (u, i) => fetchStub(u, i), kv, verify, sheet, setHost: (h) => { currentHost = h; } };
+  return { sent, workerEnv, pagesEnv, fetchStub: (u, i) => fetchStub(u, i), kv, verify, sheet, nos, setHost: (h) => { currentHost = h; } };
 }
 
 /**
@@ -526,6 +572,437 @@ try {
     const gAt = gOrder.map((l) => (gm.text || '').indexOf(l));
     check('get in touch: title, service and event dates in his order', gAt.every((i, n) => i >= 0 && (n === 0 || i > gAt[n - 1])), JSON.stringify(gAt) + (gm.text || ''));
     check('get in touch: no raw field names in his email', !/first_name|last_name|job_title|event_start|event_end/.test(`${gm.text}${gm.html}`));
+  }
+  // ======================================================================================
+  // Give and Take, the 6-digit email code, and forms made in Network OS (Scooter, 28 Nov 2026).
+  // Network OS is the store and the review queue: functions/_lib/network-os.mjs, faked in world().
+  // ======================================================================================
+  const testKeys = { TURNSTILE_SITE_KEY: '1x00000000000000000000AA', TURNSTILE_SECRET_KEY: '1x0000000000000000000000000000000AA' };
+  const store = (extra = {}) => ({ GIVE_TAKE_DB: fakeD1(), GIVE_TAKE_SIGNING_KEY: 'k'.repeat(43), ...extra });
+  const allMail = (x) => [...x.sent.cloudflare, ...x.sent.resend];
+  // A fresh code for this address, the way /api/email-code makes one (earlier codes for it retired).
+  const codeFor = async (env, email) => {
+    await env.GIVE_TAKE_DB.prepare('DELETE FROM gt_email_code WHERE email = ?').bind(email).run().catch(() => {});
+    return (await issueCode(env, email, '198.51.100.9')).code;
+  };
+  const codeReq = async (w, email, { host = 'joinwestpeek.com', origin, env, purpose = 'give_take', ip = '198.51.100.7', token = 'pass' } = {}) => {
+    const real = globalThis.fetch;
+    globalThis.fetch = w.fetchStub;
+    w.setHost(host);
+    try {
+      const body = { email, purpose, ...(token === null ? {} : { 'cf-turnstile-response': token }) };
+      const r = await gtCode.onRequestPost({ request: new Request(`https://${host}/api/email-code`, { method: 'POST', headers: { origin: origin || `https://${host}`, 'content-type': 'application/json', 'cf-connecting-ip': ip }, body: JSON.stringify(body) }), env: env || w.pagesEnv });
+      return { status: r.status, body: await r.json() };
+    } finally { globalThis.fetch = real; }
+  };
+
+  // ---- the email code
+  {
+    resetCodeSchemaMemo();
+    const C = store({ GIVE_TAKE_TEST_OPEN: true });
+    const cw = world({ pages: C });
+    const r1 = await codeReq(cw, 'coder@example.test');
+    const c1 = (/Your code is (\d{6})/.exec(String(cw.sent.resend.at(-1)?.text || '')) || [])[1];
+    check('email code: a 6-digit code is emailed to the address typed, and only there', r1.status === 200 && /^\d{6}$/.test(c1 || '') && cw.sent.resend.every((m) => m.to[0] === 'coder@example.test') && !r1.body.test_code, JSON.stringify(r1.body));
+    const kept = await C.GIVE_TAKE_DB.prepare('SELECT code_hash FROM gt_email_code').first();
+    check('email code: only a hash is stored', kept && !String(kept.code_hash).includes(c1));
+    // The bot check (review, 28 Nov 2026): a script must not make us email codes to strangers or use
+    // up the daily cap. Every refusal here is before anything is counted, stored or sent.
+    {
+      const B = store({ GIVE_TAKE_TEST_OPEN: true });
+      const bw = world({ pages: B });
+      const noTok = await codeReq(bw, 'bot1@example.test', { purpose: 'form', token: null });
+      const forged = await codeReq(bw, 'bot2@example.test', { purpose: 'form', token: 'forged' });
+      const spent = await codeReq(bw, 'bot3@example.test', { purpose: 'form', token: 'spent' });
+      const other = await codeReq(bw, 'bot4@example.test', { purpose: 'form', token: 'other-site' });
+      const rows = await B.GIVE_TAKE_DB.prepare('SELECT COUNT(*) AS n FROM gt_email_code').first().catch(() => ({ n: 0 }));
+      check('email code: no token, a forged, spent or other-site token is refused 400, nothing stored or emailed', [noTok, forged, spent, other].every((x) => x.status === 400 && x.body.error === 'bot_check_failed') && Number(rows?.n || 0) === 0 && allMail(bw).length === 0, JSON.stringify([noTok.body, forged.body, spent.body, other.body, rows]));
+      const sd = world({ siteverify: 'down', pages: B });
+      const sdr = await codeReq(sd, 'bot5@example.test', { purpose: 'form' });
+      check('email code: siteverify unreachable is refused 503, never a code sent unchecked', sdr.status === 503 && sdr.body.error === 'bot_check_unavailable' && allMail(sd).length === 0, JSON.stringify(sdr.body));
+      const nk = world({ pages: { ...B, TURNSTILE_SITE_KEY: '', TURNSTILE_SECRET_KEY: '' } });
+      const nkr = await codeReq(nk, 'bot6@example.test', { purpose: 'form' });
+      check('email code: no bot-check keys is refused 503, nothing sent', nkr.status === 503 && nkr.body.error === 'bot_check_not_configured' && allMail(nk).length === 0, JSON.stringify(nkr.body));
+      const real = await codeReq(world({ pages: { ...B, TURNSTILE_SECRET_KEY: '1x0000000000000000000000000000000AA', TURNSTILE_SITE_KEY: '1x00000000000000000000AA' } }), 'bot7@example.test', { purpose: 'form', token: 'test-key' });
+      check("email code: Cloudflare's always-pass test key is no pass on the live site", real.status === 503 && real.body.error === 'bot_check_not_configured', JSON.stringify(real.body));
+    }
+    check('email code: a cross-site request is refused', (await codeReq(cw, 'coder@example.test', { origin: 'https://evil.example' })).status === 403);
+    const bad = await codeReq(cw, 'a@example.test, b@example.test');
+    check('email code: a list or a bad address is refused', bad.status === 400 && bad.body.error === 'invalid_email');
+    check('email code: an unknown purpose is refused', (await codeReq(cw, 'coder@example.test', { purpose: 'x' })).status === 400);
+    await codeReq(cw, 'flood@example.test'); await codeReq(cw, 'flood@example.test'); await codeReq(cw, 'flood@example.test');
+    const fourth = await codeReq(cw, 'flood@example.test');
+    check('email code: at most 3 codes an hour per address (nobody floods an inbox through us)', fourth.status === 429 && fourth.body.error === 'code_rate_limited', JSON.stringify(fourth.body));
+    const onPreview = await codeReq(cw, 'preview@example.test', { host: 'work-x.west-peek-community.pages.dev', env: { ...cw.pagesEnv, ...testKeys, GIVE_TAKE_PREVIEW_LINKS: 'on' } });
+    const onAlias = await codeReq(cw, 'alias@example.test', { host: 'west-peek-community.pages.dev', env: { ...cw.pagesEnv, ...testKeys, GIVE_TAKE_PREVIEW_LINKS: 'on' } });
+    const noFlag = await codeReq(cw, 'noflag@example.test', { host: 'work-x.west-peek-community.pages.dev', env: { ...cw.pagesEnv, ...testKeys } });
+    check('email code: only a flagged branch preview returns the code to the browser (first-run), never the live site', /^\d{6}$/.test(onPreview.body.test_code || '') && onAlias.status === 200 && !onAlias.body.test_code && noFlag.status === 200 && !noFlag.body.test_code, JSON.stringify([onPreview.body, onAlias.body, noFlag.body]));
+    const mailDown = world({ resend: 'down', pages: C });
+    const md = await codeReq(mailDown, 'nomail@example.test');
+    check('email code: a code that could not be emailed is refused and not kept', md.status === 503 && !(await C.GIVE_TAKE_DB.prepare("SELECT id FROM gt_email_code WHERE email = 'nomail@example.test'").first()));
+    const nostore = await codeReq(world(), 'x@example.test', { purpose: 'form' });
+    check('email code: no code store means refused 503, never a code that cannot be checked', nostore.status === 503 && nostore.body.error === 'code_unavailable');
+    const shutEnv = store();
+    const shut = await codeReq(world({ pages: shutEnv }), 'x@example.test');
+    const formCode = await codeReq(world({ pages: shutEnv }), 'x@example.test', { purpose: 'form' });
+    const t = await shutEnv.GIVE_TAKE_DB.prepare("SELECT COUNT(*) AS n FROM gt_email_code WHERE email = 'x@example.test'").first();
+    check('email code: while Give and Take is closed no Give and Take code is sent; a form newsletter code still is', shut.status === 410 && formCode.status === 200 && Number(t.n) === 1, JSON.stringify([shut.body, formCode.body, t]));
+    resetCodePurgeMemo();
+    const purged = await purgeCodes(C.GIVE_TAKE_DB, Date.now() + 25 * 3600 * 1000);
+    check('email code: codes are deleted after a day', purged > 0 && !(await C.GIVE_TAKE_DB.prepare('SELECT id FROM gt_email_code').first()));
+  }
+
+  // ---- Give and Take, open (GIVE_TAKE_TEST_OPEN, the test-only boolean; the shipped switch is proven closed below)
+  {
+    resetCodeSchemaMemo();
+    const GT = store({ GIVE_TAKE_TEST_OPEN: true });
+    const w = world({ pages: GT });
+    const gtMails = () => allMail(w).filter((m) => /^(TEST: )?Give and Take/.test(m.subject));
+    const ask = { lead_type: 'give_and_take_ask', site: 'community', name: 'Asker Person', email: 'asker@example.test', ask: 'Looking for a warm intro to a food-safety consultant.', help_kind: 'Introduction' };
+    const none = await submit(w, { body: ask });
+    const wrong = await submit(w, { body: { ...ask, email_code: '000000' } });
+    check('give and take: an ask with no code or a wrong code is refused, nothing kept in Network OS or emailed', none.status === 400 && none.body.error === 'code_missing' && ['code_not_sent', 'code_wrong'].includes(wrong.body.error) && w.nos.gt.length === 0 && gtMails().length === 0, JSON.stringify([none.body, wrong.body]));
+    const code = await codeFor(GT, 'asker@example.test');
+    const a = await submit(w, { body: { ...ask, email_code: code } });
+    const kept = w.nos.gt[0] || {};
+    check('give and take: the ask is kept in Network OS as waiting, with the confirmed time', a.status === 200 && a.body.give_take === 'saved' && a.body.kept === 'network_os' && kept.kind === 'ask' && kept.words === ask.ask && kept.help_kind === 'Introduction' && /^\d{4}-/.test(kept.email_confirmed_at) && kept.newsletter === 'no', JSON.stringify([a.body, kept]));
+    const call = w.nos.calls.find((c) => c.path === '/api/intake/give-take');
+    check('give and take: the door is called with the shared secret and one submission id', call?.secret === 'intake-secret' && call?.submission === kept.submission_id && /^sub_/.test(kept.submission_id || ''));
+    check('give and take: an ask never reaches the contacts tab', w.sheet.length === 0 && a.body.sheet === 'not_applicable');
+    const mailText = String(gtMails()[0]?.text || '');
+    check('give and take: Scooter is told it waits in Network OS, with no action links', /Review it in Network OS/.test(mailText) && !/\/api\/give-take\/review|\?t=/.test(mailText) && /The newsletter box was not ticked\./.test(mailText) && !/added to the network list/.test(mailText), mailText.slice(0, 400));
+    check('give and take: the browser gets no review links and no name back', !a.body.review && !JSON.stringify(a.body).includes('Asker'));
+    const again = await submit(w, { body: { ...ask, ask: 'Second try with the same code.', email_code: code } });
+    check('give and take: a code works once', again.status === 400 && again.body.error === 'code_not_sent' && w.nos.gt.length === 1, JSON.stringify(again.body));
+    const nc = await codeFor(GT, 'news@example.test');
+    const nr = await submit(w, { body: { ...ask, email: 'news@example.test', newsletter: 'yes', email_code: nc } });
+    check('give and take newsletter: ticked, the consent travels with the record to review; nothing is written to contacts directly', nr.status === 200 && w.nos.gt.at(-1).newsletter === 'yes' && w.sheet.length === 0, JSON.stringify(nr.body));
+    check("give and take newsletter: Scooter's email says the box was ticked", /\(email confirmed by code\)\. They join the network list only when you add them in Network OS\./.test(String(gtMails().at(-1)?.text || '')));
+
+    // Network OS down / not configured: refused, nothing emailed, and the code is NOT spent (the visitor retries).
+    const dc = await codeFor(GT, 'down@example.test');
+    w.nos.down = true;
+    const down = await submit(w, { body: { ...ask, email: 'down@example.test', email_code: dc } });
+    w.nos.down = false;
+    const retry = await submit(w, { body: { ...ask, email: 'down@example.test', email_code: dc } });
+    check('give and take: Network OS down means refused 503, nothing emailed, and the same code works on retry', down.status === 503 && down.body.error === 'give_take_unavailable' && retry.status === 200, JSON.stringify([down.body, retry.body]));
+    const unc = world({ pages: { ...GT, WP_NETWORK_OS_INTAKE_URL: '' } });
+    const ucode = await codeFor(GT, 'unc@example.test');
+    const u = await submit(unc, { body: { ...ask, email: 'unc@example.test', email_code: ucode } });
+    check('give and take: no Network OS configured means refused 503, nothing emailed', u.status === 503 && allMail(unc).length === 0);
+
+    // Offers.
+    w.nos.gt[0].status = 'approved';
+    const approvedId = w.nos.gt[0].id;
+    const offer = { lead_type: 'give_and_take_offer', site: 'community', ask_id: approvedId, name: 'Giver Person', email: 'giver@example.test', offer: 'I know two consultants and can introduce you.', help_kind: 'Introduction', share_consent: 'yes' };
+    const noConsent = await submit(w, { body: { ...offer, share_consent: '' } });
+    check("give and take: an offer without the giver's consent is refused", noConsent.status === 400 && noConsent.body.error === 'missing_consent');
+    const badKind = await submit(w, { body: { ...offer, help_kind: 'Money' } });
+    check('give and take: an unknown kind of help is refused, not guessed', badKind.status === 400 && badKind.body.error === 'invalid_help_kind');
+    const waiting = await submit(w, { body: { ...offer, ask_id: w.nos.gt[1].id, email_code: await codeFor(GT, 'giver@example.test') } });
+    check('give and take: an ask that is not approved takes no offer (Network OS says so)', waiting.status === 404 && waiting.body.error === 'ask_not_found', JSON.stringify(waiting.body));
+    const own = await submit(w, { body: { ...offer, email: 'asker@example.test', email_code: await codeFor(GT, 'asker@example.test') } });
+    check('give and take: nobody offers on their own ask', own.status === 409 && own.body.error === 'own_ask', JSON.stringify(own.body));
+    const o = await submit(w, { body: { ...offer, email_code: await codeFor(GT, 'giver@example.test') } });
+    const orow = w.nos.gt.at(-1);
+    check('give and take: an offer is kept in Network OS with the consent time, never on the contacts tab', o.status === 200 && orow.kind === 'offer' && orow.ask_id === approvedId && /^\d{4}-/.test(orow.share_consent_at) && w.sheet.length === 0, JSON.stringify(orow));
+    check('give and take: the offer email says intros are by hand', /by hand/.test(String(gtMails().at(-1)?.text || '')));
+    const twice = await submit(w, { body: { ...offer, offer: 'Again', email_code: await codeFor(GT, 'giver@example.test') } });
+    check('give and take: one offer per giver per ask', twice.status === 409 && twice.body.error === 'already_offered');
+
+    // Email down on both channels: the ask is already kept in Network OS, so the visitor is not told to resend, and the alarm fires.
+    const both = world({ cloudflare: 'down', resend: 'down', pages: GT });
+    const bc = await codeFor(GT, 'both@example.test');
+    const br = await submit(both, { body: { ...ask, email: 'both@example.test', email_code: bc } });
+    check('give and take: both mail channels down, the ask is still kept in Network OS and the visitor is not asked to send twice', br.status === 200 && br.body.kept === 'network_os' && both.nos.gt.length === 1, JSON.stringify(br.body));
+
+    // The board: four fields only, whatever Network OS sends.
+    const bw = world({ pages: GT });
+    bw.nos.board = [
+      { id: 'gt000001', ask: 'Need a pitch deck review.', help: 'Feedback', approved: '2026-11-28', name: 'Leak Name', email: 'leak@example.test', row_number: 7 },
+      { id: 'bad id!', ask: 'Bad id row' },
+      { id: 'gt000002', ask: '' }
+    ];
+    const boardRead = async (wd) => { const real = globalThis.fetch; globalThis.fetch = wd.fetchStub; try { const r = await gtBoard.onRequestGet({ request: new Request('https://joinwestpeek.com/api/give-take/board'), env: wd.pagesEnv }); return { status: r.status, text: await r.text() }; } finally { globalThis.fetch = real; } };
+    const br1 = await boardRead(bw);
+    const asks = JSON.parse(br1.text).asks;
+    check('give and take board: only id, ask, help and approved day reach the page; never a name or email', br1.status === 200 && asks.length === 1 && Object.keys(asks[0]).sort().join() === 'approved,ask,help,id' && !/Leak|leak@|row_number/.test(br1.text), br1.text);
+    bw.nos.down = true;
+    const br2 = await boardRead(bw);
+    check('give and take board: Network OS down answers 503 with no asks (the page says so)', br2.status === 503 && JSON.parse(br2.text).asks.length === 0);
+    const v = await submit(world({ pages: GT }), { host: 'westpeek.ventures', body: { ...ask, email_code: '123456' } });
+    check('give and take: only joinwestpeek.com takes an ask', v.status === 404);
+    const missing = await submit(w, { body: { ...ask, ask: '' } });
+    check('give and take: an empty ask is refused', missing.status === 400 && missing.body.error === 'missing_ask');
+    // Five wrong tries lock the code; an old code is refused.
+    const lc = await codeFor(GT, 'lock@example.test');
+    let lastErr = '';
+    for (let i = 0; i < 5; i += 1) lastErr = (await submit(w, { body: { ...ask, email: 'lock@example.test', email_code: lc === '111111' ? '222222' : '111111' } })).body.error;
+    const afterLock = await submit(w, { body: { ...ask, email: 'lock@example.test', email_code: lc } });
+    check('give and take code: five wrong tries lock the code, even the right one after', lastErr === 'code_locked' && afterLock.body.error === 'code_locked', `${lastErr} ${afterLock.body.error}`);
+    const ec = await codeFor(GT, 'late@example.test');
+    await GT.GIVE_TAKE_DB.prepare("UPDATE gt_email_code SET expires_at = ? WHERE email = 'late@example.test'").bind(Date.now() - 1000).run();
+    check('give and take code: a code older than 15 minutes is refused', (await submit(w, { body: { ...ask, email: 'late@example.test', email_code: ec } })).body.error === 'code_expired');
+  }
+
+  // ---- migrations mirror (the code store's schema, additive only)
+  {
+    const fileSql = readdirSync('migrations/give-take').sort().map((f) => readFileSync(`migrations/give-take/${f}`, 'utf8').split('\n').filter((l) => !l.startsWith('--')).join('\n')).join('\n');
+    const norm = (x) => x.replace(/\s+/g, ' ').replace(/;\s*/g, ';').trim();
+    check('email code store: migrations/ and MIGRATIONS match', norm(fileSql) === norm(GT_MIGRATIONS.flatMap((m) => m.sql).map((q) => `${q};`).join('\n')), norm(fileSql).slice(0, 120));
+  }
+
+  // ---- Give and Take CLOSED (the shipped switch; Scooter, 28 Nov 2026: "Give and Take stays on
+  // "Opening soon" until ... Then I'll tell you to open it."). Refused 410 before anything is
+  // checked, counted, sent or kept; a Pages variable (always a string) cannot open it.
+  {
+    check('give and take: the shipped switch is closed', GT_OPEN === false);
+    const ask = { lead_type: 'give_and_take_ask', site: 'community', name: 'Asker Person', email: 'asker@example.test', ask: 'Closed check.' };
+    for (const [label, flag] of [['the shipped switch', undefined], ['a Pages variable "true"', 'true'], ['a Pages variable "on"', 'on']]) {
+      const shut = world({ pages: store(flag === undefined ? {} : { GIVE_TAKE_TEST_OPEN: flag }) });
+      const ca = await submit(shut, { body: ask });
+      const co = await submit(shut, { body: { lead_type: 'give_and_take_offer', site: 'community', ask_id: 'gt000001', name: 'Giver Person', email: 'giver@example.test', offer: 'I can help.', share_consent: 'yes' } });
+      check(`give and take closed (${label}): an ask and an offer are refused, nothing emailed, listed or sent to Network OS`,
+        ca.status === 410 && ca.body.error === 'give_take_closed' && co.status === 410 && allMail(shut).length === 0 && shut.sheet.length === 0 && shut.nos.calls.length === 0,
+        JSON.stringify({ ca: ca.body, co: co.body, calls: shut.nos.calls.length }));
+    }
+    const shut = world();
+    const j = await submit(shut, { body: { lead_type: 'community_join', site: 'community', name: 'Join Person', email: 'join@example.test' } });
+    check('give and take closed: other community forms still deliver to contacts as before', j.status === 200 && j.body.ok === true && shut.sheet.length === 1, JSON.stringify(j.body));
+  }
+
+  // ---- forms made in Network OS
+  {
+    const FORM = {
+      slug: 'founder-check-in', status: 'open', kind: 'standard', updated_at: '2026-11-28T12:00:00Z', title: 'Founder check-in', intro: 'Two minutes.',
+      questions: [
+        { id: 'company', type: 'short', label: 'Company', required: true },
+        { id: 'stage', type: 'choice', label: 'Stage', required: true, options: ['Idea', 'Revenue'] },
+        { id: 'needs', type: 'checkboxes', label: 'What would help?', required: false, options: ['Intros', 'Feedback', 'Events'] },
+        { id: 'work_email', type: 'email', label: 'Work email', required: false },
+        { id: 'note', type: 'long', label: 'Anything else?', required: false }
+      ]
+    };
+    // The record is read strictly: anything this site cannot draw is refused whole.
+    const bads = [
+      ['an unknown question type', { ...FORM, questions: [{ id: 'x', type: 'file', label: 'X' }] }],
+      ['a reserved id', { ...FORM, questions: [{ id: 'email', type: 'short', label: 'X' }] }],
+      ['two questions with one id', { ...FORM, questions: [{ id: 'a', type: 'short', label: 'A' }, { id: 'a', type: 'short', label: 'B' }] }],
+      ['a choice with no options', { ...FORM, questions: [{ id: 'a', type: 'choice', label: 'A', options: [] }] }],
+      ['no questions', { ...FORM, questions: [] }],
+      ['a bad slug', { ...FORM, slug: '../admin' }],
+      ['an unknown status', { ...FORM, status: 'draft' }]
+    ];
+    for (const [label, f] of bads) check(`forms: a record with ${label} is refused, not guessed`, Boolean(normalizeForm(f).error), JSON.stringify(normalizeForm(f)));
+    const nf = normalizeForm(FORM).form;
+    const html = renderForm(nf);
+    const box = html.match(/<input[^>]*name="newsletter"[^>]*>/g) || [];
+    check('forms: every form carries ONE newsletter box, unticked, optional, in his words', box.length === 1 && !/\bchecked\b|\brequired\b/.test(box[0]) && html.includes(NEWSLETTER_LABEL) && html.split(NEWSLETTER_LABEL).length === 2, box.join(' '));
+    check('forms: the drawn form posts to /api/lead with the bot check, its slug and the OS-inbox fallback', /data-westpeek-form data-bot-check="turnstile" action="\/api\/lead"/.test(html) && /name="lead_type" value="site_form"/.test(html) && /name="form_slug" value="founder-check-in"/.test(html) && /data-fallback-email="os@joinwestpeek.com"/.test(html));
+    check('forms: each question type is drawn (text, choice radios, checkboxes, email, long)', /name="q_company"[^>]*required/.test(html) && (html.match(/type="radio" [^>]*name="q_stage"/g) || []).length === 2 && (html.match(/type="checkbox" [^>]*name="q_needs"/g) || []).length === 3 && /name="q_work_email" type="email"/.test(html) && /<textarea[^>]*name="q_note"/.test(html));
+    const evil = renderForm(normalizeForm({ ...FORM, title: '<script>alert(1)</script>', questions: [{ id: 'a', type: 'choice', label: '<img src=x onerror=1>', options: ['"><b>x'] }] }).form);
+    check('forms: titles, labels and options are escaped', !/<script>|<img src=x|"><b>/.test(evil));
+    const closedHtml = renderForm({ ...nf, status: 'closed' });
+    check('forms: a closed form draws no fields and says it is closed', !/<form|name="email"/.test(closedHtml) && /This form is closed/.test(closedHtml));
+    const sample = renderForm(sampleForm(), { sample: true });
+    check('forms: the preview sample is labelled and its button cannot send', /Preview only: a sample form/.test(sample) && /<button type="submit"[^>]*disabled/.test(sample));
+    const ra = readAnswers(nf, { q_company: 'Acme', q_stage: 'Idea', q_needs: ['Intros', 'Events'], q_extra: 'forged', q_note: '' });
+    check('forms: answers come back in the form order, checkboxes as a list, unknown fields dropped', !ra.error && ra.answers.map((x) => x.id).join() === 'company,stage,needs,work_email,note' && ra.answers[2].value.join() === 'Intros,Events' && !JSON.stringify(ra).includes('forged'), JSON.stringify(ra));
+
+    const fw = world();
+    fw.nos.forms[FORM.slug] = FORM;
+    const body = { lead_type: 'site_form', site: 'community', form_slug: FORM.slug, form_updated_at: FORM.updated_at, name: 'Form Person', email: 'former@example.test', q_company: 'Acme', q_stage: 'Revenue', q_needs: ['Intros', 'Feedback'], q_note: 'Hello' };
+    const ok = await submit(fw, { body });
+    const resp = fw.nos.responses[0] || {};
+    check('forms: an answer set is kept in Network OS (form_responses + review queue) with every question, in order', ok.status === 200 && ok.body.form === 'saved' && ok.body.kept === 'network_os' && resp.form_slug === FORM.slug && resp.answers?.length === 5 && resp.answers[0].label === 'Company' && resp.answers[2].value.join() === 'Intros,Feedback' && resp.newsletter === 'no' && resp.email === 'former@example.test', JSON.stringify([ok.body, resp]));
+    check('forms: answers never write the contacts tab directly (review first)', fw.sheet.length === 0 && ok.body.sheet === 'not_applicable');
+    const fm = allMail(fw).find((m) => /Form answers: Founder check-in/.test(m.subject));
+    check("forms: Scooter's email lists each question and answer, and says they are in the review queue", Boolean(fm) && /Company\n  Acme/.test(fm.text) && /What would help\?\n  Intros, Feedback/.test(fm.text) && /review queue/.test(fm.text) && /Email: former@example\.test/.test(fm.text), fm ? fm.text.slice(0, 300) : 'no mail');
+    const forged = await submit(fw, { body: { ...body, q_stage: 'Unicorn' } });
+    const miss = await submit(fw, { body: { ...body, q_company: '' } });
+    check('forms: a choice not on the list, or a missing required answer, is refused and nothing kept', forged.status === 400 && forged.body.error === 'invalid_answer' && forged.body.question === 'stage' && miss.status === 400 && miss.body.error === 'missing_answer' && fw.nos.responses.length === 1, JSON.stringify([forged.body, miss.body]));
+    const nf404 = await submit(fw, { body: { ...body, form_slug: 'no-such-form' } });
+    check('forms: an unpublished form is refused 404', nf404.status === 404 && nf404.body.error === 'form_not_found');
+    const smp = await submit(fw, { body: { ...body, form_slug: 'preview-sample' } });
+    check('forms: the preview sample never sends', smp.status === 400 && smp.body.error === 'sample_form' && fw.nos.responses.length === 1);
+    fw.nos.forms[FORM.slug] = { ...FORM, status: 'closed' };
+    const mailsBefore = allMail(fw).length;
+    const postsBefore = fw.nos.calls.filter((c) => c.path === '/api/intake/form-response').length;
+    const cl = await submit(fw, { body });
+    check('forms: a closed form takes nothing in (410), and its earlier answers stay', cl.status === 410 && cl.body.error === 'form_closed' && fw.nos.responses.length === 1 && allMail(fw).length === mailsBefore);
+    check('forms: this site refuses a closed form itself, before posting anything to Network OS', fw.nos.calls.filter((c) => c.path === '/api/intake/form-response').length === postsBefore);
+    fw.nos.forms[FORM.slug] = FORM;
+    fw.nos.down = true;
+    const dn = await submit(fw, { body });
+    fw.nos.down = false;
+    check('forms: Network OS down means refused 503 in plain words, nothing emailed', dn.status === 503 && dn.body.error === 'forms_unavailable' && allMail(fw).length === mailsBefore);
+    const vent = await submit(fw, { host: 'westpeek.ventures', body });
+    check('forms: only joinwestpeek.com serves Network OS forms', vent.status === 404);
+    // The newsletter box: unticked needs no code; ticked needs the code, and the consent travels with the answers.
+    const CS = store();
+    const nw = world({ pages: CS });
+    nw.nos.forms[FORM.slug] = FORM;
+    const tickedNoCode = await submit(nw, { body: { ...body, newsletter: 'yes' } });
+    check('forms newsletter: ticked without the email code is refused, nothing kept', tickedNoCode.status === 400 && tickedNoCode.body.error === 'code_missing' && nw.nos.responses.length === 0);
+    const fc = await codeFor(CS, 'former@example.test');
+    const ticked = await submit(nw, { body: { ...body, newsletter: 'yes', email_code: fc } });
+    check('forms newsletter: ticked with the code, the consent and the confirmed time travel with the answers', ticked.status === 200 && nw.nos.responses[0]?.newsletter === 'yes' && /^\d{4}-/.test(nw.nos.responses[0]?.email_confirmed_at || ''), JSON.stringify(ticked.body));
+    const again = await submit(nw, { body: { ...body, newsletter: 'yes', email_code: fc } });
+    check('forms newsletter: a code works once (the same code again is refused, nothing kept)', again.status === 400 && again.body.error === 'code_not_sent' && nw.nos.responses.length === 1, JSON.stringify(again.body));
+    // Two submissions racing with one code: only one is kept (the code is claimed before the write).
+    const rc = await codeFor(CS, 'race@example.test');
+    const [r1, r2] = await Promise.all([1, 2].map(() => submit(nw, { body: { ...body, email: 'race@example.test', newsletter: 'yes', email_code: rc } })));
+    check('forms newsletter: two submissions racing with one code keep only one', [r1.status, r2.status].sort().join() === '200,400' && nw.nos.responses.filter((x) => x.email === 'race@example.test').length === 1, JSON.stringify([r1.status, r1.body.error, r2.status, r2.body.error]));
+    // Network OS down: the claimed code is released, so the person's retry with the same code works.
+    const oc = await codeFor(CS, 'outage@example.test');
+    nw.nos.down = true;
+    const od = await submit(nw, { body: { ...body, email: 'outage@example.test', newsletter: 'yes', email_code: oc } });
+    nw.nos.down = false;
+    const or2 = await submit(nw, { body: { ...body, email: 'outage@example.test', newsletter: 'yes', email_code: oc } });
+    check('forms newsletter: a Network OS outage never burns the code (refused 503, then the same code works)', od.status === 503 && or2.status === 200 && nw.nos.responses.filter((x) => x.email === 'outage@example.test').length === 1, JSON.stringify([od.status, or2.status, or2.body.error]));
+    const noStore = world();
+    noStore.nos.forms[FORM.slug] = FORM;
+    const unticked = await submit(noStore, { body: { ...body } });
+    check('forms newsletter: unticked, no code is asked for and no code store is needed', unticked.status === 200 && noStore.nos.responses.length === 1, JSON.stringify(unticked.body));
+    // Multipart, the way the browser sends it: two ticked boxes arrive as two values of one name.
+    {
+      const real = globalThis.fetch;
+      globalThis.fetch = fw.fetchStub;
+      fw.setHost('joinwestpeek.com');
+      try {
+        const fd = new FormData();
+        for (const [k, val] of Object.entries({ ...body, q_needs: undefined, 'cf-turnstile-response': 'pass' })) if (val !== undefined) fd.append(k, val);
+        fd.append('q_needs', 'Intros'); fd.append('q_needs', 'Events');
+        const res = await lead.onRequestPost({ request: new Request('https://joinwestpeek.com/api/lead', { method: 'POST', headers: { origin: 'https://joinwestpeek.com', 'cf-connecting-ip': '203.0.113.201' }, body: fd }), env: fw.pagesEnv, waitUntil: () => {} });
+        check('forms: two ticked boxes sent as a browser form both arrive', res.status === 200 && fw.nos.responses.at(-1).answers[2].value.join() === 'Intros,Events', JSON.stringify(fw.nos.responses.at(-1)?.answers?.[2]));
+      } finally { globalThis.fetch = real; }
+    }
+
+    // The page: /f/<slug> and /update, drawn into the built shell.
+    const shell = readFileSync('dist/community/form-page.html', 'utf8');
+    const assets = { fetch: async (u) => { const p = new URL(typeof u === 'string' ? u : u.url).pathname.replace(/\.html$/, ''); if (p === '/form-page') return new Response(shell, { headers: { 'content-type': 'text/html' } }); if (p === '/update') return new Response('<html>BUILT UPDATE PAGE</html>', { headers: { 'content-type': 'text/html' } }); return new Response('nf', { status: 404 }); } };
+    const page = async (wd, path, host = 'joinwestpeek.com', route = formRoute) => {
+      const real = globalThis.fetch; globalThis.fetch = wd.fetchStub;
+      try { const r = await route.onRequestGet({ request: new Request(`https://${host}${path}`), env: { ...wd.pagesEnv, ASSETS: assets }, params: { slug: path.split('/').pop() } }); return { status: r.status, text: await r.text(), robots: r.headers.get('x-robots-tag') }; } finally { globalThis.fetch = real; }
+    };
+    const pg = await page(fw, '/f/founder-check-in');
+    check('forms page: a published form is drawn in the community page (nav, footer privacy link, GA4), noindex', pg.status === 200 && /<title>Founder check-in \| West Peek<\/title>/.test(pg.text) && /name="q_company"/.test(pg.text) && /href="\/privacy"/.test(pg.text) && /googletagmanager\.com\/gtag\/js\?id=G-X0CDKY3DXT/.test(pg.text) && pg.robots === 'noindex' && !/Loading the form/.test(pg.text), pg.text.slice(0, 200));
+    fw.nos.forms[FORM.slug] = { ...FORM, status: 'closed' };
+    const pc = await page(fw, '/f/founder-check-in');
+    check('forms page: a closed form says so and draws no fields', pc.status === 200 && /This form is closed/.test(pc.text) && !/name="q_company"/.test(pc.text));
+    fw.nos.forms[FORM.slug] = FORM;
+    const p404 = await page(fw, '/f/nothing-here');
+    check('forms page: an unknown form is a 404 in plain words', p404.status === 404 && /We can't find that form/.test(p404.text));
+    fw.nos.down = true;
+    const pdn = await page(fw, '/f/founder-check-in');
+    fw.nos.down = false;
+    check('forms page: Network OS down is a 503 that says what to do', pdn.status === 503 && /can't load right now/.test(pdn.text) && /os@joinwestpeek\.com/.test(pdn.text));
+    const psPrev = await page(fw, '/f/preview-sample', 'work-x.west-peek-community.pages.dev');
+    const psProd = await page(fw, '/f/preview-sample');
+    check('forms page: the labelled sample shows on a preview only, never on joinwestpeek.com', psPrev.status === 200 && /Preview only: a sample form/.test(psPrev.text) && psProd.status === 404);
+    const upNone = await page(fw, '/update', 'joinwestpeek.com', updateRoute);
+    fw.nos.update = { ...FORM, slug: 'update-q1-2027', kind: 'update', title: 'The Update, Q1 2027' };
+    const upOpen = await page(fw, '/update', 'joinwestpeek.com', updateRoute);
+    check('forms page: /update serves the open Update form made in Network OS, else the built page as before', /BUILT UPDATE PAGE/.test(upNone.text) && upOpen.status === 200 && /The Update, Q1 2027/.test(upOpen.text) && /name="form_slug" value="update-q1-2027"/.test(upOpen.text), upOpen.text.slice(0, 200));
+    const nosBefore = fw.nos.calls.length;
+    const upVent = await page(fw, '/update', 'westpeek.ventures', updateRoute);
+    const upProd = await page(fw, '/update', 'westpeekproductions.com', updateRoute);
+    check('forms page: /update on the ventures and productions hosts is their own static answer, with no Network OS call', /BUILT UPDATE PAGE/.test(upVent.text) && /BUILT UPDATE PAGE/.test(upProd.text) && !/The Update, Q1 2027/.test(upVent.text + upProd.text) && fw.nos.calls.length === nosBefore, `${upVent.status} ${upVent.text.slice(0, 80)} calls+${fw.nos.calls.length - nosBefore}`);
+    void pageFor;
+  }
+
+  // The homepage Join button's live count (Scooter, 1 Dec 2026: "Join the other X community members
+  // ... Use the real number."): only Network OS's whole number passes; anything else is 503 and the
+  // button keeps "Join West Peek".
+  {
+    const count = async (wd, host = 'joinwestpeek.com') => {
+      const real = globalThis.fetch;
+      globalThis.fetch = wd.fetchStub;
+      try { const r = await memberCount.onRequestGet({ request: new Request(`https://${host}/api/member-count`), env: wd.pagesEnv }); return { status: r.status, body: await r.json(), cache: r.headers.get('cache-control') }; } finally { globalThis.fetch = real; }
+    };
+    const mw = world();
+    const c1 = await count(mw);
+    const sent = mw.nos.calls.at(-1);
+    check('member count: Network OS\'s number reaches the button, read with the door secret, cached a minute', c1.status === 200 && c1.body.ok === true && c1.body.count === 4712 && sent?.path === '/api/intake/member-count' && sent?.secret === 'intake-secret' && /max-age=60/.test(c1.cache || ''), JSON.stringify(c1));
+    mw.nos.members = 4713;
+    const c2 = await count(mw);
+    check('member count: a new member shows on the next read (it goes up)', c2.body.count === 4713, JSON.stringify(c2.body));
+    for (const bad of [0, -3, 2.5, 'lots', null, 99999999]) {
+      mw.nos.members = bad;
+      const c = await count(mw);
+      check(`member count: Network OS answering ${JSON.stringify(bad)} is not shown (503)`, c.status === 503 && c.body.ok === false && c.body.count === undefined && /no-store/.test(c.cache || ''), JSON.stringify(c));
+    }
+    mw.nos.members = 'missing';
+    const cMissing = await count(mw);
+    check('member count: a Network OS without the count door is 503, never a number', cMissing.status === 503 && cMissing.body.count === undefined);
+    mw.nos.members = 4712;
+    mw.nos.down = true;
+    const cDown = await count(mw);
+    check('member count: Network OS down is 503, never a number', cDown.status === 503 && cDown.body.count === undefined);
+    const cOff = await count(world({ pages: { WP_NETWORK_OS_INTAKE_URL: '', WP_NETWORK_OS_INTAKE_SECRET: '' } }));
+    check('member count: no Network OS configured is 503', cOff.status === 503);
+    const cVent = await count(world(), 'westpeek.ventures');
+    check('member count: only joinwestpeek.com answers it', cVent.status === 404);
+    // Edge cache: scoped per host and invalidated immediately when a community join writes to the
+    // sheet, so the very next load sees the incremented count instead of waiting 60 seconds.
+    {
+      const entries = new Map();
+      const fakeCache = {
+        match: async (k) => { const v = entries.get(String(k)); return v ? v.clone() : undefined; },
+        put: async (k, r) => { entries.set(String(k), r.clone()); },
+        delete: async (k) => entries.delete(String(k))
+      };
+      const prevCaches = globalThis.caches;
+      globalThis.caches = { default: fakeCache };
+      try {
+        const cw = world();
+        const first = await count(cw, 'joinwestpeek.com');
+        const callsAfterFirst = cw.nos.calls.length;
+        cw.nos.members = 4713;
+        const cached = await count(cw, 'joinwestpeek.com');
+        const otherHost = await count(cw, 'work-branch.west-peek-community.pages.dev');
+        check('member count: edge cache serves within TTL and keys per host', first.body.count === 4712 && cached.body.count === 4712 && cw.nos.calls.length === callsAfterFirst + 1 && otherHost.body.count === 4713, JSON.stringify({ first: first.body, cached: cached.body, otherHost: otherHost.body }));
+        const joined = await submit(cw, { host: 'joinwestpeek.com', body: { lead_type: 'community_join_home', site: 'community', name: 'New Member', email: 'new-member@example.test', role: 'Founder' } });
+        const afterJoin = await count(cw, 'joinwestpeek.com');
+        check('member count: a successful community join invalidates the edge cache so the next load sees the incremented count', joined.status === 200 && joined.body.sheet === 'ok' && afterJoin.body.count === 4713, JSON.stringify({ joined: joined.body, afterJoin: afterJoin.body }));
+      } finally {
+        if (prevCaches === undefined) delete globalThis.caches; else globalThis.caches = prevCaches;
+      }
+    }
+    // LAND's live-links run must see the real number on the live homepage, or it fails.
+    check('live-links: a real count on joinwestpeek.com passes and is printed', checkMemberCount('joinwestpeek.com', 200, { ok: true, count: 4712 }).errs.length === 0 && /4712/.test(checkMemberCount('joinwestpeek.com', 200, { ok: true, count: 4712 }).note));
+    for (const [st, body] of [[503, { ok: false, error: 'count_unavailable' }], [200, { ok: true, count: 0 }], [200, { ok: true, count: '4712' }], [200, { ok: false }], [404, null], [0, null]]) {
+      check(`live-links: joinwestpeek.com answering ${st} ${JSON.stringify(body)} fails`, checkMemberCount('joinwestpeek.com', st, body).errs.length === 1);
+    }
+    check('live-links: www.joinwestpeek.com is held to the same rule', checkMemberCount('www.joinwestpeek.com', 503, { ok: false }).errs.length === 1);
+    check('live-links: an unlinked preview (503) is reported, not failed', checkMemberCount('work-x.west-peek-community.pages.dev', 503, { ok: false }).errs.length === 0);
+    check('live-links: a preview answering a bad count still fails', checkMemberCount('work-x.west-peek-community.pages.dev', 200, { ok: true, count: -1 }).errs.length === 1);
+  }
+
+  // Form answers are kept 24 months after a form closes, then deleted (Scooter, 28 Nov 2026). That
+  // clock runs where the answers are kept: Scooter's inbox and Network OS. This site must keep NO
+  // copy of a form answer, so it never holds one past the 24 months. Every community form the
+  // register sends to the sheet is submitted with a real store and KV bound; the answer must be
+  // delivered (email + Network OS) and nothing written to any store on this site may carry it.
+  {
+    const register = JSON.parse(readFileSync('shared/forms-register.json', 'utf8'));
+    const forms = register.forms.filter((r) => r.repo === 'join-west-peek-main' && r.site === 'community' && r.destination === 'sheet' && r.form);
+    check('form answers: the register names the community sheet forms this check covers', forms.length >= 3, JSON.stringify(forms.map((f) => f.form)));
+    for (const f of forms) {
+      const marker = `answer-${f.form}-${nextIp}`;
+      const db = fakeD1();
+      const kv = memKV();
+      const w = world({ kv, pages: { GIVE_TAKE_DB: db, GIVE_TAKE_SIGNING_KEY: 'k'.repeat(43) } });
+      const r = await submit(w, { body: { lead_type: f.form, site: 'community', name: `Keep Nothing ${marker}`, first_name: 'Keep', last_name: 'Nothing', company: marker, city: marker, email: `${marker}@example.test`, message: marker, wins: marker, asks: marker } });
+      const writes = db.statements.filter((s) => /^\s*(insert|update|replace)/i.test(s));
+      const tables = (db.sqlite.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all() || []).map((t) => t.name);
+      const heldInDb = tables.some((t) => JSON.stringify(db.sqlite.prepare(`SELECT * FROM "${t}"`).all()).includes(marker));
+      const heldInKv = [...kv.map.entries()].some(([k, v]) => `${k} ${typeof v === 'string' ? v : JSON.stringify(v)}`.includes(marker));
+      const delivered = allLeads(w).some((m) => JSON.stringify(m).includes(marker)) && w.sheet.some((s) => JSON.stringify(s).includes(marker));
+      check(`form answers (${f.form}): delivered to Scooter and Network OS, and no copy kept on this site`,
+        r.status === 200 && delivered && writes.length === 0 && !heldInDb && !heldInKv,
+        JSON.stringify({ status: r.status, body: r.body, delivered, writes, heldInDb, heldInKv }));
+    }
   }
 } finally {
   console.error = quiet;

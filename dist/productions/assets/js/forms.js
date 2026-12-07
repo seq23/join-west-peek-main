@@ -304,6 +304,28 @@
     if (code === 'deck_file_too_large') return 'That file is over 10 MB, so nothing was sent. Attach a smaller PDF, or leave it off.';
     if (code === 'invalid_email') return 'That email address does not look right, so nothing was sent.';
     if (code === 'rate_limited') return 'We have had too many messages from this connection today, so nothing was sent.';
+    // Give and Take (joinwestpeek.com, 27 Nov 2026).
+    if (code === 'missing_name') return 'Add your name, so nothing was sent yet.';
+    if (code === 'missing_ask') return 'Write the one thing you need help with, so nothing was sent yet.';
+    if (code === 'missing_offer') return 'Say how you can help, so nothing was sent yet.';
+    if (code === 'missing_consent') return 'Tick the box to agree your name and email can be shared if the person accepts, so nothing was sent yet.';
+    if (code === 'invalid_help_kind') return 'Pick a kind of help from the list, or leave it blank, so nothing was sent yet.';
+    if (code === 'own_ask') return 'That is your own ask, so nothing was sent.';
+    if (code === 'already_offered') return 'You have already offered to help with this ask, so nothing new was sent. We have your first offer.';
+    if (code === 'ask_not_found') return 'That ask is no longer on the board, so nothing was sent. Reload the page to see the asks that are.';
+    // The 6-digit email code (28 Nov 2026).
+    if (code === 'code_missing') return 'Type the 6-digit code we emailed you, so nothing was sent yet. Press "Email me a code" if you have not had one.';
+    if (code === 'code_wrong') return 'That code does not match the one we emailed, so nothing was sent yet. Check the newest email and try again.';
+    if (code === 'code_expired' || code === 'code_not_sent') return 'That code has expired or was already used, so nothing was sent yet. Press "Email me a new code".';
+    if (code === 'code_locked') return 'Too many wrong tries for that code, so nothing was sent. Press "Email me a new code".';
+    if (code === 'give_take_closed') return 'Give and Take is opening soon, so nothing was sent or kept.';
+    // Forms made in Network OS (28 Nov 2026).
+    if (code === 'missing_answer') return 'Answer every question not marked optional, so nothing was sent yet.';
+    if (code === 'invalid_answer') return 'One answer does not fit its question (pick from the list given), so nothing was sent yet.';
+    if (code === 'answer_too_long') return 'One answer is too long, so nothing was sent yet. Shorten it and send again.';
+    if (code === 'form_closed') return 'This form has closed, so nothing was sent.';
+    if (code === 'form_not_found') return 'This form is no longer published, so nothing was sent.';
+    if (code === 'code_unavailable') return 'We could not confirm your email just now, so nothing was sent. Untick the news box to send without it, or try again in a few minutes.';
     return 'We could not send that just now.';
   }
 
@@ -313,6 +335,10 @@
     if (typeof form.querySelectorAll === 'function') wireUrlFields(form);
 
     var botCheck = wireBotCheck(form);
+    // The "Email me a code" button (sites/community/assets/community.js) needs its own token from
+    // this form's widget: /api/email-code sends a code only on a Turnstile pass. A token works once,
+    // so the submit below mints a fresh one.
+    form.westpeekBotToken = function () { return tokenFor(botCheck); };
     var button = form.querySelector('button[type="submit"], input[type="submit"]');
     var busy = false;
 
