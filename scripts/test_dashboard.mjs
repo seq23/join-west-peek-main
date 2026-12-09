@@ -1026,7 +1026,7 @@ const realFetch = globalThis.fetch;
     const catForm = { n: '3', id_0: 'L11', line_0: 'Discovery workshop', service_0: 'brand', unit_0: 'session', cost_0: '700', id_1: 'L12', line_1: 'Narrative and messaging', service_1: 'brand', unit_1: 'deliverable', cost_1: '', id_2: 'L20', line_2: 'Account lead time', service_2: 'team', unit_2: 'hour', cost_2: '90', back: '/dashboard/catalog' };
     const cs = await call(env, '/dashboard/catalog', { method: 'POST', cookie: s.cookie, form: catForm });
     const catRow = await env.PRODUCTIONS_DB.prepare('SELECT data_enc FROM catalog').first();
-    check('catalog: saved, read back, and stored encrypted (no rate in plain)', /m=catalog_saved/.test(cs.location || '') && catRow && !/700|Discovery workshop/.test(catRow.data_enc));
+    check('catalog: saved, read back, and stored encrypted (no rate in plain)', /m=catalog_saved/.test(cs.location || '') && catRow && /^v1\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(catRow.data_enc) && !/"cost":700|Discovery workshop/.test(catRow.data_enc));
     // A rate-card line keeps its tier and quantity through the page's own fields (review, 16 Nov 2026).
     {
       const { readCatalog } = await import('../functions/_lib/pd/deal.mjs');
