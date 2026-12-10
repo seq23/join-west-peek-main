@@ -15,7 +15,7 @@
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { deflateSync, crc32 } from 'node:zlib';
-import { chromium } from 'playwright';
+import { chromium } from '@playwright/test';
 
 const TEST_EMAIL = 'editor-test@preview.invalid';
 const TEXT_KEY = 'index.integrity-first';
