@@ -379,12 +379,21 @@ for (const [why, opts, extra, reason] of [['down', { cfDown: true }, {}, 'CF_UNR
   const nl = await run(fakeKV({ listDown: true }), fakeNet({ cf: [wpv(200, 3)] }), mailer(), T0);
   check('lost: with the ledger unreadable nothing is called lost (the stop says why)', nl.stop === 'LEDGER_UNREADABLE' && nl.census.lost === null && !(nl.alerts > 0), JSON.stringify(nl));
 
+  // A kept form answer whose email failed answers 200: its ledger row says answered 200, so it is accounted.
+  const kvK = fakeKV();
+  await recordLead(kvK, { host: 'westpeek.ventures', form: 'give_take', delivered: false, sheet: 'not_applicable', error: 'delivery_failed', answered: 200 }, h14 + 10 * 60000);
+  await recordLead(kvK, { host: 'westpeek.ventures', form: 'founder_apply', delivered: false, sheet: 'none', error: 'delivery_failed', answered: 502 }, h14 + 11 * 60000);
+  const rk = await run(kvK, fakeNet({ cf: [wpv(200, 1), wpv(502, 1)] }), mailer(), T0);
+  check('lost: a 200 whose ledger row says answered 200 (email failed, answer kept) is accounted; a 502 row never is', rk.census.lost === 0, JSON.stringify(rk.census));
+  const rk2 = await run(kvK, fakeNet({ cf: [wpv(200, 2), wpv(502, 1)] }), mailer(), T0 + 1);
+  check('lost: one more 200 than answered-200 rows is still one lost', rk2.census.lost === 1, JSON.stringify(rk2.census));
+
   // First run of the compare (deploy): hours before it are never counted; it keeps its start in KV.
   const kvF = fakeKV(); const mF = mailer();
-  const cfF = [wpv(200, 1), wpv(200, 1, h14 + 2 * H)];
+  const cfF = [wpv(200, 1), wpv(200, 1, h14 + H), wpv(200, 1, h14 + 2 * H)];  // 14:00, 15:00 (holds the first run), 16:00
   const f1 = await runLeadWatch(env(kvF), { nowMs: T0, fetchFn: fakeNet({ cf: cfF }).fetchFn, send: mF.send, log: quiet });
   const f2 = await runLeadWatch(env(kvF), { nowMs: T0 + 2 * H, fetchFn: fakeNet({ cf: cfF }).fetchFn, send: mF.send, log: quiet });
-  check('lost: hours before the first run are never counted; an hour after it is', f1.census.lost === 0 && await kvF.get('watch:lost_from') === String(T0) && f2.census.lost === 1, JSON.stringify([f1.census.lost, f2.census.lost]));
+  check('lost: hours before the first run, and the hour it ran in, are never counted; an hour after it is', f1.census.lost === 0 && await kvF.get('watch:lost_from') === String(T0) && f2.census.lost === 1, JSON.stringify([f1.census.lost, f2.census.lost]));
   const kvU = fakeKV(); kvU.get = async () => { throw new Error('KV get 503'); };
   const fu = await runLeadWatch(env(kvU), { nowMs: T0, fetchFn: fakeNet({ cf: cfF }).fetchFn, send: mailer().send, log: quiet });
   check('lost: an unreadable start counts nothing lost ("not counted", never 0)', fu.census.lost === null, JSON.stringify(fu.census));

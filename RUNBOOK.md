@@ -573,6 +573,9 @@ without failures"; 79 leads reached the inbox but not contacts from 10 Nov to 9 
   daily. "Could not check" (named stops) once per Central day per reason; "has not run in 2 hours" once
   per Central day. Counts, times, site, form and ledger ids only.
 - **A lost lead:** open the forms inbox for that hour; each lead there must be in Network OS contacts.
+- **Deploy order:** Pages (lead.js) first, then `npm run mailer:deploy`. Never roll Pages back to a build
+  from before PR #61 (dropped posts would answer 200 again and every bot hit would alert as lost); if
+  you must, redeploy the Worker from the same commit too.
 - **A missing lead:** the forms inbox has the lead email; add the person, or run the backfill
   (`scripts/backfill_lead_contacts.mjs`, see the task notes for the mailbox).
 - **Secrets** (vault, never in the repo): from west-peek-os,

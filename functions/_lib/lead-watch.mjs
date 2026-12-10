@@ -21,8 +21,10 @@
 //   - a lead was LOST TO THE WATCH: in a whole hour, Cloudflare counted more 200 answers to POST
 //     /api/lead on a site than the ledger holds accepted leads plus the Worker's own probes. Its
 //     outcome never reached /report, so the contacts check above cannot see it. Only a real accepted
-//     lead and a signed probe answer 200 (a dropped cross-origin post answers 202), so the counts
-//     match exactly when nothing is lost. When Cloudflare samples a site's counts (CF_SAMPLED) this
+//     lead (or a kept form answer whose email failed) and a signed probe answer 200 (a dropped
+//     cross-origin post answers 202); lead.js reports the status it answered, so the counts match
+//     exactly when nothing is lost. A lead within milliseconds of :00 can land in the hour before
+//     (the Function's clock vs Cloudflare's edge clock): rare, and it errs toward an alert. When Cloudflare samples a site's counts (CF_SAMPLED) this
 //     compare is skipped for that site and the stop says so; any 5xx it saw is still alerted.
 // Never a flood: every alert has a key kept in KV (watch:alert:<key>) and is emailed once. A 5xx hour
 // that follows a 5xx hour on the same site is one outage: emailed when it starts, again at most once
@@ -101,6 +103,8 @@ export async function recordLead(kv, outcome, now = Date.now()) {
     at: now, host, form: String(outcome.form || 'unknown').slice(0, 40), delivered, sheet,
     error: outcome.error ? String(outcome.error).slice(0, 40) : '',
     test: outcome.test === true,
+    // The status the visitor was answered with, when lead.js says (200, 502, 503): the lost-lead compare.
+    ...([200, 502, 503].includes(outcome.answered) ? { answered: outcome.answered } : {}),
     // A contacts row is expected when the lead was accepted and its site writes the contacts tab.
     ...(delivered && SHEET_EXPECTED.has(sheet) && hash ? { h: hash } : {})
   };
@@ -228,7 +232,8 @@ export function decide({ nowMs, ledger, cf, found, hours, sampled = [], lostFrom
         // this compare), so the probes and leads of the deploy day are never miscounted as lost.
         if (h + HOUR_MS > nowMs - LOST_AFTER_MS || h < lostFrom || sampled.includes(host)) continue;
         const inHour = (e) => e.host === host && e.at >= h && e.at < h + HOUR_MS;
-        const accounted = ledger.filter((e) => inHour(e) && (e.probe || e.delivered === true)).length;
+        const answered200 = (e) => e.probe || e.answered === 200 || (e.answered === undefined && e.delivered === true);
+        const accounted = ledger.filter((e) => inHour(e) && answered200(e)).length;
         const lost = n((r) => r.status === 200) - accounted;
         if (lost > 0) {
           census.lost += lost;

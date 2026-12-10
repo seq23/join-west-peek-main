@@ -761,7 +761,7 @@ async function handlePost({ request, env, waitUntil }) {
   const lines = leadMailLines(fields, deck);
   // A productions inquiry is read on Scooter's phone (Scooter, 15 Nov 2026): his own layout, no
   // empty or tracking lines, a link to Inquiries. Every other site keeps its raw field list.
-  const inquiry = siteForHost(host) === 'productions' ? productionsInquiryMail(fields, request.url) : null;
+  const inquiry = siteForHost(host) === 'productions' ? productionsInquiryMail(fields, request.url, new Date(), env) : null;
   const mail = {
     to,
     replyTo: email,
@@ -797,10 +797,13 @@ async function handlePost({ request, env, waitUntil }) {
   // Reported once the sheet write has finished, so a lost save alarms like a lost email.
   // email_hash and test feed the hourly watch's ledger (functions/_lib/lead-watch.mjs): the hash lets
   // it ask Network OS whether this lead owns a contacts row, without the address leaving this site.
+  // The status this submission is answered with (below): the hourly watch matches Cloudflare's 200s
+  // to ledger rows that say 200. A kept Give & Take or form answer is 200 even when no email went out.
+  const answered = !delivered && !nosMail ? (bothUnconfigured ? 503 : 502) : 200;
   later(sheetWrite.then(async (sheet) => reportOutcome(env, {
     host, form: formName, delivered, delivered_by: delivery.deliveredBy, channels: alarmChannels,
     bot_check: botCheck, quota, error, detail: delivery.detail, sheet,
-    email_hash: await contactEmailHash(email), test: isTestInquiry(fields, request.url, env), started_at: startedAt
+    email_hash: await contactEmailHash(email), test: isTestInquiry(fields, request.url, env), started_at: startedAt, answered
   })));
   const sheetSoFar = () => within(sheetWrite, SHEET_WAIT_MS, 'pending');
 
@@ -898,7 +901,7 @@ export function inquiryDashboardOrigin(requestUrl) {
   return preview ? u.origin : LIVE_DASHBOARD_ORIGIN;
 }
 
-export function productionsInquiryMail(fields, requestUrl, now = new Date()) {
+export function productionsInquiryMail(fields, requestUrl, now = new Date(), env = {}) {
   const v = (k) => clean(fields[k]);
   const name = v('name');
   const org = v('organization') || v('company');
@@ -907,7 +910,7 @@ export function productionsInquiryMail(fields, requestUrl, now = new Date()) {
   const needs = [choice, v('initiative') || v('message')].filter(Boolean).join(' — ');
   const heard = [v('heard_about'), v('heard_about_detail')].filter(Boolean).join(' · ');
   const dashboard = `${inquiryDashboardOrigin(requestUrl)}/dashboard/inquiries`;
-  const test = isTestInquiry(fields, requestUrl);
+  const test = isTestInquiry(fields, requestUrl, env);
   const events = eventDatesFrom(fields);
   const rows = [
     ['Name', name], ['Email', email], ['Organization', org], ['Title', v('job_title')], ['Service', v('service')],

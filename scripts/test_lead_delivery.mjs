@@ -571,7 +571,8 @@ try {
         { name: 'Celeste Moore', email: 'celeste@gmail.com' }, { name: 'Ana Testa', email: 'ana@testa.vc' },
         { name: 'Jane test', email: 'jane@acmefund.vc' }, { name: 'Jane Doe', email: 'jane.test@gmail.com' },
         { name: 'Jane Doe', email: 'test@janedoe.vc' }, { name: 'Sam Lee', organization: 'Test Kitchen Labs', email: 'sam@tk.vc' },
-        { name: 'Sam Lee', organization: 'Testing Ground', email: 'sam@tg.vc' }, { name: 'TESTA ROSSI', email: 'tr@tr.vc' }
+        { name: 'Sam Lee', organization: 'Testing Ground', email: 'sam@tg.vc' }, { name: 'TESTA ROSSI', email: 'tr@tr.vc' },
+        { name: 'Jo Lee', organization: 'TESTarossa Ventures', email: 'jo@tv.vc' }
       ];
       const marked = [
         { name: 'TEST post-land-check', email: 'ops@ourfund.vc' }, { name: 'Jane Doe', organization: 'TEST', email: 'jane@ourfund.vc' },
@@ -585,6 +586,8 @@ try {
         lead.isTestInquiry({ email: 'Owner+test@ourfund.vc' }, prod, ours) && lead.isTestInquiry({ email: 'owner+test-nl@ourfund.vc' }, prod, ours)
         && !lead.isTestInquiry({ email: 'jane+test@gmail.com' }, prod, ours) && !lead.isTestInquiry({ email: 'owner@ourfund.vc' }, prod, ours)
         && !lead.isTestInquiry({ email: 'owner+test@ourfund.vc' }, prod, {}) && !lead.isTestInquiry({ email: 'owner+testament@ourfund.vc' }, prod, ours));
+      const pm = lead.productionsInquiryMail({ name: 'Owner', email: 'owner+test@ourfund.vc' }, 'https://westpeekproductions.com/api/lead', new Date(), ours);
+      check('inquiry: the productions email reads our +test inbox as TEST too (subject TEST:)', pm.test === true && /^TEST: /.test(pm.subject), pm.subject);
       check('inquiry: any preview host is TEST whatever the name', lead.isTestInquiry({ name: 'Celeste Moore', email: 'celeste@gmail.com' }, 'https://abc.west-peek-ventures.pages.dev/api/lead'));
     }
     check('inquiry: a test address on production is TEST too', lead.isTestInquiry({ email: 'scooter+x@example.test', name: 'Scooter' }, 'https://westpeekproductions.com/api/lead') && !lead.isTestInquiry({ email: 'a@testament.org', name: 'Testament Fund' }, 'https://westpeekproductions.com/api/lead'));
@@ -1093,6 +1096,10 @@ try {
     const tgMail = [...tg.sent.resend, ...tg.sent.cloudflare];
     const tgLedger = [...tg.workerEnv.ALARMS.map.keys()].filter((k) => k.startsWith('watch:lead:')).map((k) => tg.workerEnv.ALARMS.opts.get(k).metadata);
     check('our +test inbox, no TEST name: her inbox only, subject TEST:, ledger marked test', rt.status === 200 && rt.body.test_inbox === true && tgMail.some((m) => [].concat(m.to).includes(ourInbox) && /^TEST: /.test(m.subject)) && !tgMail.some((m) => [].concat(m.to).includes('leads@example.test')) && tgLedger.length === 1 && tgLedger[0].test === true, JSON.stringify({ rt, subjects: tgMail.map((m) => m.subject), tgLedger }));
+    const pw = world({ pages: { LEAD_TEST_TO: ourInbox } });
+    await submit(pw, { host: 'westpeekproductions.com', body: { email: 'owner+test@ourfund.vc', name: 'Owner', lead_type: 'productions_inquiry', message: 'TEST' } });
+    const pwSubjects = [...pw.sent.resend, ...pw.sent.cloudflare].map((m) => m.subject);
+    check('our +test inbox on productions: the inquiry email is marked TEST:', pwSubjects.length > 0 && pwSubjects.every((x) => /^TEST: /.test(x)), JSON.stringify(pwSubjects));
     // A real person who happens to write "Test" is never rerouted: the address has to be ours.
     const g = world({ pages: { LEAD_TEST_TO: her } });
     const rg = await submit(g, { host: V, body: founder({ email: 'pat@realco.example', name: 'Pat Test' }) });
@@ -1140,6 +1147,11 @@ try {
     const before = Date.now();
     await submit(st, { host: 'westpeek.ventures' });
     check('watch ledger: lead.js reports when the request started (the hour Cloudflare counts it in)', reports.length === 1 && Number.isFinite(reports[0].started_at) && reports[0].started_at >= before && reports[0].started_at <= Date.now(), JSON.stringify(reports.map((r) => r.started_at)));
+    check('watch ledger: lead.js reports the status it answered (200 accepted)', reports[0].answered === 200, JSON.stringify(reports[0].answered));
+    const dn = world({ cloudflare: 'down', resend: 'down' }); const dnReports = []; const dnMailer = dn.pagesEnv.FORMS_MAILER.fetch;
+    dn.pagesEnv.FORMS_MAILER.fetch = (u, init) => { if (new URL(u).pathname === '/report') dnReports.push(JSON.parse(init.body)); return dnMailer(u, init); };
+    const dr = await submit(dn, { host: 'westpeek.ventures' });
+    check('watch ledger: a refused send reports the error status it answered (502), never 200', dr.status === 502 && dnReports.length === 1 && dnReports[0].answered === 502, JSON.stringify({ status: dr.status, answered: dnReports.map((r) => r.answered) }));
     const p = world();
     await submit(p, { host: 'westpeekproductions.com', body: { email: 'client@example.test', name: 'A Client', lead_type: 'productions_inquiry', message: 'hi' } });
     check('watch ledger: productions is not watched (no entry)', ledgerOf(p).length === 0, JSON.stringify(ledgerOf(p)));
