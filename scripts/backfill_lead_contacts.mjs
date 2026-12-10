@@ -33,16 +33,18 @@ export const DOOR = 'https://network.joinwestpeek.com/api/intake/site-form';
 const SUBJECTS = ['New enquiry from', 'New Community Viability Assessment'];
 
 /**
- * Names a form sent during the backfill window that its page no longer has (git history of sites/,
- * 1 Nov to 10 Dec 2026): every form had `website` until it was removed, and the community join
- * form had `interest`. '*' is every form.
+ * Field names a form sent during the backfill window that its page no longer has, each with the
+ * last submission time it is still read as a field (git history of sites/ since 1 Nov 2026).
+ * `interest` left the community join form in ca600d7 (2026-12-07 21:58Z); a day's grace covers
+ * pages left open. (`website` also left the forms, but it was the spam trap until then, and trap
+ * fields are never in the email, so it is no field of any mail.)
  */
-const RETIRED_FIELDS = { '*': ['website'], community_join: ['interest'] };
+const RETIRED_FIELDS = { community_join: { interest: '2026-12-08T21:58:29Z' } };
 
 /**
  * Each form's own field names, by its lead_type (or lead_source) value: the name="" attributes
- * inside that <form> in the site pages, plus `name` when the server builds it from first/last, plus
- * the retired names above. Only the mail's own form's names start a field when an email is read
+ * inside that <form> in the site pages, plus `name` when the server builds it from first/last.
+ * parseLeadMail adds the retired names above for mails sent before each one's date. Only the mail's own form's names start a field when an email is read
  * back; any other `word: x` line is part of the answer above it (a founder's "traction: 10k MRR" or
  * "ask: intros" stays inside their description, even though `ask` is a field of another form).
  */
@@ -65,7 +67,6 @@ export function formFieldsByType(root = new URL('..', import.meta.url)) {
   walk(new URL('sites/', root));
   for (const [type, names] of forms) {
     if (names.has('first_name')) names.add('name');
-    for (const extra of [...RETIRED_FIELDS['*'], ...(RETIRED_FIELDS[type] || [])]) names.add(extra);
   }
   return forms;
 }
@@ -93,9 +94,14 @@ export function parseLeadMail(text, forms = FORMS) {
   const lines = body.slice(0, cut).split('\n');
   const formLines = lines.filter((line) => /^lead_(?:type|source): ?/.test(line));
   if (!formLines.length) return /^[a-z][a-z0-9_]*: ?/.test(lines[0] || '') ? { ambiguous: 'unknown_form' } : null;
-  // Two form lines (an answer quoting one) are held back below as a repeated field.
-  const fieldNames = forms.get(formLines[0].replace(/^lead_(?:type|source): ?/, '').trim());
-  if (!fieldNames) return { ambiguous: 'unknown_form' };
+  // Two lead_type lines (an answer quoting one) are held back below as a repeated field; a
+  // lead_type line beside a lead_source line is read with the first one's names.
+  const type = formLines[0].replace(/^lead_(?:type|source): ?/, '').trim();
+  const current = forms.get(type);
+  if (!current) return { ambiguous: 'unknown_form' };
+  const sentAt = Date.parse((lines.filter((line) => /^submitted_at: /.test(line)).pop() || '').slice('submitted_at: '.length));
+  const fieldNames = new Set(current);
+  for (const [name, until] of Object.entries(RETIRED_FIELDS[type] || {})) if (sentAt < Date.parse(until)) fieldNames.add(name);
   const fields = {};
   let last = null;
   for (const line of lines) {
@@ -116,6 +122,11 @@ export function parseLeadMail(text, forms = FORMS) {
   if (fields.deck_file && fields.deck_file.endsWith(DECK_ATTACHED_SUFFIX)) fields.deck_file = fields.deck_file.slice(0, -DECK_ATTACHED_SUFFIX.length);
   if (!Object.keys(fields).length || !submittedAt || Number.isNaN(Date.parse(submittedAt))) return null;
   return { fields, site, requestUrl, submittedAt };
+}
+
+/** Mails whose submission went through the door: sheet-bound field lists but probes, TEST ones included. */
+export function doorMailCount(counts) {
+  return counts.mails - counts.probe_subject - counts.not_a_field_list - counts.not_sheet_bound;
 }
 
 /**
@@ -267,8 +278,7 @@ async function main(argv) {
   // mailbox never received (only the lead recipient's inbox has them), so they cannot be rebuilt here.
   const guardRows = await readGuardCount(since, until).catch((err) => `not read: ${String(err.message || err).slice(0, 80)}`);
   const realMails = counts.mails - counts.probe_subject - counts.test_subject - counts.test_submission;
-  // Every mail but a probe or a non-field-list mail went through the door, TEST ones included.
-  const doorMails = counts.mails - counts.probe_subject - counts.not_a_field_list;
+  const doorMails = doorMailCount(counts);
   console.log(`BACKFILL PLAN ${JSON.stringify({ ...counts, contacts_before: before.size, door_submissions_in_window: guardRows, real_lead_mails: realMails, door_mails: doorMails })}`);
   if (typeof guardRows === 'number' && guardRows > doorMails) console.log(`NOTE about ${guardRows - doorMails} submission(s) the door saw have no email in this mailbox (TEST ones included); they are not rebuilt from it. Another mailbox: BACKFILL_MAILBOX`);
   if (!apply) { console.log(`OUTPUT dry run: ${counts.to_replay} submission(s) from ${counts.people_to_replay} person(s) to replay; add --apply to send them`); return 0; }
