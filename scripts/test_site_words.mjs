@@ -203,16 +203,17 @@ const KEY = 'k'.repeat(40);
 const TEST_KEY = 'e2e-test-key-0123456789abcdef';
 const TEST_EMAIL = 'editor-test@preview.invalid';
 async function startPages(site, port, dir, { r2 = true } = {}) {
-  const args = ['--yes', 'wrangler@4.151.0', 'pages', 'dev', `dist/${site}`, '--port', String(port), '--inspector-port', String(port + 1000), '--ip', '127.0.0.1', '--compatibility-date', '2026-02-04', '--persist-to', dir,
+  const args = ['pages', 'dev', `dist/${site}`, '--port', String(port), '--inspector-port', String(port + 1000), '--ip', '127.0.0.1', '--compatibility-date', '2026-02-04', '--persist-to', dir,
     '--d1', 'SITE_WORDS_DB=site-words-test', ...(r2 ? ['--r2', 'SITE_WORDS_PHOTOS=site-words-test'] : []),
     '--binding', `SITE_WORDS_LOCAL_SITE=${site}`, '--binding', `SITE_WORDS_KEY=${KEY}`, '--binding', 'EDITOR_ALLOWED_EMAILS=allowed@example.com',
     '--binding', `EDITOR_TEST_EMAIL=${TEST_EMAIL}`, '--binding', `EDITOR_TEST_KEY=${TEST_KEY}`];
-  const child = spawn('npx', args, { stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, WRANGLER_SEND_METRICS: 'false', CLOUDFLARE_API_TOKEN: '', CLOUDFLARE_ACCOUNT_ID: '' } });
+  // The pinned devDependency (npm ci installs it), never a download at test time.
+  const child = spawn(join(process.cwd(), 'node_modules', '.bin', 'wrangler'), args, { stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, WRANGLER_SEND_METRICS: 'false', CLOUDFLARE_API_TOKEN: '', CLOUDFLARE_ACCOUNT_ID: '' } });
   let log = '';
   child.stdout.on('data', (d) => { log += d; });
   child.stderr.on('data', (d) => { log += d; });
   const base = `http://127.0.0.1:${port}`;
-  for (let i = 0; i < 120; i += 1) {
+  for (let i = 0; i < 180; i += 1) {
     try { const r = await fetch(`${base}/edit-7k3q/published-keys`); if (r.status === 200) return { child, base, log: () => log }; } catch { /* starting */ }
     await new Promise((r) => setTimeout(r, 1000));
   }

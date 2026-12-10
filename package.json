@@ -40,6 +40,7 @@
   },
   "devDependencies": {
     "playwright": "1.65.2",
-    "search-loop": "github:seq23/search-loop#v1.22.0"
+    "search-loop": "github:seq23/search-loop#v1.22.0",
+    "wrangler": "4.151.0"
   }
 }
