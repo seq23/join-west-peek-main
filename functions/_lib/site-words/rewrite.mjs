@@ -42,7 +42,7 @@ export async function collectBoxes(response) {
   let current = null;
   const rw = new HTMLRewriter()
     .on('h2', {
-      element(el) { heading = { text: '' }; el.onEndTag(() => { if (heading) section = heading.text.replace(/\s+/g, ' ').trim(); heading = null; }); },
+      element(el) { heading = { text: '' }; el.onEndTag(() => { if (heading) section = heading.text.replace(/\s+/g, ' ').trim().replace(/\.$/, ''); heading = null; }); },
       text(t) { if (heading) heading.text += t.text; }
     })
     .on('[data-edit]', {
@@ -71,12 +71,15 @@ export async function collectBoxes(response) {
     });
   await rw.transform(response).arrayBuffer();
   for (const b of boxes) if (b.raw !== undefined) b.raw = b.raw.replace(/\s+/g, ' ').trim();
-  return boxes;
+  // What a visitor sees first, in page order; the title and description (behind the page) last.
+  const behind = (b) => b.where === 'Behind the page';
+  return [...boxes.filter((b) => !behind(b)), ...boxes.filter(behind)];
 }
 
 /** Lays published (or, for Preview, draft) changes over a page. Keys with no change are untouched. */
 export function applyOverrides(response, overrides, { preview = null } = {}) {
   const has = overrides && Object.keys(overrides).length;
+  if (!has && !preview) return response;
   let rw = new HTMLRewriter();
   if (has) {
     rw = rw
@@ -85,7 +88,8 @@ export function applyOverrides(response, overrides, { preview = null } = {}) {
           const v = overrides[el.getAttribute('data-edit')];
           if (typeof v !== 'string') return;
           const text = cleanText(v);
-          if (el.tagName.toLowerCase() === 'meta') el.setAttribute('content', text);
+          // setAttribute escapes only the quote; & is escaped here so typed text shows exactly as typed.
+          if (el.tagName.toLowerCase() === 'meta') el.setAttribute('content', text.replace(/&/g, '&amp;'));
           else el.setInnerContent(text);
         }
       })
@@ -96,7 +100,7 @@ export function applyOverrides(response, overrides, { preview = null } = {}) {
           el.setAttribute('src', v.src);
           el.removeAttribute('srcset');
           el.removeAttribute('sizes');
-          if (typeof v.alt === 'string') el.setAttribute('alt', cleanText(v.alt).slice(0, 300));
+          if (typeof v.alt === 'string') el.setAttribute('alt', cleanText(v.alt).slice(0, 300).replace(/&/g, '&amp;'));
         }
       });
   }
@@ -105,6 +109,5 @@ export function applyOverrides(response, overrides, { preview = null } = {}) {
       .on('head', { element(el) { el.append('<meta name="robots" content="noindex, nofollow">', { html: true }); } })
       .on('body', { element(el) { el.prepend(preview, { html: true }); } });
   }
-  if (!has && !preview) return response;
   return rw.transform(response);
 }

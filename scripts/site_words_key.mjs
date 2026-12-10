@@ -13,7 +13,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { SITE_PAGES } from '../functions/_lib/site-words/config.mjs';
-import { candidates } from './lib/site_words_scan.mjs';
+import { candidates, scriptIdsIn } from './lib/site_words_scan.mjs';
+
+const jsOf = (site) => [path.join('sites', site, 'assets'), path.join('shared', 'assets', 'js')].flatMap((d) => (fs.existsSync(d) ? fs.readdirSync(d, { recursive: true }) : []).filter((f) => String(f).endsWith('.js')).map((f) => fs.readFileSync(path.join(d, String(f)), 'utf8')));
 
 const check = process.argv.includes('--check');
 let added = 0;
@@ -22,7 +24,7 @@ for (const [site, pages] of Object.entries(SITE_PAGES)) {
     const file = path.join('sites', site, page.file);
     let html = fs.readFileSync(file, 'utf8');
     const base = page.file.replace(/\.html$/, '');
-    const list = candidates(html, base);
+    const list = candidates(html, base, { scriptIds: scriptIdsIn(jsOf(site)) });
     if (!list.length) continue;
     added += list.length;
     console.log(`${site}/${page.file}: ${list.length} new box(es)`);

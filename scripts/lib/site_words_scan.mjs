@@ -63,7 +63,7 @@ const slug = (s, words = 5) => String(s).toLowerCase()
  * TEXT_TAGS with at least one letter, no data-* hook, not hidden, outside every locked range; the
  * page title and description metas; photos with a real src that are not a logo or wordmark.
  */
-export function candidates(html, base) {
+export function candidates(html, base, { scriptIds = new Set() } = {}) {
   const ranges = lockedRanges(html);
   const taken = new Set(marks(html).map((m) => m.key));
   const out = [];
@@ -75,6 +75,7 @@ export function candidates(html, base) {
     const tag = m[1].toLowerCase();
     const open = m[0];
     if (/\sdata-edit(-img)?=/.test(open) || inRanges(ranges, m.index)) continue;
+    if (scriptIds.has(attr(open, 'id'))) continue;
     const insertAt = m.index + 1 + m[1].length;
     if (tag === 'meta') {
       const name = (attr(open, 'name') || attr(open, 'property') || '').toLowerCase();
@@ -116,7 +117,7 @@ export function candidates(html, base) {
  * Problems with one page's marks (empty when fine). `base` is the page's key prefix; `locked` true for
  * a page that may carry no mark at all.
  */
-export function pageProblems(html, { base, locked }) {
+export function pageProblems(html, { base, locked, scriptIds = new Set() }) {
   const out = [];
   const list = marks(html);
   if (locked) return list.length ? [`${list.length} mark(s) on a locked page (first: ${list[0].key})`] : [];
@@ -128,6 +129,8 @@ export function pageProblems(html, { base, locked }) {
     else if (!m.key.startsWith(`${base}.`)) out.push(`${m.key}: a key on ${base}.html starts with "${base}."`);
     if (inRanges(ranges, m.index)) out.push(`${m.key}: marked inside a locked area (form, nav, footer, script, live region or comment)`);
     if (m.kind === 'text' && !m.textOnly) out.push(`${m.key}: a marked box must hold text only (it holds markup, which the editor would flatten)`);
+    const id = attr(m.openTag, 'id');
+    if (id && scriptIds.has(id)) out.push(`${m.key}: its page script rewrites #${id}, so an edit there would not show`);
     if (m.kind === 'img' && m.tag !== 'img') out.push(`${m.key}: data-edit-img is for <img> only`);
     const k = kinds.get(m.key) || [];
     k.push(m.tag);
@@ -137,4 +140,11 @@ export function pageProblems(html, { base, locked }) {
     if (tags.length > 1 && !tags.every((t) => t === 'title' || t === 'meta')) out.push(`${key}: the same key on ${tags.length} boxes (only a title and its share copies may share one)`);
   }
   return out;
+}
+
+/** Ids a site's own scripts look up (getElementById): their text is the script's, never the editor's. */
+export function scriptIdsIn(jsSources) {
+  const ids = new Set();
+  for (const js of jsSources) for (const m of js.matchAll(/getElementById\(\s*['"]([^'"]+)['"]\s*\)/g)) ids.add(m[1]);
+  return ids;
 }

@@ -18,7 +18,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { EDITOR_PATH, LOCKED_FILES, SITE_PAGES } from '../functions/_lib/site-words/config.mjs';
-import { marks, pageProblems } from './lib/site_words_scan.mjs';
+import { marks, pageProblems, scriptIdsIn } from './lib/site_words_scan.mjs';
+
+const jsOf = (site) => [path.join('sites', site, 'assets'), path.join('shared', 'assets', 'js')].flatMap((d) => (fs.existsSync(d) ? fs.readdirSync(d, { recursive: true }) : []).filter((f) => String(f).endsWith('.js')).map((f) => fs.readFileSync(path.join(d, String(f)), 'utf8')));
 
 const arg = (n) => { const i = process.argv.indexOf(`--${n}`); return i > -1 ? process.argv[i + 1] : undefined; };
 const errors = [];
@@ -36,7 +38,7 @@ for (const dir of ['sites', 'dist']) {
       if (!name.endsWith('.html')) continue;
       const html = fs.readFileSync(path.join(root, name), 'utf8');
       const locked = !listed.has(name) || (LOCKED_FILES[site] || []).includes(name);
-      for (const p of pageProblems(html, { base: name.replace(/\.html$/, ''), locked })) errors.push(`${root}/${name}: ${p}`);
+      for (const p of pageProblems(html, { base: name.replace(/\.html$/, ''), locked, scriptIds: scriptIdsIn(jsOf(site)) })) errors.push(`${root}/${name}: ${p}`);
       pagesChecked += 1;
     }
   }
