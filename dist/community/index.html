@@ -164,9 +164,10 @@ gtag("js",new Date());gtag("set",{page_location:l.origin+l.pathname+(q?"?"+q:"")
     </div>
     <div class="small" data-form-status role="status" aria-live="polite"></div>
   </form>
-  <!-- Hidden until assets/data/hero.json names a photo (Scooter, 27 Sep 2026:
-       an event/dinner photo, not in hand yet). No empty placeholder ships. -->
-  <img class="wpc-hero__photo" id="hero-photo" alt="" loading="lazy">
+  <!-- Hidden until it has a photo (Scooter, 27 Sep 2026: an event/dinner photo, not in hand yet):
+       one put in through the site words editor (it sets data-loaded) or named in assets/data/hero.json.
+       No empty placeholder ships. -->
+  <img class="wpc-hero__photo" id="hero-photo" data-edit-img="index.hero-photo" alt="" loading="lazy">
 </header>
 
 <!-- Six coloured tiles in Scooter's order (27 Nov 2026): About, Core Values, Give and Take,

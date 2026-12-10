@@ -79,7 +79,7 @@ export function pageScreen({ site, session, page, boxes, drift, waitingCount, li
   const fields = boxes.map((b) => {
     if (b.kind === 'img') {
       return `<div class="box" data-box data-find="${esc(`${b.where} ${b.label} ${b.alt}`)}"><p class="where">${esc(b.where)} — ${esc(b.label)}${b.pending ? ' · <span class="tag">Not live yet</span>' : ''}</p>
-<img src="${esc(b.src)}" alt="${esc(b.alt)}"><p class="row"><a class="btn ghost" href="${EDITOR_PATH}/photo?p=${q(page.path)}&k=${encodeURIComponent(b.key)}">Change this photo</a></p></div>`;
+${b.src ? `<img src="${esc(b.src)}" alt="${esc(b.alt)}">` : '<p class="muted">No photo here yet. This space stays hidden on the site until you add one.</p>'}<p class="row"><a class="btn ghost" href="${EDITOR_PATH}/photo?p=${q(page.path)}&k=${encodeURIComponent(b.key)}">Change this photo</a></p></div>`;
     }
     const id = `f-${b.key.replace(/[^a-zA-Z0-9_-]/g, '_')}`;
     // `current` is plain text (escaped here); `raw` is our own page's encoded text (the browser decodes it).
@@ -88,7 +88,7 @@ export function pageScreen({ site, session, page, boxes, drift, waitingCount, li
     return `<div class="box" data-box data-find="${esc(b.where)} ${esc(b.label)} ${shown}"><label class="where" for="${id}">${esc(b.where)} — ${esc(b.label)}${b.pending ? ' · <span class="tag">Not live yet</span>' : ''}</label>
 <textarea id="${id}" name="t.${esc(b.key)}" rows="${lines}" data-orig-len="${(b.raw || '').length}">${shown}</textarea>
 <input type="hidden" name="o.${esc(b.key)}" value="${shown}">${b.changed ? `<label class="reset"><input type="checkbox" name="reset.${esc(b.key)}" value="1"> Go back to the original words</label>` : ''}
-<p class="note" data-long hidden>This is much longer than before. It may not fit the design; check it in Preview.</p></div>`;
+${b.rich !== undefined ? '<p class="muted">Words in [square brackets] stay a link or bold. Change any words, but keep the brackets.</p>' : ''}<p class="note" data-long hidden>This is much longer than before. It may not fit the design; check it in Preview.</p></div>`;
   }).join('');
   const gone = drift.length ? `<h2>No longer on the page</h2><p class="muted">Someone changed this page's design and these boxes are gone from it. Your words are kept here; they do not show on the site.</p>${drift.map((d) => `<div class="box"><p class="where">${esc(d.key)}</p><p>${esc(typeof d.value === 'string' ? d.value : `Photo: ${d.value?.alt || ''}`)}</p></div>`).join('')}` : '';
   return shell({ site, title: page.name, body: `
@@ -111,7 +111,7 @@ export function photoScreen({ site, session, page, box, message }) {
   return shell({ site, title: 'Change a photo', body: `
 <p class="muted"><a href="${EDITOR_PATH}/page?p=${q(page.path)}">Back to ${esc(page.name)}</a></p>
 <h1>Change this photo</h1>${msgBox(message)}
-<p class="where">${esc(box.where)}</p><img src="${esc(box.src)}" alt="${esc(box.alt)}" style="max-width:100%;max-height:240px;border-radius:8px">
+<p class="where">${esc(box.where)}</p>${box.src ? `<img src="${esc(box.src)}" alt="${esc(box.alt)}" style="max-width:100%;max-height:240px;border-radius:8px">` : '<p class="muted">No photo here yet.</p>'}
 <form method="post" action="${EDITOR_PATH}/photo" enctype="multipart/form-data" data-photo-form>${csrfField(session)}
 <input type="hidden" name="p" value="${esc(page.path)}"><input type="hidden" name="k" value="${esc(box.key)}">
 <p><label for="file">New photo</label><input id="file" name="file" type="file" accept="image/jpeg,image/png,image/webp,image/heic" required></p>

@@ -3,25 +3,41 @@
  *
  * - Who may sign in: EDITOR_ALLOWED_EMAILS (a Pages secret, comma-separated; never in this public repo).
  *   Missing or empty → nobody (fail closed).
- * - A code is 6 digits, lasts 10 minutes, works once, only the newest counts, 5 wrong tries lock it.
- * - The reply to "send me a code" is the same for every address, allowed or not, and every address is
- *   counted against the same limits: 5 codes an hour per address, 10 per connection, 200 a day per site.
- * - Only keyed hashes (SITE_WORDS_KEY) of the address, the code and the connection are stored for codes.
+ * - A code is 6 digits, lasts 10 minutes, works once, 5 wrong tries lock it. A code belongs to the
+ *   browser that asked for it (the __Host-wpsw-dev cookie, a random token): it can only be typed there,
+ *   and only that browser's newer code retires it. So a stranger who knows an editor's address can
+ *   neither retire the editor's code nor burn its tries; their own codes go to the editor's inbox,
+ *   where they are useless to them.
+ * - The reply to "send me a code" is the same for every address, allowed or not, comes back before any
+ *   mail is sent (the mail goes in waitUntil, so the time taken says nothing either), and every address
+ *   is counted against the same limits: 5 codes an hour per address and browser, 10 an hour per
+ *   connection, 30 a day per address and 200 a day per site. The two daily caps (which bound guessing)
+ *   do not count, and do not apply to, a browser that has signed in to that address before: a stranger
+ *   who uses them up cannot lock out an editor on their own phone or laptop.
+ * - A code email that fails is an alarm (lead-delivery incidents editor_code_failed /
+ *   editor_code_not_configured, the same alarm path as the forms), never only a log line.
+ * - Only keyed hashes (SITE_WORDS_KEY) of the address, the code, the browser token and the connection
+ *   are stored for codes.
  * - Sessions are D1 rows (only the cookie's hash is kept), tied to the host they were made on, revocable,
  *   cookie __Host-wpsw: HttpOnly, Secure, SameSite=Lax. Every write carries the session's CSRF token and
  *   a same-origin Origin header.
  * - Preview only: EDITOR_TEST_EMAIL signs in with a code that is never emailed; the e2e reads it with
- *   EDITOR_TEST_KEY. Refused on every production host whatever the environment says.
+ *   EDITOR_TEST_KEY. Only where isPreviewHost() holds: localhost, or a pages.dev preview whose
+ *   environment carries EDITOR_TEST_ON="on" (set on the preview environment only).
  */
-import { sendViaCloudflare, sendViaResend } from '../../api/lead.js';
+import { sendViaCloudflare, sendViaResend, reportOutcome } from '../../api/lead.js';
 import { dbOf, ensureSchema } from './store.mjs';
 import { isPreviewHost } from './config.mjs';
 
 export const COOKIE = '__Host-wpsw';
+/** The browser token a code is bound to (random; only its keyed hash is stored). */
+export const DEVICE_COOKIE = '__Host-wpsw-dev';
+const DEVICE_DAYS = 400;
 export const CODE_MINUTES = 10;
 export const CODE_MAX_TRIES = 5;
 export const SESSION_DAYS = 7;
-const PER_EMAIL_HOUR = 5;
+const PER_EMAIL_DEVICE_HOUR = 5;
+const PER_EMAIL_DAY = 30;
 const PER_IP_HOUR = 10;
 const PER_SITE_DAY = 200;
 const SIGNIN_TRIES_PER_IP_HOUR = 20;
@@ -48,7 +64,7 @@ export function allowedEmails(env) {
 }
 /** The preview-only test identity, or null on a production host or when unset. */
 export function testEmail(env, hostname) {
-  if (!isPreviewHost(hostname)) return null;
+  if (!isPreviewHost(hostname, env)) return null;
   const e = normalEmail(env?.EDITOR_TEST_EMAIL);
   return e && String(env?.EDITOR_TEST_KEY || '').length >= 24 ? e : null;
 }
@@ -82,44 +98,80 @@ export function codeMail(code, { site, preview }) {
   };
 }
 
+/** The browser token from the request, or a new one (then `cookie` must be set on the reply). */
+function deviceOf(request) {
+  const have = cookieValue(request, DEVICE_COOKIE);
+  if (/^[A-Za-z0-9_-]{32,64}$/.test(have)) return { token: have, cookie: null };
+  const token = randomToken(32);
+  return { token, cookie: `${DEVICE_COOKIE}=${token}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${DEVICE_DAYS * 86400}` };
+}
+
 /**
- * "Send me a code". Always resolves to { reply: 'sent' } or { reply: 'too_many' } — the same for an
- * address that may edit and one that may not (counted the same way, so the limit says nothing either).
- * `delivered` ('cloudflare' | 'resend' | 'failed' | 'not_configured' | 'test' | 'not_allowed') is for
- * logs and tests only and never reaches the page.
+ * "Send me a code". Resolves to { reply: 'sent' | 'too_many', cookie, done } — the same for an address
+ * that may edit and one that may not (counted the same way, so the limit says nothing either), and
+ * before any mail is sent. `cookie` (the browser token, when the browser had none) goes on the reply.
+ * `done` is the mail task: the caller hands it to waitUntil. It resolves to 'cloudflare' | 'resend' |
+ * 'failed' | 'not_configured' | 'test' | 'not_allowed' | 'limited', for logs and tests only.
  */
 export async function requestCode(env, request, { email, site }, now = Date.now()) {
   const db = dbOf(env);
   await ensureSchema(db);
   const url = new URL(request.url);
   const addr = normalEmail(email);
+  const device = deviceOf(request);
   const emailHash = await keyed(env, 'sw-email', addr);
+  const devHash = (await keyed(env, 'sw-dev', device.token)).slice(0, 22);
   const ipHash = (await keyed(env, 'sw-ip', ipOf(request) || 'none')).slice(0, 22);
   await db.prepare('DELETE FROM sw_code WHERE created_at < ?').bind(now - 2 * 86400000).run();
-  const c = await db.prepare('SELECT (SELECT COUNT(*) FROM sw_code WHERE email_hash = ? AND created_at > ?) AS mine, (SELECT COUNT(*) FROM sw_code WHERE ip_hash = ? AND created_at > ?) AS conn, (SELECT COUNT(*) FROM sw_code WHERE site = ? AND created_at > ?) AS daily')
-    .bind(emailHash, now - HOUR, ipHash, now - HOUR, site, now - 86400000).first();
-  if (Number(c?.mine) >= PER_EMAIL_HOUR || Number(c?.conn) >= PER_IP_HOUR || Number(c?.daily) >= PER_SITE_DAY) return { reply: 'too_many', delivered: 'limited' };
+  await db.prepare('DELETE FROM sw_trusted WHERE at < ?').bind(now - DEVICE_DAYS * 86400000).run();
+  const c = await db.prepare(`SELECT
+      (SELECT COUNT(*) FROM sw_code WHERE email_hash = ? AND dev_hash = ? AND created_at > ?) AS mine,
+      (SELECT COUNT(*) FROM sw_code WHERE ip_hash = ? AND created_at > ?) AS conn,
+      (SELECT COUNT(*) FROM sw_code WHERE email_hash = ? AND created_at > ? AND trusted = 0) AS addr_day,
+      (SELECT COUNT(*) FROM sw_code WHERE site = ? AND created_at > ? AND trusted = 0) AS daily,
+      (SELECT COUNT(*) FROM sw_trusted WHERE email_hash = ? AND dev_hash = ?) AS known`)
+    .bind(emailHash, devHash, now - HOUR, ipHash, now - HOUR, emailHash, now - 86400000, site, now - 86400000, emailHash, devHash).first();
+  const known = Number(c?.known) > 0;
+  const over = Number(c?.mine) >= PER_EMAIL_DEVICE_HOUR || Number(c?.conn) >= PER_IP_HOUR
+    || (!known && (Number(c?.addr_day) >= PER_EMAIL_DAY || Number(c?.daily) >= PER_SITE_DAY));
+  if (over) return { reply: 'too_many', cookie: device.cookie, done: Promise.resolve('limited') };
   const allowed = mayEdit(env, url.hostname, addr);
   // An address that may not edit gets a row too (a code nobody is ever sent), so it is limited the same.
   const code = sixDigits();
-  await db.prepare('UPDATE sw_code SET used_at = ? WHERE email_hash = ? AND used_at IS NULL').bind(now, emailHash).run();
-  await db.prepare('INSERT INTO sw_code (email_hash, site, code_hash, ip_hash, created_at, expires_at) VALUES (?,?,?,?,?,?)')
-    .bind(emailHash, site, await keyed(env, `sw-code:${emailHash}`, code), ipHash, now, now + CODE_MINUTES * 60000).run();
-  if (!allowed) return { reply: 'sent', delivered: 'not_allowed' };
+  // Only this browser's own older code for this address is retired; other browsers' codes are untouched.
+  await db.prepare('UPDATE sw_code SET used_at = ? WHERE email_hash = ? AND dev_hash = ? AND used_at IS NULL').bind(now, emailHash, devHash).run();
+  await db.prepare('INSERT INTO sw_code (email_hash, site, code_hash, ip_hash, dev_hash, trusted, created_at, expires_at) VALUES (?,?,?,?,?,?,?,?)')
+    .bind(emailHash, site, await keyed(env, `sw-code:${emailHash}`, code), ipHash, devHash, known ? 1 : 0, now, now + CODE_MINUTES * 60000).run();
+  const reply = (done) => ({ reply: 'sent', cookie: device.cookie, done });
+  if (!allowed) return reply(Promise.resolve('not_allowed'));
   if (addr === testEmail(env, url.hostname)) {
     await db.prepare('INSERT OR REPLACE INTO sw_test_code (email_hash, code, at) VALUES (?,?,?)').bind(emailHash, code, now).run();
-    return { reply: 'sent', delivered: 'test' };
+    return reply(Promise.resolve('test'));
   }
-  const mail = codeMail(code, { site, preview: isPreviewHost(url.hostname) });
+  return reply(sendCode(env, { to: addr, code, site, host: url.hostname, preview: isPreviewHost(url.hostname, env) }));
+}
+
+/** Emails one code (Cloudflare, then Resend). A failure on production raises the forms alarm. */
+export async function sendCode(env, { to, code, site, host = '', preview }) {
+  const mail = codeMail(code, { site, preview });
   let delivered;
-  const cf = await sendViaCloudflare(env, { to: addr, subject: mail.subject, text: mail.text });
-  if (cf.status === 'ok') delivered = 'cloudflare';
-  else {
-    const rs = await sendViaResend(env, { to: addr, subject: mail.subject, text: mail.text });
-    delivered = rs.status === 'ok' ? 'resend' : (cf.status === 'not_configured' && rs.status === 'not_configured' ? 'not_configured' : 'failed');
-  }
+  let detail = '';
+  try {
+    const cf = await sendViaCloudflare(env, { to, subject: mail.subject, text: mail.text });
+    if (cf.status === 'ok') delivered = 'cloudflare';
+    else {
+      const rs = await sendViaResend(env, { to, subject: mail.subject, text: mail.text });
+      delivered = rs.status === 'ok' ? 'resend' : (cf.status === 'not_configured' && rs.status === 'not_configured' ? 'not_configured' : 'failed');
+      detail = [cf.detail, rs.detail].filter(Boolean).join(' | ').slice(0, 300);
+    }
+  } catch (err) { delivered = 'failed'; detail = String(err).slice(0, 200); }
   console.log(`OUTPUT site-words code site=${site} by=${delivered}`);
-  return { reply: 'sent', delivered };
+  if (!preview) {
+    try {
+      await reportOutcome(env, { host, form: 'site words editor sign-in code', editor_code: delivered === 'failed' || delivered === 'not_configured' ? delivered : 'ok', detail: detail || `code email by ${delivered}` });
+    } catch (err) { console.error(`site-words: code alarm could not be raised site=${site}`, String(err).slice(0, 160)); }
+  }
+  return delivered;
 }
 
 /** Preview only: the newest code for the test identity (the e2e reads it; production → null). */
@@ -158,7 +210,10 @@ export async function signIn(env, request, { email, code, site }, now = Date.now
     return { ok: false, error };
   };
   const emailHash = await keyed(env, 'sw-email', addr);
-  const row = await db.prepare('SELECT id, code_hash, expires_at, tries, site FROM sw_code WHERE email_hash = ? AND used_at IS NULL ORDER BY id DESC').bind(emailHash).first();
+  // Only a code this browser asked for (a browser with no token can have none).
+  const token = cookieValue(request, DEVICE_COOKIE);
+  const devHash = /^[A-Za-z0-9_-]{32,64}$/.test(token) ? (await keyed(env, 'sw-dev', token)).slice(0, 22) : '';
+  const row = devHash ? await db.prepare('SELECT id, code_hash, expires_at, tries, site FROM sw_code WHERE email_hash = ? AND dev_hash = ? AND used_at IS NULL ORDER BY id DESC').bind(emailHash, devHash).first() : null;
   if (!/^\d{6}$/.test(typed) || !row) return fail('code_wrong');
   if (row.site !== site) return fail('code_wrong');
   if (Number(row.expires_at) < now) return fail('code_expired');
@@ -171,10 +226,11 @@ export async function signIn(env, request, { email, code, site }, now = Date.now
   if (!mayEdit(env, url.hostname, addr)) return fail('code_wrong');
   const claimed = await db.prepare('UPDATE sw_code SET used_at = ? WHERE id = ? AND used_at IS NULL').bind(now, row.id).run();
   if (Number(claimed?.meta?.changes) !== 1) return fail('code_wrong');
-  const token = randomToken(32);
+  await db.prepare('INSERT OR REPLACE INTO sw_trusted (email_hash, dev_hash, at) VALUES (?,?,?)').bind(emailHash, devHash, now).run();
+  const session = randomToken(32);
   await db.prepare('INSERT INTO sw_session (id_hash, email, site, host, csrf, created_at, expires_at) VALUES (?,?,?,?,?,?,?)')
-    .bind(await sha256b64(token), addr, site, url.hostname.toLowerCase(), randomToken(24), now, now + SESSION_DAYS * 86400000).run();
-  return { ok: true, cookie: `${COOKIE}=${token}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${SESSION_DAYS * 86400}` };
+    .bind(await sha256b64(session), addr, site, url.hostname.toLowerCase(), randomToken(24), now, now + SESSION_DAYS * 86400000).run();
+  return { ok: true, cookie: `${COOKIE}=${session}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${SESSION_DAYS * 86400}` };
 }
 
 function cookieValue(request, name) {

@@ -546,7 +546,8 @@
   }
 
   var heroPhoto = document.getElementById('hero-photo');
-  if (heroPhoto) {
+  // A photo put in through the site words editor arrives already set (data-loaded); it wins.
+  if (heroPhoto && !heroPhoto.hasAttribute('data-loaded')) {
     fetch('assets/data/hero.json').then(function (r) { return r.json(); }).then(function (hero) {
       if (!hero || !hero.photo) return; // stays hidden - no empty placeholder ships
       heroPhoto.src = hero.photo;

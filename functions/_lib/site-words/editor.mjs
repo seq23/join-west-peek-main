@@ -13,7 +13,7 @@
 import { EDITOR_PATH, PHOTO_PATH, SITE_PAGES, isPreviewHost, siteFor } from './config.mjs';
 import { dbOf, drafts, draftCounts, dropDrafts, ensureSchema, history, liveOverrides, mergeDrafts, publish, publishedKeys, recordUpload, restore, saveDraft, undo } from './store.mjs';
 import { authReady, csrfOk, randomToken, requestCode, sameOrigin, sessionOf, signIn, signOut, testCode, normalEmail } from './auth.mjs';
-import { applyOverrides, cleanText, collectBoxes, PHOTO_SRC_RE } from './rewrite.mjs';
+import { applyOverrides, cleanText, collectBoxes, PHOTO_SRC_RE, richTextProblem } from './rewrite.mjs';
 import { checkPhoto, RIGHTS_TEXT } from './photos.mjs';
 import { APP_JS, SIGN_IN_WORDS, codeScreen, doneScreen, emailScreen, historyScreen, pageScreen, pagesScreen, photoScreen, plainScreen, previewBar } from './ui.mjs';
 
@@ -83,7 +83,7 @@ export async function handleEditor(context) {
   await ensureSchema(db);
 
   if (sub === '/test-code' && method === 'GET') {
-    if (!isPreviewHost(url.hostname)) return new Response('Not found', { status: 404 });
+    if (!isPreviewHost(url.hostname, env)) return new Response('Not found', { status: 404 });
     const code = await testCode(env, request);
     return code ? json({ code }) : new Response('Not found', { status: 404 });
   }
@@ -96,8 +96,11 @@ export async function handleEditor(context) {
     const email = normalEmail(form.get('email'));
     if (!email.includes('@')) return html(emailScreen({ site, message: 'Type your email address.' }), 400);
     const r = await requestCode(env, request, { email, site });
-    if (r.reply === 'too_many') return html(emailScreen({ site, message: SIGN_IN_WORDS.too_many }), 429);
-    return html(codeScreen({ site, email }));
+    // The mail goes after the reply, so an address that may edit answers as fast as one that may not.
+    if (typeof context.waitUntil === 'function') context.waitUntil(r.done); else await r.done;
+    const out = r.reply === 'too_many' ? html(emailScreen({ site, message: SIGN_IN_WORDS.too_many }), 429) : html(codeScreen({ site, email }));
+    if (r.cookie) out.headers.append('set-cookie', r.cookie);
+    return out;
   }
   if (sub === '/sign-in' && method === 'POST') {
     const form = await request.formData();
@@ -124,7 +127,7 @@ export async function handleEditor(context) {
     if (sub === '/page') {
       const st = await pageState(env, url, site, page);
       if (!st) return html(plainScreen({ site, title: 'Page not found', line: 'This page could not be read. Nothing was changed.' }), 502);
-      const message = { saved: 'Saved. Not live yet: press Preview, then Publish.', photo: 'Photo saved. Not live yet: press Preview, then Publish.', discarded: 'The changes that were not live are gone.', nothing: 'No box was changed.' }[url.searchParams.get('m')] || '';
+      const message = { saved: 'Saved. Not live yet: press Preview, then Publish.', photo: 'Photo saved. Not live yet: press Preview, then Publish.', discarded: 'The changes that were not live are gone.', nothing: 'No box was changed.', brackets: 'A box with a link or bold words was NOT saved: keep each [ and ] pair, with words inside, and no new words before the first one. Every other box was saved.' }[url.searchParams.get('m')] || '';
       return html(pageScreen({ site, session, page, boxes: st.boxes, drift: st.drift, waitingCount: Object.keys(st.pending).length, liveCount: st.live.versionId ? 1 : 0, message }));
     }
     if (sub === '/preview') {
@@ -165,14 +168,19 @@ export async function handleEditor(context) {
     const st = await pageState(env, url, site, page);
     if (!st) return html(plainScreen({ site, title: 'Page not found', line: 'This page could not be read. Nothing was changed.' }), 502);
     const textKeys = new Set(st.boxes.filter((b) => b.kind === 'text').map((b) => b.key));
+    const richBox = new Map(st.boxes.filter((b) => b.rich !== undefined).map((b) => [b.key, b]));
     const changes = [];
+    let refused = 0;
     for (const [name, value] of form.entries()) {
       let m = /^t\.(.+)$/.exec(name);
       if (m) {
         if (!textKeys.has(m[1])) return html(plainScreen({ site, title: 'This page changed', line: 'This page changed while you were editing. Reload it and try again. Nothing was changed.' }), 409);
         const before = cleanText(form.get(`o.${m[1]}`));
         const text = cleanText(value);
-        if (text !== before) changes.push({ key: m[1], value: text });
+        if (text === before) continue;
+        // A link or bold part must keep its brackets; words that cannot go anywhere are refused, not lost silently.
+        if (richBox.has(m[1]) && richTextProblem(text, richBox.get(m[1]))) { refused += 1; continue; }
+        changes.push({ key: m[1], value: text });
         continue;
       }
       m = /^reset\.(.+)$/.exec(name);
@@ -186,8 +194,8 @@ export async function handleEditor(context) {
       if (c.value !== null && resets.has(c.key)) continue;
       await saveDraft(db, { site, page: page.path, key: c.key, kind: 'text', value: c.value, by });
     }
-    if (form.get('then') === 'preview') return go(`${EDITOR_PATH}/preview?p=${encodeURIComponent(page.path)}`);
-    return back(changes.length ? 'saved' : 'nothing');
+    if (form.get('then') === 'preview' && !refused) return go(`${EDITOR_PATH}/preview?p=${encodeURIComponent(page.path)}`);
+    return back(refused ? 'brackets' : changes.length ? 'saved' : 'nothing');
   }
   if (sub === '/photo') {
     const st = await pageState(env, url, site, page);

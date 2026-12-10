@@ -11,20 +11,26 @@
  * the whole ventures site carry no mark.
  * --published: reads the keys that have a published change from each live site
  * (<site>/edit-7k3q/published-keys) and fails when the built page lost one of them (that change
- * would silently stop showing). An unreadable answer is a NAMED STOP (exit 2), never a pass. A site
+ * would silently stop showing). It also WARNS (prints, does not fail) for each published key whose
+ * words in the source changed against --base-ref (default origin/main): the live page keeps showing
+ * the published words over the new ones, so the builder must tell the person who published them. An
+ * unreadable answer is a NAMED STOP (exit 2), never a pass. A site
  * where the editor is not deployed (404) or not set up (ready:false) can hold no published change;
  * that is printed as such.
  */
 import fs from 'node:fs';
+import { execFileSync } from 'node:child_process';
 import path from 'node:path';
 import { EDITOR_PATH, LOCKED_FILES, SITE_PAGES } from '../functions/_lib/site-words/config.mjs';
-import { marks, pageProblems, scriptIdsIn } from './lib/site_words_scan.mjs';
+import { marks, pageProblems, scriptIdsIn, rewordedKeys } from './lib/site_words_scan.mjs';
 
 const jsOf = (site) => [path.join('sites', site, 'assets'), path.join('shared', 'assets', 'js')].flatMap((d) => (fs.existsSync(d) ? fs.readdirSync(d, { recursive: true }) : []).filter((f) => String(f).endsWith('.js')).map((f) => fs.readFileSync(path.join(d, String(f)), 'utf8')));
 
 const arg = (n) => { const i = process.argv.indexOf(`--${n}`); return i > -1 ? process.argv[i + 1] : undefined; };
 const errors = [];
 let pagesChecked = 0;
+let warnings = 0;
+const baseRef = arg('base-ref') || 'origin/main';
 const LIVE = { community: 'https://joinwestpeek.com', productions: 'https://westpeekproductions.com' };
 
 for (const dir of ['sites', 'dist']) {
@@ -62,10 +68,19 @@ if (process.argv.includes('--published')) {
       if (!page) { errors.push(`${site} ${pagePath}: has published changes but the editor no longer lists the page`); continue; }
       const built = new Set(marks(fs.readFileSync(path.join('dist', site, page.file), 'utf8')).map((m) => m.key));
       for (const k of keys) { n += 1; if (!built.has(k)) errors.push(`${site} ${pagePath}: the published change "${k}" has no box on the built page any more; put the mark back or undo it in the editor first`); }
+      const src = path.join('sites', site, page.file);
+      let before = null;
+      try { before = execFileSync('git', ['show', `${baseRef}:${src}`], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }); } catch { before = null; }
+      if (before === null) { console.log(`site-words ${site} ${pagePath}: no ${src} at ${baseRef}, so reworded boxes cannot be told apart`); continue; }
+      const now = fs.readFileSync(src, 'utf8');
+      for (const k of rewordedKeys(before, now, keys)) {
+        warnings += 1;
+        console.log(`WARN site-words ${site} ${pagePath} "${k}": this change rewords a box that has a published change; the live page keeps showing the published words, not the new ones. Tell whoever published it, or undo it in the editor.`);
+      }
     }
     console.log(`site-words ${site}: ${n} published key(s) read from ${base}`);
   }
 }
 
 if (errors.length) { console.error(`validate:site-words FAIL (${errors.length})`); for (const e of errors) console.error(`  - ${e}`); process.exit(1); }
-console.log(`validate:site-words PASS (${pagesChecked} pages)`);
+console.log(`validate:site-words PASS (${pagesChecked} pages${warnings ? `, ${warnings} warning(s)` : ''})`);

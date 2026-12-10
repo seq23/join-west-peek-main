@@ -4,6 +4,7 @@
  *
  *   sw_signin_try  refused sign-ins per connection (hashed), for the limit
  *   sw_code     sign-in codes: a keyed hash of the address and of the code, never either in the clear
+ *   sw_trusted  which browser (keyed hash of its random token) has signed in to which address before
  *   sw_session  server-side sessions (hash of the cookie, the host it was made on, its CSRF token)
  *   sw_draft    words and photos saved but not live (one row per box)
  *   sw_version  every publish, undo and restore: the page's whole set of changes, append-only
@@ -34,6 +35,16 @@ export const MIGRATIONS = [
       'CREATE TABLE IF NOT EXISTS sw_test_code (email_hash TEXT PRIMARY KEY, code TEXT NOT NULL, at INTEGER NOT NULL)',
       'CREATE TABLE IF NOT EXISTS sw_upload (id TEXT PRIMARY KEY, site TEXT NOT NULL, page TEXT NOT NULL, key TEXT NOT NULL, r2_key TEXT NOT NULL, mime TEXT NOT NULL, bytes INTEGER NOT NULL, width INTEGER, height INTEGER, sha256 TEXT NOT NULL, alt TEXT NOT NULL, rights_confirmed INTEGER NOT NULL, rights_text TEXT NOT NULL, by TEXT NOT NULL, at INTEGER NOT NULL)'
     ]
+  },
+  {
+    // A code belongs to the browser that asked for it; a browser that signed in before skips the daily caps.
+    version: 2,
+    sql: [
+      'ALTER TABLE sw_code ADD COLUMN dev_hash TEXT',
+      'ALTER TABLE sw_code ADD COLUMN trusted INTEGER NOT NULL DEFAULT 0',
+      'CREATE INDEX IF NOT EXISTS sw_code_dev ON sw_code (email_hash, dev_hash, created_at)',
+      'CREATE TABLE IF NOT EXISTS sw_trusted (email_hash TEXT NOT NULL, dev_hash TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (email_hash, dev_hash))'
+    ]
   }
 ];
 
@@ -51,7 +62,8 @@ export async function ensureSchema(db) {
   const done = new Set(((await db.prepare('SELECT version FROM sw_schema_version').all()).results || []).map((r) => Number(r.version)));
   for (const m of MIGRATIONS) {
     if (done.has(m.version)) continue;
-    if (m.version > 1) for (const s of m.sql) await db.prepare(s).run();
+    // Two first requests may race: a column the other one already added is not an error.
+    if (m.version > 1) for (const s of m.sql) { try { await db.prepare(s).run(); } catch (err) { if (!/duplicate column/i.test(String(err))) throw err; } }
     await db.prepare('INSERT OR IGNORE INTO sw_schema_version (version, applied_at) VALUES (?, ?)').bind(m.version, Date.now()).run();
   }
   ready.add(db);

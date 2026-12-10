@@ -81,11 +81,17 @@ for (const name of PROJECTS) {
   if (env === 'preview') {
     vars.EDITOR_TEST_EMAIL = { type: 'plain_text', value: 'editor-test@preview.invalid' };
     vars.EDITOR_TEST_KEY = { type: 'secret_text', value: testKey };
+    // The test sign-in and TEST-marked mail exist only where this is on (config.mjs isPreviewHost).
+    vars.EDITOR_TEST_ON = { type: 'plain_text', value: 'on' };
+  } else {
+    // Production never carries the test identity or the preview switch; a stray one is removed.
+    for (const k of ['EDITOR_TEST_ON', 'EDITOR_TEST_EMAIL', 'EDITOR_TEST_KEY']) if (cfg.env_vars?.[k]) vars[k] = null;
   }
   patch.env_vars = vars;
   await cf(`/pages/projects/${name}`, { method: 'PATCH', body: JSON.stringify({ deployment_configs: { [env]: patch } }) });
   const after = (await cf(`/pages/projects/${name}`)).deployment_configs?.[env] || {};
-  const ok = after.d1_databases?.SITE_WORDS_DB?.id === db.uuid && after.r2_buckets?.SITE_WORDS_PHOTOS?.name === bucket && after.env_vars?.SITE_WORDS_KEY && after.env_vars?.EDITOR_ALLOWED_EMAILS;
+  const switchRight = env === 'preview' ? after.env_vars?.EDITOR_TEST_ON?.value === 'on' : !after.env_vars?.EDITOR_TEST_ON && !after.env_vars?.EDITOR_TEST_KEY;
+  const ok = after.d1_databases?.SITE_WORDS_DB?.id === db.uuid && after.r2_buckets?.SITE_WORDS_PHOTOS?.name === bucket && after.env_vars?.SITE_WORDS_KEY && after.env_vars?.EDITOR_ALLOWED_EMAILS && switchRight;
   if (!ok) stop(1, `NAMED STOP site-words:setup: ${name} ${env} does not show the bindings after the update`);
   done.push(`${name}: bound (${allowed.length} allowed address${allowed.length === 1 ? '' : 'es'})`);
 }

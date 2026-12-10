@@ -72,10 +72,16 @@ export function siteFor(url, env) {
 /**
  * A preview of one of the two Pages projects, or a local run. Anything else counts as production
  * (fail closed): the test sign-in and TEST-marked mail exist only here.
+ *
+ * A host name alone cannot tell: a production deployment's own <hash>.<project>.pages.dev address
+ * serves the production environment too (functions/api/lead.js says the same). So a pages.dev host is
+ * a preview only when its environment also carries EDITOR_TEST_ON="on", which `site-words:setup --env
+ * preview` sets on the PREVIEW environment only (and the production run removes if found there).
  */
-export function isPreviewHost(hostname) {
+export function isPreviewHost(hostname, env) {
   const h = String(hostname || '').toLowerCase();
   if (h === 'localhost' || h === '127.0.0.1') return true;
+  if (String(env?.EDITOR_TEST_ON || '').trim() !== 'on') return false;
   return Object.values(PREVIEW_SUFFIX).some((s) => h.endsWith(s));
 }
 

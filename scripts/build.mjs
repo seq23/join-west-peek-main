@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { SERVICES } from "../functions/_lib/services.mjs";
+import { routesFor } from "./lib/routes.mjs";
 
 const target = process.argv[2];
 if (!target) {
@@ -24,9 +25,13 @@ fs.mkdirSync(out, { recursive: true });
 
 copyRecursive(src, out);
 
-// functions/_middleware.js (site words + photos) runs on every route the Functions are invoked for.
-// Static files under /assets/ never carry editable words, so they skip the Functions altogether.
-fs.writeFileSync(path.join(out, "_routes.json"), JSON.stringify({ version: 1, include: ["/*"], exclude: ["/assets/*"] }) + "\n");
+// Which requests run the Functions at all (_routes.json). Only the routes the functions/ tree defines,
+// plus, on the two edited sites, the pages the site words editor lists (functions/_middleware.js lays
+// the published words over those). Every other page, every asset and the whole ventures site stay
+// static: no Functions run, no store read, no request quota used.
+const routes = routesFor(target);
+if (routes.include.length > 100) fail(`_routes.json for ${target} would have ${routes.include.length} rules; Pages allows 100`);
+fs.writeFileSync(path.join(out, "_routes.json"), JSON.stringify(routes) + "\n");
 
 // Give and Take submissions are closed for the first launch (Scooter, 28 Nov 2026: "show 'Opening
 // soon' and no form ... keep the form built behind it"). The source pages keep the ask box, the board
@@ -584,3 +589,4 @@ function copyRecursive(from, to) {
     }
   }
 }
+

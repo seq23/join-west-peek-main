@@ -20,6 +20,10 @@ import { fakeD1 } from './lib/fake_d1.mjs';
 import { checkPhoto, MAX_PHOTO_BYTES } from '../functions/_lib/site-words/photos.mjs';
 import { pageProblems, candidates } from './lib/site_words_scan.mjs';
 import { siteOf, isPreviewHost, pagePath } from '../functions/_lib/site-words/config.mjs';
+import { routesFor } from './lib/routes.mjs';
+import { richCandidates, richProblem, rewordedKeys } from './lib/site_words_scan.mjs';
+import { richSegments, richTextProblem } from '../functions/_lib/site-words/rewrite.mjs';
+import { incidentsFor, healthyFor } from '../functions/_lib/lead-delivery.mjs';
 import * as auth from '../functions/_lib/site-words/auth.mjs';
 import * as store from '../functions/_lib/site-words/store.mjs';
 import { onRequest as middleware } from '../functions/_middleware.js';
@@ -83,20 +87,48 @@ async function partA() {
   // Hosts.
   check('ventures is never edited', siteOf('westpeek.ventures') === null && siteOf('west-peek-ventures.pages.dev') === null && siteOf('x.west-peek-ventures.pages.dev') === null);
   check('both sites are edited', siteOf('joinwestpeek.com') === 'community' && siteOf('www.westpeekproductions.com') === 'productions');
-  check('production hosts are not previews', !isPreviewHost('joinwestpeek.com') && !isPreviewHost('west-peek-community.pages.dev') && !isPreviewHost('westpeekproductions.com') && isPreviewHost('site-words.west-peek-community.pages.dev'));
+  const ON = { EDITOR_TEST_ON: 'on' };
+  check('production hosts are not previews', !isPreviewHost('joinwestpeek.com', ON) && !isPreviewHost('west-peek-community.pages.dev', ON) && !isPreviewHost('westpeekproductions.com', ON) && isPreviewHost('site-words.west-peek-community.pages.dev', ON));
+  check('a production deploy\'s own <hash>.pages.dev address is not a preview (no EDITOR_TEST_ON)', !isPreviewHost('3f2a91c0.west-peek-community.pages.dev', {}) && !isPreviewHost('3f2a91c0.west-peek-productions.pages.dev', { EDITOR_TEST_ON: 'off' }) && !isPreviewHost('3f2a91c0.west-peek-community.pages.dev'));
+
+  // Routes: Functions run only where needed; ventures and every unlisted page stay static.
+  const rc = routesFor('community'); const rv = routesFor('ventures'); const rp = routesFor('productions');
+  check('ventures runs Functions on no page (only the function routes)', !rv.include.includes('/*') && !rv.include.includes('/') && rv.include.includes('/api/lead') && rv.include.every((r) => !r.endsWith('.html')));
+  check('the edited sites run Functions only on listed pages, never every route or a locked page', !rc.include.includes('/*') && rc.include.includes('/') && rc.include.includes('/about') && rc.include.includes('/about.html') && !rc.include.includes('/privacy') && !rc.include.includes('/update.html') && rp.include.includes('/work') && !rp.include.includes('/privacy'));
+  check('the editor, photos and every existing function route still run', ['/edit-7k3q', '/edit-7k3q/*', '/site-photos/*', '/api/lead', '/api/email-code', '/f/*', '/update', '/form-page', '/portal/*', '/dashboard/*'].every((r) => rc.include.includes(r) && rp.include.includes(r)));
+  check('routes stay inside the Pages limit of 100 rules', [rc, rv, rp].every((r) => r.include.length + r.exclude.length <= 100));
+
+  // Rich boxes: a paragraph with a link or bold words is one box; brackets keep the parts.
+  const rcand = richCandidates('<p>Read <a data-edit="index.this" href="/x" class="k">this</a> now.</p><p class="wpc-breadcrumb"><a href="/">Home</a> / About</p><li><em>(Ours <a href="/p">here</a>.)</em></li>', 'index');
+  check('the key script makes one rich box per mixed paragraph, link kept, old mark moved, breadcrumbs and nesting skipped', rcand.length === 1 && rcand[0].html === '<p data-edit="index.read-this-now" data-edit-rich="1"><span data-edit-part>Read </span><a href="/x" class="k" data-edit-part>this</a><span data-edit-part> now.</span></p>', JSON.stringify(rcand));
+  check('a rich box with words outside its parts fails the check', /outside them/.test(richProblem('Read <a data-edit-part href="/x">this</a>', 1) || ''));
+  check('a rich box whose count is wrong fails the check', /holds 1/.test(richProblem('<span data-edit-part>Read </span><a data-edit-part href="/x">this</a>', 2) || ''));
+  check('a sound rich box passes the check', richProblem('<span data-edit-part>Read </span><a href="/x" data-edit-part>this</a>', 1) === null);
+  const seg = richSegments('Read [that] now.', 1);
+  check('brackets split into plain runs and kept parts', seg && seg.kept[0] === 'that' && seg.plain[0] === 'Read ' && seg.plain[1] === ' now.');
+  check('a dropped, extra, empty or nested bracket is refused', richSegments('Read that now.', 1) === null && richSegments('[Read] [that]', 1) === null && richSegments('Read [] now', 1) === null && richSegments('Read [th[at]] now', 1) === null && richSegments('Read [that now', 1) === null);
+  const leadBox = { rich: 1, parts: ['k', 'p'] };
+  check('words typed before a link that opens the line are refused (nowhere to put them)', richTextProblem('Hi [Speaker count] Every', leadBox) === 'no_room' && richTextProblem('[Speaker count] Every', leadBox) === null);
+
+  // Release check: a published box reworded in the source is named.
+  check('a published box whose source words changed is named; unchanged and unpublished ones are not', JSON.stringify(rewordedKeys('<p data-edit="index.a">One</p><p data-edit="index.b">Two</p><p data-edit="index.c">Three</p>', '<p data-edit="index.a">One!</p><p data-edit="index.b">Two</p><p data-edit="index.c">3</p>', ['index.a', 'index.b'])) === '["index.a"]');
+
+  // Alarm codes for the code email.
+  check('a failed or unconfigured code email is an alarm incident, a sent one closes it', incidentsFor({ editor_code: 'failed' }).includes('editor_code_failed') && incidentsFor({ editor_code: 'not_configured' }).includes('editor_code_not_configured') && incidentsFor({ editor_code: 'ok' }).length === 0 && healthyFor({ editor_code: 'ok' }).includes('editor_code_failed') && !healthyFor({ editor_code: 'ok' }).includes('delivery_failed'));
   check('page paths normalise', pagePath('/about.html') === '/about' && pagePath('/about/') === '/about' && pagePath('/index.html') === '/');
 
   // Codes and sessions on a real SQLite.
   store.resetSchemaMemo();
   const db = fakeD1();
-  const env = { SITE_WORDS_DB: db, SITE_WORDS_KEY: 'k'.repeat(40), EDITOR_ALLOWED_EMAILS: 'Allowed@Example.com, second@example.com', EDITOR_TEST_EMAIL: 'editor-test@preview.invalid', EDITOR_TEST_KEY: 't'.repeat(30) };
-  const req = (host, { ip = '1.1.1.1', cookie, key } = {}) => new Request(`https://${host}/edit-7k3q`, { headers: { 'cf-connecting-ip': ip, ...(cookie ? { cookie } : {}), ...(key ? { 'x-editor-test-key': key } : {}) } });
+  const env = { SITE_WORDS_DB: db, SITE_WORDS_KEY: 'k'.repeat(40), EDITOR_ALLOWED_EMAILS: 'Allowed@Example.com, second@example.com', EDITOR_TEST_EMAIL: 'editor-test@preview.invalid', EDITOR_TEST_KEY: 't'.repeat(30), EDITOR_TEST_ON: 'on' };
+  // Every request comes from one browser (its __Host-wpsw-dev token) unless a case names another.
+  const req = (host, { ip = '1.1.1.1', cookie, key, dev = 'd'.repeat(40) } = {}) => { const c = [cookie, dev ? `${auth.DEVICE_COOKIE}=${dev}` : ''].filter(Boolean).join('; '); return new Request(`https://${host}/edit-7k3q`, { headers: { 'cf-connecting-ip': ip, ...(c ? { cookie: c } : {}), ...(key ? { 'x-editor-test-key': key } : {}) } }); };
   const PREV = 'site-words.west-peek-community.pages.dev';
   const PROD = 'joinwestpeek.com';
   const T0 = Date.UTC(2026, 11, 9, 15);
   const sent = await auth.requestCode(env, req(PREV), { email: 'editor-test@preview.invalid', site: 'community' }, T0);
   const stranger = await auth.requestCode(env, req(PREV, { ip: '2.2.2.2' }), { email: 'stranger@example.com', site: 'community' }, T0);
-  check('an unknown address gets the same reply as an allowed one', sent.reply === 'sent' && stranger.reply === 'sent' && stranger.delivered === 'not_allowed');
+  check('an unknown address gets the same reply as an allowed one', sent.reply === 'sent' && stranger.reply === 'sent' && (await stranger.done) === 'not_allowed');
   check('no address or code is stored in the clear', !JSON.stringify((await db.prepare('SELECT * FROM sw_code').all()).results).includes('stranger@'));
   const code = await auth.testCode(env, req(PREV, { key: env.EDITOR_TEST_KEY }));
   check('the preview test code is readable with the key', /^\d{6}$/.test(code || ''));
@@ -123,6 +155,65 @@ async function partA() {
   const perIp = [];
   for (let i = 0; i < 11; i += 1) perIp.push((await auth.requestCode(env, req(PREV, { ip: '8.8.8.8' }), { email: `n${i}@example.com`, site: 'community' }, T0 + 6000 + i)).reply);
   check('the eleventh code an hour from one connection is refused', perIp[9] === 'sent' && perIp[10] === 'too_many');
+
+  // Lockout by a stranger who knows an editor's address (fresh store, so the counts are this case's own).
+  {
+    const db2 = fakeD1();
+    const e2 = { ...env, SITE_WORDS_DB: db2 };
+    const ME = 'editor-test@preview.invalid';
+    const A = 'a'.repeat(40);
+    const T1 = T0 + 86400000;
+    const fresh = await auth.requestCode(e2, req(PREV, { dev: '' }), { email: 'x@example.com', site: 'community' }, T1);
+    check('a browser with no token is given one (HttpOnly, Secure, __Host-)', /^__Host-wpsw-dev=[A-Za-z0-9_-]{32,}; Path=\/; HttpOnly; Secure; SameSite=Lax/.test(fresh.cookie || ''), fresh.cookie);
+    await auth.requestCode(e2, req(PREV, { dev: A, ip: '10.0.0.1' }), { email: ME, site: 'community' }, T1);
+    const codeA = await auth.testCode(e2, req(PREV, { key: e2.EDITOR_TEST_KEY }));
+    const strangerAsks = [];
+    for (let i = 0; i < 6; i += 1) strangerAsks.push((await auth.requestCode(e2, req(PREV, { dev: `s${i}`.padEnd(40, 'x'), ip: `11.0.0.${i}` }), { email: ME, site: 'community' }, T1 + 1000 + i)).reply);
+    check('a stranger asking for the editor\'s address 6 times is not refused (each browser has its own count)', strangerAsks.every((r) => r === 'sent'));
+    check('the editor\'s code cannot be typed in another browser', (await auth.signIn(e2, req(PREV, { dev: 's0'.padEnd(40, 'x'), ip: '11.0.0.0' }), { email: ME, code: codeA, site: 'community' }, T1 + 2000)).error === 'code_wrong');
+    check('a browser with no token can use no code', (await auth.signIn(e2, req(PREV, { dev: '', ip: '11.0.0.9' }), { email: ME, code: codeA, site: 'community' }, T1 + 2000)).error === 'code_wrong');
+    const wrongA = codeA === '111111' ? '222222' : '111111';
+    for (let i = 0; i < 6; i += 1) await auth.signIn(e2, req(PREV, { dev: 's1'.padEnd(40, 'x'), ip: '11.0.0.1' }), { email: ME, code: wrongA, site: 'community' }, T1 + 3000);
+    const mine = await auth.signIn(e2, req(PREV, { dev: A, ip: '10.0.0.1' }), { email: ME, code: codeA, site: 'community' }, T1 + 4000);
+    check('after all that, the editor\'s own code still signs them in (not retired, not locked)', mine.ok, JSON.stringify(mine));
+    // The daily caps: a stranger can use them up for new browsers, never for one that signed in before.
+    for (let i = 0; i < 30; i += 1) await auth.requestCode(e2, req(PREV, { dev: `c${i}`.padEnd(40, 'y'), ip: `12.0.${Math.floor(i / 9)}.${i}` }), { email: ME, site: 'community' }, T1 + 5000 + i);
+    check('a new browser is refused once the address has had 30 codes in a day', (await auth.requestCode(e2, req(PREV, { dev: 'n'.repeat(40), ip: '13.0.0.1' }), { email: ME, site: 'community' }, T1 + 6000)).reply === 'too_many');
+    check('the editor\'s own browser still gets a code after a stranger used up the daily cap', (await auth.requestCode(e2, req(PREV, { dev: A, ip: '10.0.0.1' }), { email: ME, site: 'community' }, T1 + 6000)).reply === 'sent');
+    for (let i = 0; i < 200; i += 1) await auth.requestCode(e2, req(PREV, { dev: `z${i}`.padEnd(40, 'z'), ip: `14.0.${Math.floor(i / 9)}.${i % 9}` }), { email: `n${i}@example.com`, site: 'community' }, T1 + 7000 + i);
+    check('a new browser is refused once the site has had 200 codes in a day', (await auth.requestCode(e2, req(PREV, { dev: 'm'.repeat(40), ip: '15.0.0.1' }), { email: 'other@example.com', site: 'community' }, T1 + 8000)).reply === 'too_many');
+    check('the editor\'s own browser still gets a code after a stranger used up the site cap', (await auth.requestCode(e2, req(PREV, { dev: A, ip: '10.0.0.2' }), { email: ME, site: 'community' }, T1 + 8000)).reply === 'sent');
+  }
+
+  // The reply never waits for the mail (no timing tell), and a failed code email raises the alarm.
+  {
+    const db3 = fakeD1();
+    const reports = [];
+    let hang = true;
+    const mailer = { fetch: async (u, init) => {
+      const path = new URL(u).pathname;
+      if (path === '/report') { reports.push(JSON.parse(init.body)); return new Response('{}', { status: 200 }); }
+      if (hang) return new Promise(() => {});
+      return new Response('{"ok":false}', { status: 500 });
+    } };
+    const e3 = { SITE_WORDS_DB: db3, SITE_WORDS_KEY: 'k'.repeat(40), EDITOR_ALLOWED_EMAILS: 'allowed@example.com', FORMS_MAILER: mailer, FORMS_MAILER_SECRET: 's'.repeat(20) };
+    const timer = (ms) => new Promise((r) => setTimeout(() => r('timeout'), ms));
+    const fast = await Promise.race([auth.requestCode(e3, req(PROD, { dev: 'q'.repeat(40) }), { email: 'allowed@example.com', site: 'community' }, T0), timer(1500)]);
+    check('an allowed address gets its reply while its mail is still being sent', fast !== 'timeout' && fast.reply === 'sent' && (await Promise.race([fast.done, timer(50)])) === 'timeout');
+    hang = false;
+    const failed = await auth.requestCode(e3, req(PROD, { dev: 'r'.repeat(40) }), { email: 'allowed@example.com', site: 'community' }, T0 + 1);
+    check('a failed code email ends as failed, never sent', (await failed.done) === 'failed');
+    check('a failed code email on production raises the editor_code_failed alarm', reports.some((r) => r.editor_code === 'failed' && r.host === PROD), JSON.stringify(reports));
+    const before = reports.length;
+    const onPreview = await auth.requestCode({ ...e3, EDITOR_ALLOWED_EMAILS: 'allowed@example.com', EDITOR_TEST_ON: 'on' }, req(PREV, { dev: 's'.repeat(40) }), { email: 'allowed@example.com', site: 'community' }, T0 + 2);
+    check('a failed code email on a preview raises no alarm (TEST only)', (await onPreview.done) === 'failed' && reports.length === before);
+    const notSet = await auth.requestCode({ ...e3, FORMS_MAILER: undefined }, req(PROD, { dev: 't'.repeat(40) }), { email: 'allowed@example.com', site: 'community' }, T0 + 3);
+    check('no way to send a code ends as not_configured (an alarm incident), never sent', (await notSet.done) === 'not_configured');
+    hang = true;
+    const ctxWait = [];
+    const ctxRes = await Promise.race([handleEditor({ request: new Request(`https://${PROD}/edit-7k3q/code`, { method: 'POST', headers: { origin: `https://${PROD}`, 'cf-connecting-ip': '16.0.0.1', cookie: `${auth.DEVICE_COOKIE}=${'u'.repeat(40)}` }, body: new URLSearchParams({ email: 'allowed@example.com' }) }), env: { ...e3, ASSETS: { fetch: async () => new Response('x') } }, waitUntil: (p) => ctxWait.push(p) }).then((r) => r), timer(1500)]);
+    check('the editor hands the mail to waitUntil and answers at once', ctxRes !== 'timeout' && ctxRes.status === 200 && ctxWait.length === 1);
+  }
   // Sessions.
   await auth.requestCode(env, req(PREV, { ip: '4.4.4.4' }), { email: 'editor-test@preview.invalid', site: 'community' }, T0 + 7000);
   const ok = await auth.signIn(env, req(PREV, { ip: '4.4.4.4' }), { email: 'editor-test@preview.invalid', code: await auth.testCode(env, req(PREV, { key: env.EDITOR_TEST_KEY })), site: 'community' }, T0 + 7000);
@@ -153,7 +244,7 @@ async function partA() {
   check('a production code email does not say TEST', !/TEST/.test(auth.codeMail('123456', { site: 'productions', preview: false }).subject));
   // Delivery outage: the reply is the same, the delivery is "not_configured", never "sent by" anything.
   const out = await auth.requestCode({ ...env, EDITOR_ALLOWED_EMAILS: 'allowed@example.com' }, req(PREV, { ip: '5.5.5.5' }), { email: 'allowed@example.com', site: 'community' }, T0 + 10000);
-  check('with no mail channel the code is not claimed as sent by any channel', out.reply === 'sent' && out.delivered === 'not_configured');
+  check('with no mail channel the code is not claimed as sent by any channel', out.reply === 'sent' && (await out.done) === 'not_configured');
 
   // Publishing, undo, restore, audit.
   const P = { site: 'community', page: '/', by: 'allowed@example.com' };

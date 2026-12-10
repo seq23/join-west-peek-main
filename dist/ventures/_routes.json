@@ -1,1 +1,1 @@
-{"version":1,"include":["/*"],"exclude":["/assets/*"]}
+{"version":1,"include":["/api/email-code","/api/give-take/board","/api/lead","/api/member-count","/api/podcast-feed","/api/workshops","/dashboard","/dashboard/*","/edit-7k3q","/edit-7k3q/*","/f/*","/form-page","/portal","/portal/*","/site-photos/*","/update"],"exclude":[]}

@@ -49,10 +49,80 @@ export function marks(html) {
       const inner = html.slice(m.index + m[0].length, end).replace(new RegExp(`</${tag}>$`, 'i'), '');
       mark.inner = inner;
       mark.textOnly = !inner.includes('<');
+      mark.rich = attr(m[0], 'data-edit-rich');
     }
     out.push(mark);
   }
   return out;
+}
+
+/**
+ * Rich boxes: a paragraph, list item or caption whose words hold a link or bold/italic words. It is one
+ * box (data-edit="<key>" data-edit-rich="<n>") whose every word sits in a part: plain runs in
+ * <span data-edit-part>, the n kept parts are the original <a>/<strong>/<em>/<b> with data-edit-part
+ * added (their href, class and target untouched). The editor shows the kept parts in [square brackets];
+ * only words change, never a link or a tag.
+ */
+export const RICH_TAGS = ['p', 'li', 'figcaption'];
+const KEPT_RE = /<(a|strong|em|b)(\s[^>]*)?>([^<]*)<\/\1>/gi;
+
+/** [{ index, end, key, html }] — the rich boxes the key script would make (already-rich ones skipped). */
+export function richCandidates(html, base, { scriptIds = new Set(), taken = new Set(marks(html).map((m) => m.key)) } = {}) {
+  const ranges = lockedRanges(html);
+  const out = [];
+  for (const m of html.matchAll(new RegExp(`<(${RICH_TAGS.join('|')})(\\s[^>]*)?>`, 'gi'))) {
+    const tag = m[1].toLowerCase();
+    const open = m[0];
+    if (inRanges(ranges, m.index) || /\sdata-[a-z-]+=/i.test(open) || /\s(hidden|aria-hidden)[\s>=]/i.test(open) || /breadcrumb/i.test(attr(open, 'class') || '')) continue;
+    if (scriptIds.has(attr(open, 'id'))) continue;
+    const end = blockEnd(html, m.index, tag);
+    const inner = html.slice(m.index + open.length, end).replace(new RegExp(`</${tag}>$`, 'i'), '');
+    const kept = [...inner.matchAll(KEPT_RE)];
+    if (!kept.length || inner.replace(KEPT_RE, '').includes('<')) continue;
+    const bare = inner.replace(KEPT_RE, '');
+    if (!/[A-Za-z]/.test(bare.replace(/&[a-z]+;/gi, '')) || /[[\]]/.test(inner.replace(/<[^>]*>/g, ''))) continue;
+    let body = '';
+    let at = 0;
+    const plain = (t) => (/\S/.test(t) ? `<span data-edit-part>${t}</span>` : t);
+    for (const k of kept) {
+      body += plain(inner.slice(at, k.index));
+      const attrs = (k[2] || '').replace(/\sdata-edit="[^"]*"/i, '');
+      body += `<${k[1]}${attrs} data-edit-part>${k[3]}</${k[1]}>`;
+      at = k.index + k[0].length;
+    }
+    body += plain(inner.slice(at));
+    let key = `${base}.${slug(inner.replace(/<[^>]*>/g, ' '))}`;
+    for (let n = 2; taken.has(key); n += 1) key = `${base}.${slug(inner.replace(/<[^>]*>/g, ' '))}-${n}`;
+    taken.add(key);
+    out.push({ index: m.index, end, key, html: `<${tag}${open.slice(1 + tag.length, -1)} data-edit="${key}" data-edit-rich="${kept.length}">${body}</${tag}>` });
+  }
+  return out;
+}
+
+/** What is wrong with one rich box's inner HTML (null when sound). */
+export function richProblem(inner, n) {
+  const parts = [...inner.matchAll(/<([a-z]+)(\s[^>]*)?\sdata-edit-part(\s[^>]*)?>([^<]*)<\/\1>/gi)];
+  const rest = inner.replace(/<([a-z]+)(\s[^>]*)?\sdata-edit-part(\s[^>]*)?>([^<]*)<\/\1>/gi, '');
+  if (/\S/.test(rest)) return 'every word in a rich box sits in a data-edit-part (it holds words or markup outside them)';
+  const kept = parts.filter((p) => p[1].toLowerCase() !== 'span');
+  if (kept.length !== Number(n)) return `data-edit-rich says ${n} kept part(s) but it holds ${kept.length}`;
+  if (parts.some((p) => /\sdata-edit=/.test(p[0]))) return 'a part inside a rich box carries its own data-edit';
+  if (parts.some((p) => /[[\]]/.test(p[4]))) return 'a rich box\'s words hold [ or ], which the editor uses to mark the kept parts';
+  return null;
+}
+
+/** The published keys whose source words differ between two versions of a page (both must hold the box). */
+export function rewordedKeys(beforeHtml, nowHtml, keys) {
+  return keys.filter((k) => { const was = boxText(beforeHtml, k); const is = boxText(nowHtml, k); return was !== null && is !== null && was !== is; });
+}
+
+/** The source words of one key (text marks: the inner HTML, whitespace folded; metas: content), or null. */
+export function boxText(html, key) {
+  const m = marks(html).find((x) => x.key === key);
+  if (!m) return null;
+  if (m.kind === 'text') return m.inner.replace(/\s+/g, ' ').trim();
+  if (m.kind === 'meta') return attr(m.openTag, 'content');
+  return attr(m.openTag, 'src');
 }
 
 const slug = (s, words = 5) => String(s).toLowerCase()
@@ -98,7 +168,7 @@ export function candidates(html, base, { scriptIds = new Set() } = {}) {
       continue;
     }
     if (!TEXT_TAGS.includes(tag)) continue;
-    if (/\sdata-[a-z-]+=/i.test(open) || /\s(hidden|aria-hidden)[\s>=]/i.test(open) || /class="[^"]*\bskip/i.test(open)) continue;
+    if (/\sdata-[a-z-]+(=|(?=[\s>/]))/i.test(open) || /\s(hidden|aria-hidden)[\s>=]/i.test(open) || /class="[^"]*\bskip/i.test(open)) continue;
     const end = blockEnd(html, m.index, tag);
     const inner = html.slice(m.index + open.length, end).replace(new RegExp(`</${tag}>$`, 'i'), '');
     if (inner.includes('<') || !/[A-Za-z]/.test(inner.replace(/&[a-z]+;/gi, ''))) continue;
@@ -128,9 +198,11 @@ export function pageProblems(html, { base, locked, scriptIds = new Set() }) {
     if (!KEY_RE.test(m.key)) out.push(`${m.key}: a key is <page>.<lowercase-words>`);
     else if (!m.key.startsWith(`${base}.`)) out.push(`${m.key}: a key on ${base}.html starts with "${base}."`);
     if (inRanges(ranges, m.index)) out.push(`${m.key}: marked inside a locked area (form, nav, footer, script, live region or comment)`);
-    if (m.kind === 'text' && !m.textOnly) out.push(`${m.key}: a marked box must hold text only (it holds markup, which the editor would flatten)`);
+    if (m.kind === 'text' && m.rich !== null) { const p = richProblem(m.inner, m.rich); if (p) out.push(`${m.key}: ${p}`); } else if (m.kind === 'text' && !m.textOnly) out.push(`${m.key}: a marked box must hold text only (it holds markup, which the editor would flatten)`);
     const id = attr(m.openTag, 'id');
-    if (id && scriptIds.has(id)) out.push(`${m.key}: its page script rewrites #${id}, so an edit there would not show`);
+    // A photo mark only ever changes src/alt; the one script that fills a marked photo (the community
+    // hero) leaves it alone once the editor has set it (data-loaded).
+    if (id && scriptIds.has(id) && m.kind !== 'img') out.push(`${m.key}: its page script rewrites #${id}, so an edit there would not show`);
     if (m.kind === 'img' && m.tag !== 'img') out.push(`${m.key}: data-edit-img is for <img> only`);
     const k = kinds.get(m.key) || [];
     k.push(m.tag);
