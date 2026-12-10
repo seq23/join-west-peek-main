@@ -61,7 +61,7 @@ let nextIp = 1;
 const SITES = ['joinwestpeek.com', 'westpeek.ventures', 'westpeekproductions.com'];
 
 /** A world: Cloudflare email up or down, Resend up or down, one shared KV and one clock. */
-function world({ cloudflare = 'up', resend = 'up', kv = memKV(), unverified = [], pages = {}, siteverify = 'up', sheetDoor = 'up' } = {}) {
+function world({ cloudflare = 'up', resend = 'up', kv = memKV(), unverified = [], pages = {}, siteverify = 'up', sheetDoor = 'up', mailer = 'current' } = {}) {
   const sent = { cloudflare: [], resend: [] };
   const verify = [];
   const sheet = [];
@@ -147,7 +147,11 @@ function world({ cloudflare = 'up', resend = 'up', kv = memKV(), unverified = []
     FORMS_MAILER_SECRET: 'mailer-secret',
     FORMS_PROBE_SECRET: 'probe-secret',
     FORMS_ALARM_TO: ALARM_TO,
-    FORMS_MAILER: { fetch: (u, init) => worker.fetch(new Request(u, init), workerEnv) },
+    // mailer 'old': the deployed Worker runs a copy from before this site's alarm codes (it was last
+    // deployed 23 Nov 2026): /report answers ok, judges nothing it does not know, and has no `judged`.
+    FORMS_MAILER: { fetch: (u, init) => (mailer === 'old' && new URL(u).pathname === '/report')
+      ? Promise.resolve(Response.json({ ok: true, alarms: [], fixed: [], sent: [] }))
+      : worker.fetch(new Request(u, init), workerEnv) },
     TURNSTILE_SITE_KEY: '0x4AAAAAAAsite',
     TURNSTILE_SECRET_KEY: '0x4AAAAAAAsecret-real',
     WP_NETWORK_OS_INTAKE_URL: 'https://intake.example.test/api/intake/site-form',
@@ -1033,6 +1037,15 @@ try {
     const rd = await submit(d, { host: V, body: founder() });
     const sheetAlarm = alarmsIn([...d.sent.cloudflare, ...d.sent.resend]).filter((m) => /sheet_failed/.test(m.subject));
     check('sheet door down: visitor ok, alarm sheet_failed sent', rd.status === 200 && rd.body.ok === true && rd.body.sheet === 'failed' && sheetAlarm.length > 0, JSON.stringify({ rd, subjects: [...d.sent.cloudflare, ...d.sent.resend].map((m) => m.subject) }));
+
+    // The alarm Worker runs older code (deployed by hand): the site alarms the codes it did not judge
+    // itself, so a lost save is never silent; with the current Worker nothing is sent twice.
+    const dOld = world({ sheetDoor: 'down', mailer: 'old' });
+    const rdOld = await submit(dOld, { host: V, body: founder() });
+    const oldAlarm = alarmsIn(dOld.sent.resend).filter((m) => /sheet_failed/.test(m.subject));
+    check('sheet door down + outdated alarm Worker: sheet_failed alarmed from the site', rdOld.body.ok === true && oldAlarm.length > 0, JSON.stringify({ subjects: dOld.sent.resend.map((m) => m.subject) }));
+    const direct = alarmsIn(d.sent.resend).filter((m) => /older code/.test(m.text || ''));
+    check('sheet door down + current alarm Worker: no second alarm from the site', direct.length === 0, JSON.stringify({ subjects: d.sent.resend.map((m) => m.subject) }));
 
     // A crash inside the handler: JSON 500 server_error (the form shows its email fallback) and an alarm.
     const e = world();

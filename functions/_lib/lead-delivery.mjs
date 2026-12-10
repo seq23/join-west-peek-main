@@ -43,6 +43,7 @@ export const INCIDENTS = {
   sheet_failed: 'A form submission reached the inbox by email but was NOT saved to the contacts tab of the master network sheet (the Network OS intake door failed or timed out). Add that person by hand from the email.',
   sheet_not_configured: 'This site has no Network OS intake address or secret, so form submissions reach the inbox by email but are NOT saved to the master network sheet.',
   count_unreadable: 'The daily submission count (forms-mailer KV) could not be read. Unchecked submissions are being REFUSED with a "try again" message; checked ones are still delivered.',
+  alarm_worker_outdated: 'The alarm Worker (west-peek-forms-mailer) runs older code than the site and did not recognise this alarm, so the site sent it directly. Redeploy it: npm run mailer:deploy.',
   mailer_unreachable: 'The Cloudflare email Worker could not be reached from the site, so alarms are going out through Resend directly.',
   cloudflare_unverified: 'Cloudflare email (the main way form submissions reach you) is waiting for its address to be verified. Submissions still reach you through Resend. Open the Cloudflare verification email sent to the address under Detail and click the link; nothing else needs changing.'
 };

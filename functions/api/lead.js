@@ -1001,18 +1001,32 @@ export async function reportOutcome(env, outcome) {
   if (mailerReady(env)) {
     try {
       const res = await callMailer(env, '/report', outcome);
-      if (res.ok) return 'reported';
+      if (res.ok) {
+        // The Worker is deployed by hand and can run older code than this site. Every incident it
+        // did not judge (an older copy answers with no `judged` list) is alarmed from here.
+        const body = await res.json().catch(() => null);
+        const judged = Array.isArray(body && body.judged) ? body.judged : [];
+        const unknown = incidents.filter((code) => !judged.includes(code));
+        if (!unknown.length) return 'reported';
+        outcome = { ...outcome, detail: `${outcome.detail || ''} | the alarm Worker does not know: ${unknown.join(', ')}` };
+        return alarmDirect(env, outcome, unknown, 'alarm_worker_outdated');
+      }
       outcome = { ...outcome, detail: `${outcome.detail || ''} | report: ${res.status}` };
     } catch (err) {
       outcome = { ...outcome, detail: `${outcome.detail || ''} | report: ${String(err).slice(0, 120)}` };
     }
   }
   if (!incidents.length) return 'nothing_to_report';
-  const codes = [...incidents, 'mailer_unreachable'];
+  return alarmDirect(env, outcome, incidents, 'mailer_unreachable');
+}
+
+/** Alarm each code straight to FORMS_ALARM_TO through Resend (deduped per code per hour). */
+async function alarmDirect(env, outcome, incidents, why) {
+  const codes = [...incidents, why];
   let sent = 0;
   for (const code of codes) {
     if (!(await claimDirectAlarm(code))) continue;
-    const mail = alarmEmail({ code, record: { first_seen: 'unknown (the alarm Worker could not be reached, so no history)', count: 'at least 1', delivered: outcome.delivered ? 'at least 1' : 0, lost: outcome.delivered ? 0 : 'at least 1', last_detail: outcome.detail }, outcome });
+    const mail = alarmEmail({ code, record: { first_seen: why === 'mailer_unreachable' ? 'unknown (the alarm Worker could not be reached, so no history)' : 'unknown (the alarm Worker runs older code that does not know this alarm)', count: 'at least 1', delivered: outcome.delivered ? 'at least 1' : 0, lost: outcome.delivered ? 0 : 'at least 1', last_detail: outcome.detail }, outcome });
     for (const to of parseAddressList(env.FORMS_ALARM_TO)) {
       const r = await sendViaResend(env, { to, subject: mail.subject, text: mail.text });
       if (r.status === 'ok') sent += 1;

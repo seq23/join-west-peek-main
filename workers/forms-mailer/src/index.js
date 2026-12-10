@@ -13,7 +13,7 @@
 // Reachable from the three Pages projects by the service binding FORMS_MAILER; no route and no
 // workers.dev URL. Every call must also carry FORMS_MAILER_SECRET (x-forms-mailer-secret).
 import {
-  applyOutcome, alarmEmail, fixedEmail, alarmAvoids, parseAddressList, signProbe, PROBE_HEADER, PROBE_TO
+  applyOutcome, alarmEmail, fixedEmail, alarmAvoids, incidentsFor, parseAddressList, signProbe, PROBE_HEADER, PROBE_TO
 } from '../../../functions/_lib/lead-delivery.mjs';
 
 export const FROM = { email: 'forms@joinwestpeek.com', name: 'West Peek forms' };
@@ -182,7 +182,9 @@ export async function handleReport(env, outcome, fetchImpl = fetch, now = Date.n
   const sent = [];
   for (const a of alarms) sent.push({ code: a.code, ...(await sendAlarm(env, alarmEmail(a), alarmAvoids(a.code), fetchImpl)) });
   for (const f of fixed) sent.push({ code: f.code, fixed: true, ...(await sendAlarm(env, fixedEmail(f), null, fetchImpl)) });
-  return { ok: true, alarms: alarms.map((a) => a.code), fixed: fixed.map((f) => f.code), sent };
+  // judged: every incident code this Worker read in the outcome, so a site running newer code can
+  // see which codes this deployed copy does not know and alarm for them itself (drift guard).
+  return { ok: true, judged: incidentsFor(outcome), alarms: alarms.map((a) => a.code), fixed: fixed.map((f) => f.code), sent };
 }
 
 /**
