@@ -123,10 +123,12 @@ export function parseLeadMail(text, forms = FORMS) {
  * addresses in `contacts`. Every mail is counted in exactly one bucket.
  */
 export function planBackfill(mails, contactEmails, forms = FORMS) {
-  const counts = { mails: mails.length, probe_or_test_subject: 0, not_a_field_list: 0, held_back_ambiguous: 0, held_back_why: {}, not_sheet_bound: 0, test_submission: 0, no_valid_email: 0, already_saved: 0, to_replay: 0 };
+  const counts = { mails: mails.length, probe_subject: 0, test_subject: 0, not_a_field_list: 0, held_back_ambiguous: 0, held_back_why: {}, not_sheet_bound: 0, test_submission: 0, no_valid_email: 0, already_saved: 0, to_replay: 0 };
   const replay = [];
   for (const mail of mails) {
-    if (/^\s*(\[probe\]|TEST:)/i.test(mail.subject || '')) { counts.probe_or_test_subject += 1; continue; }
+    // A probe never reaches the door; a TEST submission does (and is cleared afterwards). Neither is replayed.
+    if (/^\s*\[probe\]/i.test(mail.subject || '')) { counts.probe_subject += 1; continue; }
+    if (/^\s*TEST:/i.test(mail.subject || '')) { counts.test_subject += 1; continue; }
     const parsed = parseLeadMail(mail.text, forms);
     if (!parsed) { counts.not_a_field_list += 1; continue; }
     if (parsed.ambiguous) { counts.held_back_ambiguous += 1; counts.held_back_why[parsed.ambiguous] = (counts.held_back_why[parsed.ambiguous] || 0) + 1; continue; }
@@ -201,7 +203,9 @@ function plainText(part) {
   return '';
 }
 async function readMails(since, until) {
-  const mailbox = String(process.env.WP_FORMS_PROBE_CF_TO || '').split(',')[0].trim();
+  // The forms mailbox by default; BACKFILL_MAILBOX names another westpeek.ventures mailbox the same
+  // read-only grant covers (the lead recipient's, which received every lead the forms mailbox missed).
+  const mailbox = String(process.env.BACKFILL_MAILBOX || process.env.WP_FORMS_PROBE_CF_TO || '').split(',')[0].trim();
   if (!mailbox) throw stop('CREDENTIAL_MISSING', 3, 'WP_FORMS_PROBE_CF_TO is not set; run under the west-peek-os vault');
   const token = await googleToken(process.env.GSC_SERVICE_ACCOUNT_JSON, 'https://www.googleapis.com/auth/gmail.readonly', mailbox);
   const q = `after:${Math.floor(since / 1000)} before:${Math.ceil(until / 1000)} (${SUBJECTS.map((s) => `subject:"${s}"`).join(' OR ')})`;
@@ -261,9 +265,11 @@ async function main(argv) {
   // Coverage: the door saw one guard row per submission; mails fewer than that are submissions this
   // mailbox never received (only the lead recipient's inbox has them), so they cannot be rebuilt here.
   const guardRows = await readGuardCount(since, until).catch((err) => `not read: ${String(err.message || err).slice(0, 80)}`);
-  const realMails = counts.mails - counts.probe_or_test_subject - counts.test_submission;
-  console.log(`BACKFILL PLAN ${JSON.stringify({ ...counts, contacts_before: before.size, door_submissions_in_window: guardRows, real_lead_mails: realMails })}`);
-  if (typeof guardRows === 'number' && guardRows > realMails) console.log(`NOTE ${guardRows - realMails} submission(s) the door saw have no email in this mailbox; they are not rebuilt here`);
+  const realMails = counts.mails - counts.probe_subject - counts.test_subject - counts.test_submission;
+  // Every mail but a probe or a non-field-list mail went through the door, TEST ones included.
+  const doorMails = counts.mails - counts.probe_subject - counts.not_a_field_list;
+  console.log(`BACKFILL PLAN ${JSON.stringify({ ...counts, contacts_before: before.size, door_submissions_in_window: guardRows, real_lead_mails: realMails, door_mails: doorMails })}`);
+  if (typeof guardRows === 'number' && guardRows > doorMails) console.log(`NOTE about ${guardRows - doorMails} submission(s) the door saw have no email in this mailbox (TEST ones included); they are not rebuilt from it. Another mailbox: BACKFILL_MAILBOX`);
   if (!apply) { console.log(`OUTPUT dry run: ${counts.to_replay} submission(s) from ${counts.people_to_replay} person(s) to replay; add --apply to send them`); return 0; }
   if (!plan.length) { console.log('OUTPUT 0 to replay: every real lead email in the window has its contact'); return 0; }
   const secret = process.env.WP_NETWORK_OS_INTAKE_SECRET;

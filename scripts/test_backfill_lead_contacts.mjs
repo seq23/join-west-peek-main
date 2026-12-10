@@ -92,7 +92,7 @@ const founder = (over = {}) => ({ lead_type: 'founder_apply', name: 'Ada Founder
     { id: 'm11', subject: 'New enquiry from westpeek.ventures', text: 'no field list here' }
   ];
   const { counts, replay: plan } = planBackfill(mails, new Set(['saved@known.example.co']));
-  eq(counts, { mails: 11, probe_or_test_subject: 2, not_a_field_list: 1, held_back_ambiguous: 0, held_back_why: {}, not_sheet_bound: 1, test_submission: 2, no_valid_email: 1, already_saved: 1, to_replay: 3, people_to_replay: 2 }, 'every mail is in exactly one bucket');
+  eq(counts, { mails: 11, probe_subject: 1, test_subject: 1, not_a_field_list: 1, held_back_ambiguous: 0, held_back_why: {}, not_sheet_bound: 1, test_submission: 2, no_valid_email: 1, already_saved: 1, to_replay: 3, people_to_replay: 2 }, 'every mail is in exactly one bucket');
   eq(plan.map((r) => r.id), ['m2', 'm1', 'm3'], 'replays go oldest first');
   eq(plan.map((r) => r.payload.submission_id), ['sub_backfill_m2', 'sub_backfill_m1', 'sub_backfill_m3'], 'each replay has a fixed id from its email, so a rerun is a duplicate');
   eq(plan[0].payload.host, 'westpeek.ventures', 'the host is the real site');
