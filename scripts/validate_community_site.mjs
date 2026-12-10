@@ -31,6 +31,10 @@ function htmlFiles(dir, acc = []) {
   }
   return acc;
 }
+// The site words editor's marks (data-edit / data-edit-img, scripts/site_words_key.mjs) are attributes
+// only; the words and markup these checks pin are read with the marks taken out, so a mark never
+// changes what a rule here means.
+const readPage = (f) => fs.readFileSync(f, "utf8").replace(/ data-edit(?:-img)?="[^"]*"/g, "");
 function rel(p) { return path.relative(root, p).split(path.sep).join("/"); }
 
 function checkTree(label, dir, isBuilt) {
@@ -192,7 +196,7 @@ checkFaqsAndEpisodes();
 function checkHomepage(label, dir) {
   const file = path.join(dir, "index.html");
   if (!fs.existsSync(file)) { errors.push(`${label}: index.html is missing`); return; }
-  const html = fs.readFileSync(file, "utf8");
+  const html = readPage(file);
   const text = (h) => h.replace(/<[^>]*>/g, " ").replace(/&[a-z]+;|&#\d+;/g, " ").replace(/\s+/g, " ").trim();
   // Six tiles, his order.
   check();
@@ -324,7 +328,7 @@ function checkGiveTakePage(label, dir) {
   const f = path.join(dir, "give-and-take.html");
   check();
   if (!fs.existsSync(f)) { errors.push(`${label}/give-and-take.html is missing`); return; }
-  const html = fs.readFileSync(f, "utf8");
+  const html = readPage(f);
   if (!html.includes(GT_DESCRIPTION)) errors.push(`${label}/give-and-take.html: lacks his description, word for word`);
   check();
   if (!/<h1>Give &amp; Take<\/h1>/.test(html)) errors.push(`${label}/give-and-take.html: the heading must read "Give & Take" (his ampersand)`);
@@ -572,7 +576,7 @@ function checkJoinAndPitch(label, dir) {
   }
   const pitchPath = path.join(dir, "pitch.html");
   if (fs.existsSync(pitchPath)) {
-    const html = fs.readFileSync(pitchPath, "utf8");
+    const html = readPage(pitchPath);
     check();
     if (!/<a class="wpc-btn" href="https:\/\/airtable\.com\/[^"]+" target="_blank" rel="noopener">Apply now<\/a>/.test(html)) errors.push(`${label}/pitch.html: the Pitch Competition button must read "Apply now"`);
   }

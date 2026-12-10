@@ -24,6 +24,10 @@ fs.mkdirSync(out, { recursive: true });
 
 copyRecursive(src, out);
 
+// functions/_middleware.js (site words + photos) runs on every route the Functions are invoked for.
+// Static files under /assets/ never carry editable words, so they skip the Functions altogether.
+fs.writeFileSync(path.join(out, "_routes.json"), JSON.stringify({ version: 1, include: ["/*"], exclude: ["/assets/*"] }) + "\n");
+
 // Give and Take submissions are closed for the first launch (Scooter, 28 Nov 2026: "show 'Opening
 // soon' and no form ... keep the form built behind it"). The source pages keep the ask box, the board
 // and the offer form between <!--GT:open--> and <!--/GT:open-->, and the "Opening soon" block between
