@@ -1,0 +1,227 @@
+#!/usr/bin/env node
+/**
+ * Bring back website leads that were emailed but never saved to the Network OS contacts tab.
+ *
+ * From 10 Nov to 9 Dec 2026 the site-form door wrote its replay guard, then read every cell of
+ * `contacts`; the caller gave up at 5 s and 79 of 141 submissions left no contact (fixed in
+ * seq23/west-peek-network-os#22). Every lead was still emailed, and every lead email reaches the
+ * forms mailbox (WP_FORMS_PROBE_CF_TO, channel 1). This reads those emails (read-only), rebuilds
+ * each submission's fields from the email's own field list (lead.js leadMailLines), and finds the
+ * real, sheet-bound submissions whose email address is not in `contacts`.
+ *
+ *   node scripts/backfill_lead_contacts.mjs [--since 2026-11-10] [--until <ISO>]           dry run
+ *   node scripts/backfill_lead_contacts.mjs ... --apply                                       replay
+ *
+ * Run under the west-peek-os vault (GSC_SERVICE_ACCOUNT_JSON: Gmail read-only by delegation;
+ * GOOGLE_APPROVALPREP_SERVICE_ACCOUNT_JSON: Sheets read-only; WP_NETWORK_OS_GOOGLE_SHEET_ID;
+ * WP_FORMS_PROBE_CF_TO; WP_NETWORK_OS_INTAKE_SECRET for --apply). --apply sends each missing
+ * submission, oldest first, through the shipping door (POST /api/intake/site-form) with
+ * submission id `sub_backfill_<gmail id>`, so a rerun is answered as a duplicate and the door's
+ * own email match updates instead of duplicating. The door sends no email. Then contacts is read
+ * again and every replayed address must be there.
+ *
+ * Prints COUNTS ONLY: never a name, an address or a field value (lead data is personal).
+ * Exit 0 done · 1 a replay failed or a replayed contact is not there · 2 nothing read (fewer mails
+ * than --min-mails) · 3 a credential is missing or refused · 75 Google or the door unreachable.
+ */
+import { createSign } from 'node:crypto';
+import { pathToFileURL } from 'node:url';
+import { networkSheetPayload, writesToSheet, isTestInquiry, looksLikeEmail, DECK_NOT_ATTACHED_LINE, DECK_ATTACHED_SUFFIX } from '../functions/api/lead.js';
+
+export const DOOR = 'https://network.joinwestpeek.com/api/intake/site-form';
+const SUBJECTS = ['New enquiry from', 'New Community Viability Assessment'];
+
+const stop = (code, exit, why) => Object.assign(new Error(`NAMED STOP [${code}] ${why}`), { exit });
+
+/**
+ * One lead email's text back into its submission: { fields, site, requestUrl, submittedAt }, or null
+ * when the text is not a raw field list (productions and Network OS form mails are not).
+ * A line `key: value` with a snake_case key starts a field; any other line continues the previous
+ * value (a multi-line description). The mail's own trailing `submitted_at` is the time, not a field.
+ */
+export function parseLeadMail(text) {
+  const body = String(text || '').replace(/\r\n?/g, '\n');
+  const cut = body.lastIndexOf('\n\nSubmitted from: ');
+  if (cut < 0) return null;
+  const requestUrl = body.slice(cut + '\n\nSubmitted from: '.length).split('\n')[0].trim();
+  let site;
+  try { site = new URL(requestUrl).hostname.toLowerCase(); } catch { return null; }
+  const fields = {};
+  let last = null;
+  for (const line of body.slice(0, cut).split('\n')) {
+    if (line === DECK_NOT_ATTACHED_LINE) { last = null; continue; }
+    const m = line.match(/^([a-z][a-z0-9_]*): ?(.*)$/);
+    if (m && !(m[1] in fields)) { fields[m[1]] = m[2]; last = m[1]; continue; }
+    if (last === null) return null;
+    fields[last] += `\n${line}`;
+  }
+  const submittedAt = fields.submitted_at;
+  delete fields.submitted_at;
+  if (fields.deck_file && fields.deck_file.endsWith(DECK_ATTACHED_SUFFIX)) fields.deck_file = fields.deck_file.slice(0, -DECK_ATTACHED_SUFFIX.length);
+  if (!Object.keys(fields).length || !submittedAt || Number.isNaN(Date.parse(submittedAt))) return null;
+  return { fields, site, requestUrl, submittedAt };
+}
+
+/**
+ * Which mails to replay. `mails`: [{ id, subject, text }]; `contactEmails`: a Set of lowercased
+ * addresses in `contacts`. Every mail is counted in exactly one bucket.
+ */
+export function planBackfill(mails, contactEmails) {
+  const counts = { mails: mails.length, probe_or_test_subject: 0, not_a_field_list: 0, not_sheet_bound: 0, test_submission: 0, no_valid_email: 0, already_saved: 0, to_replay: 0 };
+  const replay = [];
+  for (const mail of mails) {
+    if (/^\s*(\[probe\]|TEST:)/i.test(mail.subject || '')) { counts.probe_or_test_subject += 1; continue; }
+    const parsed = parseLeadMail(mail.text);
+    if (!parsed) { counts.not_a_field_list += 1; continue; }
+    const form = parsed.fields.lead_type || parsed.fields.lead_source || 'unknown';
+    if (!writesToSheet(parsed.site, form)) { counts.not_sheet_bound += 1; continue; }
+    if (isTestInquiry(parsed.fields, parsed.requestUrl)) { counts.test_submission += 1; continue; }
+    const email = String(parsed.fields.email || '').trim().toLowerCase();
+    if (!looksLikeEmail(email)) { counts.no_valid_email += 1; continue; }
+    if (contactEmails.has(email)) { counts.already_saved += 1; continue; }
+    counts.to_replay += 1;
+    replay.push({ id: mail.id, email, at: parsed.submittedAt, payload: networkSheetPayload(parsed.fields, parsed.site, `sub_backfill_${mail.id}`) });
+  }
+  replay.sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
+  counts.people_to_replay = new Set(replay.map((r) => r.email)).size;
+  return { counts, replay };
+}
+
+/** POST each planned submission through the door, oldest first. Counts by result; never throws on one. */
+export async function replay(plan, { secret, door = DOOR, fetchImpl = fetch } = {}) {
+  const result = { sent: 0, saved: 0, refused: 0, unreachable: 0, errors: {} };
+  for (const item of plan) {
+    result.sent += 1;
+    let code;
+    try {
+      const res = await fetchImpl(door, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-wp-network-os-intake-secret': secret, 'x-wp-network-os-submission-id': item.payload.submission_id },
+        body: JSON.stringify(item.payload),
+        signal: AbortSignal.timeout(30_000)
+      });
+      const body = await res.json().catch(() => null);
+      if (res.ok && body && body.ok === true) { result.saved += 1; continue; }
+      code = `${res.status}:${String((body && body.error) || 'no_ok').slice(0, 40)}`;
+      if (res.status >= 500) result.unreachable += 1; else result.refused += 1;
+    } catch (err) {
+      code = `network:${String(err && err.name || 'error')}`;
+      result.unreachable += 1;
+    }
+    result.errors[code] = (result.errors[code] || 0) + 1;
+  }
+  return result;
+}
+
+/** The addresses in `plan` that are still not in contacts after the replay. */
+export function stillMissing(plan, contactEmails) {
+  return new Set(plan.map((r) => r.email).filter((e) => !contactEmails.has(e))).size;
+}
+
+// ---- Google (read-only) ----
+const b64url = (b) => Buffer.from(b).toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+async function googleToken(credsJson, scope, sub) {
+  let creds;
+  try { creds = JSON.parse(credsJson || ''); } catch { throw stop('CREDENTIAL_MISSING', 3, 'a Google service account JSON is missing; run under the west-peek-os vault'); }
+  const now = Math.floor(Date.now() / 1000);
+  const claim = { iss: creds.client_email, scope, aud: 'https://oauth2.googleapis.com/token', iat: now, exp: now + 3600, ...(sub ? { sub } : {}) };
+  const unsigned = `${b64url(JSON.stringify({ alg: 'RS256', typ: 'JWT' }))}.${b64url(JSON.stringify(claim))}`;
+  const signer = createSign('RSA-SHA256'); signer.update(unsigned);
+  const res = await fetch('https://oauth2.googleapis.com/token', { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer', assertion: `${unsigned}.${b64url(signer.sign(creds.private_key))}` }) });
+  const body = await res.json().catch(() => ({}));
+  if (!body.access_token) throw stop(res.status >= 500 ? 'GOOGLE_UNREACHABLE' : 'CREDENTIAL_REFUSED', res.status >= 500 ? 75 : 3, `Google refused a token for ${scope.split('/').pop()} (${res.status})`);
+  return body.access_token;
+}
+async function getJson(url, token, what) {
+  const res = await fetch(url, { headers: { Authorization: `Bearer ${token}` } });
+  if (!res.ok) throw stop(res.status >= 500 ? 'GOOGLE_UNREACHABLE' : 'GOOGLE_READ_REFUSED', res.status >= 500 ? 75 : 3, `${what} read answered ${res.status}`);
+  return res.json();
+}
+function plainText(part) {
+  if (!part) return '';
+  if (part.mimeType === 'text/plain' && part.body && part.body.data) return Buffer.from(part.body.data, 'base64url').toString('utf8');
+  for (const p of part.parts || []) { const t = plainText(p); if (t) return t; }
+  return '';
+}
+async function readMails(since, until) {
+  const mailbox = String(process.env.WP_FORMS_PROBE_CF_TO || '').split(',')[0].trim();
+  if (!mailbox) throw stop('CREDENTIAL_MISSING', 3, 'WP_FORMS_PROBE_CF_TO is not set; run under the west-peek-os vault');
+  const token = await googleToken(process.env.GSC_SERVICE_ACCOUNT_JSON, 'https://www.googleapis.com/auth/gmail.readonly', mailbox);
+  const q = `after:${Math.floor(since / 1000)} before:${Math.ceil(until / 1000)} (${SUBJECTS.map((s) => `subject:"${s}"`).join(' OR ')})`;
+  const ids = [];
+  let pageToken = '';
+  do {
+    const page = await getJson(`https://gmail.googleapis.com/gmail/v1/users/me/messages?maxResults=500&includeSpamTrash=true&q=${encodeURIComponent(q)}${pageToken ? `&pageToken=${pageToken}` : ''}`, token, 'Gmail list');
+    ids.push(...(page.messages || []).map((m) => m.id));
+    pageToken = page.nextPageToken || '';
+  } while (pageToken);
+  const mails = [];
+  for (const id of ids) {
+    const m = await getJson(`https://gmail.googleapis.com/gmail/v1/users/me/messages/${id}?format=full`, token, 'Gmail message');
+    const subject = ((m.payload && m.payload.headers) || []).find((h) => h.name.toLowerCase() === 'subject')?.value || '';
+    if (!SUBJECTS.some((s) => subject.includes(s))) continue;
+    mails.push({ id, subject, text: plainText(m.payload) });
+  }
+  return mails;
+}
+export async function readContactEmails() {
+  const sheet = process.env.WP_NETWORK_OS_GOOGLE_SHEET_ID;
+  if (!sheet) throw stop('CREDENTIAL_MISSING', 3, 'WP_NETWORK_OS_GOOGLE_SHEET_ID is not set; run under the west-peek-os vault');
+  const token = await googleToken(process.env.GOOGLE_APPROVALPREP_SERVICE_ACCOUNT_JSON, 'https://www.googleapis.com/auth/spreadsheets.readonly');
+  const base = `https://sheets.googleapis.com/v4/spreadsheets/${sheet}/values/`;
+  const header = (await getJson(`${base}${encodeURIComponent('contacts!1:1')}`, token, 'contacts header')).values?.[0] || [];
+  const index = header.indexOf('email');
+  if (index < 0) throw stop('CONTACTS_SCHEMA', 1, 'contacts has no email column');
+  let n = index + 1; let letter = '';
+  while (n > 0) { n -= 1; letter = String.fromCharCode(65 + (n % 26)) + letter; n = Math.floor(n / 26); }
+  const column = (await getJson(`${base}${encodeURIComponent(`contacts!${letter}2:${letter}`)}?majorDimension=COLUMNS`, token, 'contacts emails')).values?.[0] || [];
+  const emails = new Set(column.map((e) => String(e || '').trim().toLowerCase()).filter(Boolean));
+  if (emails.size < 100) throw stop('CONTACTS_TOO_FEW', 2, `contacts gave ${emails.size} addresses (expected thousands); nothing compared`);
+  return emails;
+}
+
+/** Site-form replay-guard rows (real, not proof) created in the window: one per submission the door saw. */
+async function readGuardCount(since, until) {
+  const token = await googleToken(process.env.GOOGLE_APPROVALPREP_SERVICE_ACCOUNT_JSON, 'https://www.googleapis.com/auth/spreadsheets.readonly');
+  const range = encodeURIComponent('provider_replay_guard!A:ZZ');
+  const [header = [], ...rows] = (await getJson(`https://sheets.googleapis.com/v4/spreadsheets/${process.env.WP_NETWORK_OS_GOOGLE_SHEET_ID}/values/${range}`, token, 'replay guard')).values || [];
+  const col = (name) => header.indexOf(name);
+  if ([col('provider'), col('created_at'), col('proof_fixture')].some((i) => i < 0)) return 'not read: replay guard columns missing';
+  return rows.filter((r) => r[col('provider')] === 'site_form' && r[col('proof_fixture')] !== 'true' && Date.parse(r[col('created_at')]) >= since && Date.parse(r[col('created_at')]) < until).length;
+}
+
+async function main(argv) {
+  const arg = (name, fallback) => { const i = argv.indexOf(`--${name}`); return i >= 0 ? argv[i + 1] : fallback; };
+  const since = Date.parse(arg('since', '2026-11-10T06:00:00Z'));
+  const until = Date.parse(arg('until', new Date().toISOString()));
+  const minMails = Number(arg('min-mails', '10'));
+  const apply = argv.includes('--apply');
+  if (Number.isNaN(since) || Number.isNaN(until) || until <= since) throw stop('BAD_WINDOW', 2, '--since and --until must be dates, since before until');
+  const mails = await readMails(since, until);
+  if (mails.length < minMails) throw stop('TOO_FEW_MAILS', 2, `read ${mails.length} lead emails (< ${minMails}) from ${new Date(since).toISOString()} to ${new Date(until).toISOString()}; nothing compared. Check the mailbox and the window.`);
+  const before = await readContactEmails();
+  const { counts, replay: plan } = planBackfill(mails, before);
+  // Coverage: the door saw one guard row per submission; mails fewer than that are submissions this
+  // mailbox never received (only the lead recipient's inbox has them), so they cannot be rebuilt here.
+  const guardRows = await readGuardCount(since, until).catch((err) => `not read: ${String(err.message || err).slice(0, 80)}`);
+  const realMails = counts.mails - counts.probe_or_test_subject - counts.test_submission;
+  console.log(`BACKFILL PLAN ${JSON.stringify({ ...counts, contacts_before: before.size, door_submissions_in_window: guardRows, real_lead_mails: realMails })}`);
+  if (typeof guardRows === 'number' && guardRows > realMails) console.log(`NOTE ${guardRows - realMails} submission(s) the door saw have no email in this mailbox; they are not rebuilt here`);
+  if (!apply) { console.log(`OUTPUT dry run: ${counts.to_replay} submission(s) from ${counts.people_to_replay} person(s) to replay; add --apply to send them`); return 0; }
+  if (!plan.length) { console.log('OUTPUT 0 to replay: every real lead email in the window has its contact'); return 0; }
+  const secret = process.env.WP_NETWORK_OS_INTAKE_SECRET;
+  if (!secret) throw stop('CREDENTIAL_MISSING', 3, 'WP_NETWORK_OS_INTAKE_SECRET is not set; run under the west-peek-os vault');
+  const sent = await replay(plan, { secret, door: arg('door', DOOR) });
+  const after = await readContactEmails();
+  const missing = stillMissing(plan, after);
+  console.log(`BACKFILL RESULT ${JSON.stringify({ ...sent, people: counts.people_to_replay, still_missing: missing, contacts_after: after.size })}`);
+  if (sent.unreachable && !sent.saved) throw stop('DOOR_UNREACHABLE', 75, `the door answered none of ${sent.sent}; rerun later (a rerun is safe)`);
+  if (missing || sent.refused || sent.unreachable) throw stop('BACKFILL_INCOMPLETE', 1, `${missing} person(s) still missing after the replay; ${sent.refused} refused, ${sent.unreachable} unreachable. A rerun is safe.`);
+  console.log(`OUTPUT ${sent.saved} submission(s) replayed; all ${counts.people_to_replay} person(s) now in contacts`);
+  return 0;
+}
+
+if (import.meta.url === pathToFileURL(process.argv[1] || '').href) {
+  main(process.argv.slice(2)).then((code) => process.exit(code), (err) => { console.error(err.message || String(err)); process.exit(err.exit ?? 1); });
+}
+

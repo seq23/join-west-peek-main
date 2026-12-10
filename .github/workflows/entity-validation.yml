@@ -37,6 +37,8 @@ jobs:
 
       - name: Lead delivery (two channels, alarm, probe)
         run: node scripts/test_lead_delivery.mjs
+      - name: Lead backfill (mail parse round trip, buckets, replay failures)
+        run: node scripts/test_backfill_lead_contacts.mjs
 
       - name: Give and Take setup against a fake Cloudflare API (paged project list, idempotent)
         run: node scripts/test_give_take_setup.mjs
