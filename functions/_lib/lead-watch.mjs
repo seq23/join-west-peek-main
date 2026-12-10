@@ -17,7 +17,15 @@
 //   - a submission's contacts write failed (sheet_failed), or the handler crashed (handler_crashed);
 //   - Cloudflare answered POST /api/lead with any 5xx;
 //   - an accepted lead has no contacts row 30 minutes or more after it was sent (a TEST lead is
-//     counted, never alerted: TEST rows are cleared by hand).
+//     counted, never alerted: TEST rows are cleared by hand);
+//   - a lead was LOST TO THE WATCH: in a whole hour, Cloudflare counted more 200 answers to POST
+//     /api/lead on a site than the ledger holds accepted leads plus the Worker's own probes. Its
+//     outcome never reached /report, so the contacts check above cannot see it. Only a real accepted
+//     lead (or a kept form answer whose email failed) and a signed probe answer 200 (a dropped
+//     cross-origin post answers 202); lead.js reports the status it answered, so the counts match
+//     exactly when nothing is lost. A lead within milliseconds of :00 can land in the hour before
+//     (the Function's clock vs Cloudflare's edge clock): rare, and it errs toward an alert. When Cloudflare samples a site's counts (CF_SAMPLED) this
+//     compare is skipped for that site and the stop says so; any 5xx it saw is still alerted.
 // Never a flood: every alert has a key kept in KV (watch:alert:<key>) and is emailed once. A 5xx hour
 // that follows a 5xx hour on the same site is one outage: emailed when it starts, again at most once
 // a day while it lasts. A lead still missing is a continuing problem: its key carries the Central
@@ -44,6 +52,7 @@ const HOUR_MS = 3600000;
 const DAY_MS = 24 * HOUR_MS;
 const EVENT_WINDOW_MS = 26 * HOUR_MS;
 const CHECK_WITHIN_MS = LEDGER_TTL_S * 1000 - HOUR_MS;
+export const LOST_AFTER_MS = 10 * 60000;
 const MAX_PAGES = 20;
 const SHEET_EXPECTED = new Set(['ok', 'failed', 'not_configured']);
 const HASH = /^[0-9a-f]{64}$/;
@@ -70,6 +79,14 @@ const hourKey = (ms) => new Date(ms).toISOString().slice(0, 13);
 const centralDay = (ms) => new Date(ms).toLocaleDateString('en-CA', { timeZone: 'America/Chicago' });
 const central = (ms, opts = {}) => new Date(ms).toLocaleString('en-US', { timeZone: 'America/Chicago', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', ...opts });
 
+/** A signed probe that answered 200, kept in the ledger so the lost-lead compare can count it. */
+export async function recordProbe(kv, host, status, now = Date.now()) {
+  const h = watchedHost(host);
+  if (!h || status !== 200) return 'not_watched';
+  await kv.put(`watch:lead:${String(now).padStart(13, '0')}:${crypto.randomUUID().slice(0, 8)}`, '', { metadata: { at: now, host: h, probe: true }, expirationTtl: LEDGER_TTL_S });
+  return 'recorded';
+}
+
 // ---- the ledger (written by /report) ------------------------------------------------------------
 /**
  * One ledger entry per real submission on a watched site. `outcome` is what lead.js reported; the
@@ -86,10 +103,16 @@ export async function recordLead(kv, outcome, now = Date.now()) {
     at: now, host, form: String(outcome.form || 'unknown').slice(0, 40), delivered, sheet,
     error: outcome.error ? String(outcome.error).slice(0, 40) : '',
     test: outcome.test === true,
+    // The status the visitor was answered with, when lead.js says (200, 502, 503): the lost-lead compare.
+    ...([200, 502, 503].includes(outcome.answered) ? { answered: outcome.answered } : {}),
     // A contacts row is expected when the lead was accepted and its site writes the contacts tab.
     ...(delivered && SHEET_EXPECTED.has(sheet) && hash ? { h: hash } : {})
   };
-  const id = `${String(now).padStart(13, '0')}:${crypto.randomUUID().slice(0, 8)}`;
+  // The hour the request reached the site (Cloudflare counts it there), when lead.js says so and it is
+  // believable (up to 15 minutes before this report); else the report's own time.
+  const started = Number(outcome.started_at);
+  if (Number.isFinite(started) && started <= now && now - started <= 15 * 60000) meta.at = started;
+  const id = `${String(meta.at).padStart(13, '0')}:${crypto.randomUUID().slice(0, 8)}`;
   await kv.put(`watch:lead:${id}`, '', { metadata: meta, expirationTtl: LEDGER_TTL_S });
   return 'recorded';
 }
@@ -124,10 +147,14 @@ async function getJson(fetchFn, url, init, reason, what) {
   return body;
 }
 
-/** POST /api/lead answers per site, hour and status: [{host, hour, status, count}]. */
+/**
+ * POST /api/lead answers per site, hour and status: { rows: [{host, hour, status, count}], sampled:
+ * [hosts whose counts Cloudflare sampled] }. Sampled rows are kept: a 5xx seen in a sample is real.
+ */
 export async function readCloudflare(fetchFn, { token, start, end }) {
   const auth = { headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' } };
   const rows = [];
+  const sampled = [];
   for (const host of WATCH_HOSTS) {
     const z = await getJson(fetchFn, `https://api.cloudflare.com/client/v4/zones?name=${encodeURIComponent(host)}`, auth, 'CF_UNREADABLE', `zone lookup ${host}`);
     const zoneTag = z && z.success && z.result && z.result[0] && z.result[0].id;
@@ -138,11 +165,10 @@ export async function readCloudflare(fetchFn, { token, start, end }) {
     const groups = g && g.data && g.data.viewer && g.data.viewer.zones && g.data.viewer.zones[0] && g.data.viewer.zones[0].httpRequestsAdaptiveGroups;
     if (!Array.isArray(groups)) throw new NamedStop('CF_UNREADABLE', `analytics ${host} answered with no data`);
     if (groups.length >= 1000) throw new NamedStop('CF_UNREADABLE', `analytics ${host}: 1000 groups or more (not a full count)`);
-    const sampled = groups.find((r) => r.avg && r.avg.sampleInterval > 1);
-    if (sampled) throw new NamedStop('CF_SAMPLED', `Cloudflare sampled POST /api/lead on ${host} (interval ${sampled.avg.sampleInterval}); counts are estimates`);
+    if (groups.some((r) => r.avg && r.avg.sampleInterval > 1)) sampled.push(host);
     for (const r of groups) rows.push({ host, hour: Date.parse(r.dimensions.datetimeHour), status: Number(r.dimensions.edgeResponseStatus), count: Number(r.count) });
   }
-  return rows;
+  return { rows, sampled };
 }
 
 // ---- Network OS ------------------------------------------------------------------------------------
@@ -173,10 +199,11 @@ const label = (e) => `${e.host} · ${e.form}${e.test ? ' (a TEST submission)' : 
  * The alerts for one run. ledger = readLedger(), cf = readCloudflare() rows or null when unread,
  * found = Set of hashes Network OS found, or null when unread.
  */
-export function decide({ nowMs, ledger, cf, found, hours }) {
+export function decide({ nowMs, ledger, cf, found, hours, sampled = [], lostFrom = 0 }) {
   const alerts = [];
-  const census = { answers: null, ok2xx: null, errors5xx: null, ledger: ledger.length, due: 0, contactsFound: 0, contactsMissing: 0, testMissing: 0, sheetFailed: 0, crashed: 0 };
-  for (const e of ledger) {
+  const leads = ledger.filter((e) => !e.probe);
+  const census = { answers: null, ok2xx: null, errors5xx: null, ledger: leads.length, probes: ledger.length - leads.length, due: 0, contactsFound: 0, contactsMissing: 0, testMissing: 0, sheetFailed: 0, crashed: 0, lost: null };
+  for (const e of leads) {
     if (nowMs - e.at > EVENT_WINDOW_MS || e.at > nowMs) continue;
     if (e.sheet === 'failed') { census.sheetFailed += 1; alerts.push({ key: `sheet:${e.id}`, text: `The contacts write FAILED for a lead (sheet_failed): ${label(e)}. It reached the inbox by email; this run checks whether it is in contacts now.` }); }
     if (e.error === 'handler_crashed') { census.crashed += 1; alerts.push({ key: `crash:${e.id}`, text: `The form handler CRASHED on a submission (handler_crashed): ${label(e)}. The visitor saw the error with the email address to write to; nothing was delivered or saved.` }); }
@@ -191,7 +218,7 @@ export function decide({ nowMs, ledger, cf, found, hours }) {
     }
   }
   if (cf) {
-    census.answers = 0; census.ok2xx = 0; census.errors5xx = 0;
+    census.answers = 0; census.ok2xx = 0; census.errors5xx = 0; census.lost = 0;
     for (const host of WATCH_HOSTS) {
       for (const h of hours) {
         const rows = cf.filter((r) => r.host === host && r.hour === h);
@@ -199,6 +226,19 @@ export function decide({ nowMs, ledger, cf, found, hours }) {
         const bad = n((r) => r.status >= 500);
         census.answers += n(() => true); census.ok2xx += n((r) => r.status >= 200 && r.status < 300); census.errors5xx += bad;
         if (bad > 0) alerts.push({ key: `5xx:${host}:${hourKey(h)}`, hour: h, host, text: `${host}: Cloudflare answered ${bad} lead-form send${bad === 1 ? '' : 's'} (POST /api/lead) with an error (5xx) between ${central(h)} and ${central(h + HOUR_MS, { month: undefined, day: undefined })} Central. Whoever sent saw an error; the real-time alarm email names the cause.` });
+        // Lost to the watch: only whole hours ended LOST_AFTER_MS ago (the report lands within seconds
+        // of the answer), never a sampled site (estimates cannot be matched one by one).
+        // Nor an hour that began before the ledger was known to be complete (lostFrom: the first run of
+        // this compare), so the probes and leads of the deploy day are never miscounted as lost.
+        if (h + HOUR_MS > nowMs - LOST_AFTER_MS || h < lostFrom || sampled.includes(host)) continue;
+        const inHour = (e) => e.host === host && e.at >= h && e.at < h + HOUR_MS;
+        const answered200 = (e) => e.probe || e.answered === 200 || (e.answered === undefined && e.delivered === true);
+        const accounted = ledger.filter((e) => inHour(e) && answered200(e)).length;
+        const lost = n((r) => r.status === 200) - accounted;
+        if (lost > 0) {
+          census.lost += lost;
+          alerts.push({ key: `lost:${host}:${hourKey(h)}`, text: `${host}: ${lost} lead-form send${lost === 1 ? ' was' : 's were'} accepted (Cloudflare counted ${n((r) => r.status === 200)} answered 200) between ${central(h)} and ${central(h + HOUR_MS, { month: undefined, day: undefined })} Central, but the watch's ledger holds only ${accounted}: the outcome never reached the forms-mailer Worker, so this watch cannot check that lead's contacts row. Look in the forms inbox for that hour and check each lead is in Network OS contacts (or run the backfill: scripts/backfill_lead_contacts.mjs).` });
+        }
       }
     }
   }
@@ -311,15 +351,22 @@ export async function runLeadWatch(env, { nowMs = Date.now(), fetchFn = fetch, s
   const owner = String(env.WATCH_ALERT_TO || '').split(/[\s,;]+/)[0].trim();
   const stops = [];
   const stopFor = (e) => { const s = e instanceof NamedStop ? e : new NamedStop('WATCH_CRASHED', msg(e)); stops.push(s); log(s.message); return s; };
-  if (!kv) { stopFor(new NamedStop('LEDGER_UNREADABLE', 'KV binding ALARMS missing')); out.stop = 'LEDGER_UNREADABLE'; out.stops = ['LEDGER_UNREADABLE']; return out; }
+  if (!kv) {
+    // No KV: nothing can be read or deduped. Emailed every run (never silent) until the binding is back.
+    const s = stopFor(new NamedStop('LEDGER_UNREADABLE', 'KV binding ALARMS missing on the forms-mailer Worker: nothing can be watched until it is restored (wrangler.toml [[kv_namespaces]])'));
+    out.stop = 'LEDGER_UNREADABLE'; out.stops = ['LEDGER_UNREADABLE'];
+    if (owner && send) { try { await send({ to: owner, ...stopEmail([s], nowMs) }); out.emailed = 1; } catch (e) { log(`NAMED STOP [ALERT_NOT_SENT] ${msg(e)}`); } }
+    return out;
+  }
   if (!owner) stopFor(new NamedStop('MISSING_SECRET', 'WATCH_ALERT_TO (her alert inbox) is not set on the Worker'));
   try {
     const { start, end, hours } = windowOf(nowMs);
     const ledger = await readLedger(kv).catch((e) => { stopFor(e); return null; });
-    let cf = null;
+    let cf = null; let sampled = [];
     try {
       if (!String(env.CF_ANALYTICS_TOKEN || '').trim()) throw new NamedStop('MISSING_SECRET', 'CF_ANALYTICS_TOKEN (zone analytics read) is not set on the Worker');
-      cf = await readCloudflare(fetchFn, { token: env.CF_ANALYTICS_TOKEN, start, end });
+      ({ rows: cf, sampled } = await readCloudflare(fetchFn, { token: env.CF_ANALYTICS_TOKEN, start, end }));
+      if (sampled.length) stopFor(new NamedStop('CF_SAMPLED', `Cloudflare sampled POST /api/lead on ${sampled.join(' + ')}; counts are estimates, so lost leads could not be counted there (any 5xx it saw is still alerted)`));
     } catch (e) { stopFor(e); }
     let found = null;
     if (ledger) {
@@ -333,10 +380,18 @@ export async function runLeadWatch(env, { nowMs = Date.now(), fetchFn = fetch, s
         } catch (e) { stopFor(e); }
       }
     }
-    const { alerts, census } = decide({ nowMs, ledger: ledger || [], cf, found, hours });
-    out.census = { ...census, ledgerRead: Boolean(ledger), cfRead: Boolean(cf), contactsRead: Boolean(found) };
+    // A lost-lead count needs the ledger: without it every 200 would look lost. It counts only hours
+    // from the first run that kept watch:lost_from (an unreadable start counts nothing, never all).
+    let lostFrom = Infinity;
+    try {
+      lostFrom = Number(await kv.get('watch:lost_from'));
+      if (!(lostFrom > 0)) { lostFrom = nowMs; await kv.put('watch:lost_from', String(nowMs)); }
+    } catch (e) { lostFrom = Infinity; log(`lost-lead compare skipped: watch:lost_from unreadable (${msg(e)})`); }
+    const { alerts, census } = decide({ nowMs, ledger: ledger || [], cf, found, hours, sampled: ledger ? sampled : WATCH_HOSTS, lostFrom });
+    if (!ledger || lostFrom === Infinity) census.lost = null; // not counted: "not read", never 0
+    out.census = { ...census, ledgerRead: Boolean(ledger), cfRead: Boolean(cf), cfSampled: sampled, contactsRead: Boolean(found) };
     out.alerts = alerts.length;
-    log(`OUTPUT ${census.answers ?? 'not read:'} POST /api/lead answers checked on ${WATCH_HOSTS.join(' + ')}, ${central(start)} to ${central(end)} Central (2xx ${census.ok2xx ?? '-'}, 5xx ${census.errors5xx ?? '-'}); ledger ${ledger ? census.ledger : 'not read'}; contacts due ${census.due}, found ${census.contactsFound}, missing ${census.contactsMissing}, TEST missing ${census.testMissing}${found ? '' : ' (contacts not read)'}; sheet_failed ${census.sheetFailed}, crashed ${census.crashed}; alerts ${alerts.length}`);
+    log(`OUTPUT ${census.answers ?? 'not read:'} POST /api/lead answers checked on ${WATCH_HOSTS.join(' + ')}, ${central(start)} to ${central(end)} Central (2xx ${census.ok2xx ?? '-'}, 5xx ${census.errors5xx ?? '-'}); ledger ${ledger ? census.ledger : 'not read'}; contacts due ${census.due}, found ${census.contactsFound}, missing ${census.contactsMissing}, TEST missing ${census.testMissing}${found ? '' : ' (contacts not read)'}; sheet_failed ${census.sheetFailed}, crashed ${census.crashed}; lost to the watch ${census.lost ?? 'not counted'}; alerts ${alerts.length}`);
     for (const a of alerts) log(`ALERT ${a.key}`);
     // Found leads are marked so they are not asked about again.
     if (found && ledger) {

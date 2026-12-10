@@ -145,7 +145,7 @@ export function planBackfill(mails, contactEmails, forms = FORMS) {
     if (parsed.ambiguous) { counts.held_back_ambiguous += 1; counts.held_back_why[parsed.ambiguous] = (counts.held_back_why[parsed.ambiguous] || 0) + 1; continue; }
     const form = parsed.fields.lead_type || parsed.fields.lead_source || 'unknown';
     if (!writesToSheet(parsed.site, form)) { counts.not_sheet_bound += 1; continue; }
-    if (isTestInquiry(parsed.fields, parsed.requestUrl)) { counts.test_submission += 1; continue; }
+    if (isTestInquiry(parsed.fields, parsed.requestUrl, { LEAD_TEST_TO: process.env.WP_LEAD_TEST_TO })) { counts.test_submission += 1; continue; }
     const email = String(parsed.fields.email || '').trim().toLowerCase();
     if (!looksLikeEmail(email)) { counts.no_valid_email += 1; continue; }
     if (contactEmails.has(email)) { counts.already_saved += 1; continue; }

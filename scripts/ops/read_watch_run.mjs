@@ -2,7 +2,7 @@
 // Reads the hourly lead watch's newest run from production (KV ALARMS, key watch:last_run, written by
 // functions/_lib/lead-watch.mjs) and appends one line to ~/Library/Logs/wpv-watch-runs.log, the
 // read-only proof that the Worker's :25 cron ran:
-//   WATCH_RUN <UTC hour> stop=<reasons|none> answers=<n> ledger=<n> due=<n> found=<n> missing=<n> alerts=<n> emailed=<n>
+//   WATCH_RUN <UTC hour> stop=<reasons|none> answers=<n> ledger=<n> due=<n> found=<n> missing=<n> lost=<n|not-counted> alerts=<n> emailed=<n>
 // Counts only. --wait waits (at most 70 minutes) for the next :29 UTC, so the :25 cron has run.
 // Exit 0 = a run in the last 2 hours with no stop; 2 = NAMED STOP [NO_WATCH_RUN] or [WATCH_STOPPED].
 // It never passes having read nothing. usage (a signed-in wrangler): node scripts/ops/read_watch_run.mjs [--wait]
@@ -29,4 +29,4 @@ try {
 if (!r || Date.now() - Number(r.ran_at) > 2 * 3600000) say(`NAMED STOP [NO_WATCH_RUN] newest run ${r ? r.run_hour : 'none'}: the :25 cron has not run in 2 hours`, 2);
 const c = r.census || {};
 const stops = (r.stops || []).join(',') || 'none';
-say(`WATCH_RUN ${r.run_hour} stop=${stops} answers=${c.answers ?? 'not-read'} ledger=${c.ledgerRead ? c.ledger : 'not-read'} due=${c.due ?? '?'} found=${c.contactsFound ?? '?'} missing=${c.contactsMissing ?? '?'} alerts=${r.alerts} emailed=${r.emailed}`, stops === 'none' ? 0 : 2);
+say(`WATCH_RUN ${r.run_hour} stop=${stops} answers=${c.answers ?? 'not-read'} ledger=${c.ledgerRead ? c.ledger : 'not-read'} due=${c.due ?? '?'} found=${c.contactsFound ?? '?'} missing=${c.contactsMissing ?? '?'} lost=${c.lost ?? 'not-counted'} alerts=${r.alerts} emailed=${r.emailed}`, stops === 'none' ? 0 : 2);
