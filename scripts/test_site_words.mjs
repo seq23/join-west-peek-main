@@ -24,7 +24,7 @@ import { siteOf, isPreviewHost, pagePath } from '../functions/_lib/site-words/co
 import { routesFor } from './lib/routes.mjs';
 import { richCandidates, richProblem, rewordedKeys } from './lib/site_words_scan.mjs';
 import { richSegments, richTextProblem } from '../functions/_lib/site-words/rewrite.mjs';
-import { incidentsFor, healthyFor } from '../functions/_lib/lead-delivery.mjs';
+import { incidentsFor, healthyFor, alarmEmail, fixedEmail } from '../functions/_lib/lead-delivery.mjs';
 import * as auth from '../functions/_lib/site-words/auth.mjs';
 import * as store from '../functions/_lib/site-words/store.mjs';
 import { onRequest as middleware } from '../functions/_middleware.js';
@@ -116,6 +116,15 @@ async function partA() {
 
   // Alarm codes for the code email.
   check('a failed or unconfigured code email is an alarm incident, a sent one closes it', incidentsFor({ editor_code: 'failed' }).includes('editor_code_failed') && incidentsFor({ editor_code: 'not_configured' }).includes('editor_code_not_configured') && incidentsFor({ editor_code: 'ok' }).length === 0 && healthyFor({ editor_code: 'ok' }).includes('editor_code_failed') && !healthyFor({ editor_code: 'ok' }).includes('delivery_failed'));
+  {
+    const rec = { first_seen: 'Mon', last_seen: 'Tue', count: 2, delivered: 0, lost: 0, last_detail: 'resend 500' };
+    const out = { editor_code: 'failed', host: 'joinwestpeek.com', form: 'site words editor sign-in code' };
+    const formClaims = /visitor saw|Network OS|form submission|LEADS LOST/i;
+    const al = alarmEmail({ code: 'editor_code_failed', record: rec, outcome: out });
+    const fx = fixedEmail({ code: 'editor_code_failed', record: rec, outcome: { ...out, editor_code: 'ok' } });
+    check('the code-email alarm and its "fixed" email are about signing in, never a lost visitor form', !formClaims.test(al.subject + al.text) && /sign-in/i.test(al.subject) && /edit-7k3q/.test(al.text) && !formClaims.test(fx.subject + fx.text) && /sign-in code/i.test(fx.text), al.text + '\n' + fx.text);
+    check('a form alarm still names the lost visitors', /visitor saw/.test(alarmEmail({ code: 'delivery_failed', record: rec, outcome: { delivered: false, host: 'joinwestpeek.com' } }).text));
+  }
   check('page paths normalise', pagePath('/about.html') === '/about' && pagePath('/about/') === '/about' && pagePath('/index.html') === '/');
 
   // Codes and sessions on a real SQLite.

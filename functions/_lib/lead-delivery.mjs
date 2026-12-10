@@ -142,6 +142,7 @@ function line(label, value) {
 
 export function alarmEmail({ code, record, outcome }, { test = false } = {}) {
   const tag = test ? 'TEST - ' : '';
+  if (isEditorCode(code)) return editorAlarmEmail({ code, record, outcome }, tag, test);
   const delivered = outcome.delivered
     ? `Yes. This submission still reached the inbox, through ${outcome.delivered_by === 'cloudflare' ? 'Cloudflare email' : 'Resend'}.`
     : 'NO. This submission was not delivered. The visitor saw "We could not send that just now" and the email fallback.';
@@ -166,7 +167,33 @@ export function alarmEmail({ code, record, outcome }, { test = false } = {}) {
   return { subject: `${tag}[West Peek forms] ${outcome.editor_code ? 'Editor sign-in broken' : outcome.delivered ? 'Problem' : 'LEADS LOST'}: ${code} on ${outcome.host || 'a site'}`, text };
 }
 
+/** The site words editor's sign-in code incidents: about a code email, never a visitor's form. */
+const isEditorCode = (code) => /^editor_code_/.test(String(code));
+function editorAlarmEmail({ code, record, outcome }, tag, test) {
+  const text = [
+    test ? 'THIS IS A TEST of the editor sign-in alarm. Nothing is broken.\n' : '',
+    INCIDENTS[code] || code,
+    '',
+    line('What broke', code),
+    line('Since', record.first_seen),
+    line('Sign-in codes not emailed so far', record.count),
+    line('Site', outcome.host || 'unknown'),
+    line('Detail', record.last_detail || 'none'),
+    '',
+    'No visitor form is affected by this; only signing in to the site words editor (/edit-7k3q) is.',
+    `You get at most one of these ${ALARM_INTERVAL_FOR[code] ? 'a day' : 'an hour'} for this problem, and a "fixed" email when a later code is emailed.`,
+    'Runbook: RUNBOOK.md in seq23/join-west-peek-main, section "Lead delivery and alarms".'
+  ].filter((s, i) => i !== 0 || s).join('\n');
+  return { subject: `${tag}[West Peek forms] Editor sign-in broken: ${code} on ${outcome.host || 'a site'}`, text };
+}
+
 export function fixedEmail({ code, record, outcome }) {
+  if (isEditorCode(code)) {
+    return {
+      subject: `[West Peek forms] Fixed: ${code}`,
+      text: [`Fixed: ${code}. A sign-in code for the site words editor on ${outcome.host || 'a site'} was just emailed again.`, '', line('Broken since', record.first_seen), line('Last failure', record.last_seen), line('Sign-in codes not emailed', record.count)].join('\n')
+    };
+  }
   const text = [
     `Fixed: ${code}. A form submission on ${outcome.host || 'a site'} just worked again.`,
     '',
