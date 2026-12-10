@@ -73,6 +73,7 @@ export async function runE2E({ community, productions, testKey, shots }) {
       await page.fill('[data-find-input]', 'integrity');
       const box = page.locator(`textarea[name="t.${TEXT_KEY}"]`);
       await box.waitFor({ state: 'visible' });
+      await page.waitForFunction(() => document.querySelectorAll('[data-box]:not([hidden])').length <= 3, null, { timeout: 10000 }).catch(() => null);
       const findMs = Date.now() - t0;
       check(`community ${w}px: the Core values box is found by searching "integrity"`, await box.isVisible() && (await page.locator('[data-box]:visible').count()) <= 3, `${await page.locator('[data-box]:visible').count()} boxes shown`);
       check(`community ${w}px: finding it takes well under 30 seconds of machine time`, findMs < 30000, `${findMs} ms`);

@@ -155,10 +155,12 @@ export function plainScreen({ site, title, line }) {
 /** The editor's only script: find-a-box, long-text note, skip unchanged boxes, shrink photos. */
 export const APP_JS = `(() => {
   const find = document.querySelector('[data-find-input]');
-  if (find) find.addEventListener('input', () => {
+  const filter = () => {
     const w = find.value.trim().toLowerCase();
     document.querySelectorAll('[data-box]').forEach((b) => { const t = (b.getAttribute('data-find') + ' ' + ((b.querySelector('textarea') || {}).value || '')).toLowerCase(); b.hidden = Boolean(w) && !t.includes(w); });
-  });
+  };
+  // Also once at start: words typed before this script arrived (a slow phone network) still filter.
+  if (find) { find.addEventListener('input', filter); filter(); }
   document.querySelectorAll('textarea[data-orig-len]').forEach((t) => {
     const note = t.parentElement.querySelector('[data-long]');
     const orig = Number(t.getAttribute('data-orig-len')) || 0;
