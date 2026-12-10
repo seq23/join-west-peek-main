@@ -34,7 +34,9 @@
     "model-plan:check": "node node_modules/search-loop/bin/model-call-check.mjs --allow model-plan.allow.json",
     "e2e:forms": "node scripts/e2e/test_table.mjs && npm run build:ventures && playwright test -c scripts/e2e/playwright.config.mjs",
     "e2e:forms:live": "playwright test -c scripts/e2e/playwright.config.mjs",
-    "e2e:table": "node scripts/e2e/table.mjs"
+    "e2e:table": "node scripts/e2e/table.mjs",
+    "validate:form-proof": "node scripts/check_form_submission_proof.mjs",
+    "test:form-proof": "node --test scripts/test_form_submission_proof.mjs"
   },
   "engines": {
     "node": ">=22.13"

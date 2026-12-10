@@ -17,6 +17,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -25,6 +27,21 @@ jobs:
         with:
           # 22: the dashboard tests run a real SQLite (node:sqlite) in place of D1.
           node-version: '22'
+
+      - name: Form submission proof guard regression tests
+        run: npm run test:form-proof
+
+      # land refuses this existing job when a changed form has no executed proof.
+      # No secrets are needed for check-only PRs. Form PRs fail closed until a dedicated
+      # preview, test principal and reserved submission slots are configured.
+      - name: Require TEST submission and received admin record for changed forms
+        timeout-minutes: 2
+        env:
+          FORM_PROOF_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          FORM_PROOF_ORIGIN: ${{ vars.FORM_PROOF_ORIGIN }}
+          FORM_PROOF_RESERVED_POSTS: ${{ vars.FORM_PROOF_RESERVED_POSTS }}
+          FORM_PROOF_AUTH: ${{ secrets.FORM_PROOF_AUTH }}
+        run: npm run validate:form-proof -- --run
 
       - name: Install dependencies (search-loop's model plan check)
         run: npm ci --no-audit --no-fund --ignore-scripts

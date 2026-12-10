@@ -32,3 +32,11 @@ The local updater should perform the repository's normal build/validation/commit
 ## Registration rule
 
 A validator that is written but not wired into a gate never runs, and a gate that never runs is indistinguishable from no validator at all. Every entry in this matrix names the command **and** the place that invokes it. Adding a new validator means three edits, not one: the script, the `npm run` entry that the gate calls, and a row here.
+
+## Changed-form receipt gate
+
+`npm run validate:form-proof` checks the PR diff against `origin/main` (override with
+`FORM_PROOF_BASE`). Entity Validation runs its regression tests and the gate with
+`--run`; `~/bin/land` refuses the resulting failed check. Missing tests, credentials,
+reserved budget, failed POSTs and missing admin records are HARD FAIL. No changed
+form means PASS without network calls. See [the proof contract](docs/form-submission-proof.md).
