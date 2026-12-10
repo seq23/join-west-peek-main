@@ -39,6 +39,6 @@
   },
   "devDependencies": {
     "@playwright/test": "1.62.1",
-    "search-loop": "github:seq23/search-loop#v1.22.0"
+    "search-loop": "github:seq23/search-loop#v1.23.0"
   }
 }
