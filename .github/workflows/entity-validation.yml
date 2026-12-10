@@ -37,6 +37,8 @@ jobs:
 
       - name: Lead delivery (two channels, alarm, probe)
         run: node scripts/test_lead_delivery.mjs
+      - name: Hourly lead watch (forms-mailer cron, ledger, alerts once, named stops)
+        run: node scripts/test_lead_watch.mjs
       - name: Lead backfill (mail parse round trip, buckets, replay failures)
         run: node scripts/test_backfill_lead_contacts.mjs
 
