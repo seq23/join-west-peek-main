@@ -10,7 +10,8 @@
  * wrangler pages dev (the Workers runtime, real HTMLRewriter, local D1 and R2) and drives the editor
  * over HTTP the way a phone or an attacker would. Needs `npm run build` first.
  */
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
+import { cpSync, readFileSync, writeFileSync } from 'node:fs';
 import { mkdtempSync, rmSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -305,6 +306,17 @@ async function partB() {
     const condRes = await fetch(`${C.base}/`, { headers: { 'if-none-match': '*' } });
     check('a browser revalidating gets the new words, never a stale 304', condRes.status === 200 && !condRes.headers.get('etag'));
     check('the release check sees the published keys', JSON.stringify(JSON.parse((await anon.call('/edit-7k3q/published-keys')).text).keys['/']) === JSON.stringify(['index.description', 'index.integrity-first']));
+    // The release check: green while every published key has its box, red when a page edit drops one.
+    const vdir = mkdtempSync(join(tmpdir(), 'site-words-validate-'));
+    for (const d of ['sites', 'dist']) cpSync(d, join(vdir, d), { recursive: true });
+    const validate = () => spawnSync(process.execPath, [join(process.cwd(), 'scripts/validate_site_words.mjs'), '--published', '--base-community', C.base, '--base-productions', Pd.base], { cwd: vdir, encoding: 'utf8' });
+    const green = validate();
+    check('the release check passes while every published box is on the page', green.status === 0 && /community: 2 published key\(s\)/.test(green.stdout), green.stdout + green.stderr);
+    const idx = join(vdir, 'dist/community/index.html');
+    writeFileSync(idx, readFileSync(idx, 'utf8').replace(' data-edit="index.integrity-first"', ''));
+    const red = validate();
+    check('the release check fails when a page edit drops a published box', red.status === 1 && /index\.integrity-first" has no box on the built page/.test(red.stderr), red.stdout + red.stderr);
+    rmSync(vdir, { recursive: true, force: true });
     const hist = await c.call('/edit-7k3q/history?p=%2F');
     check('history lists the publish', /Published/.test(hist.text) && /on the site now/.test(hist.text));
     const und = await c.call('/edit-7k3q/undo', { method: 'POST', form: { csrf, p: '/' } });
