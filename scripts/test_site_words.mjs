@@ -129,6 +129,11 @@ async function partA() {
   const cookie = ok.cookie.split(';')[0];
   check('the session opens its own host', Boolean(await auth.sessionOf(env, req(PREV, { cookie }), 'community', T0 + 8000)));
   check('a preview session cookie is refused on production', (await auth.sessionOf(env, req(PROD, { cookie }), 'community', T0 + 8000)) === null);
+  // The same address may edit both hosts, so only the host binding refuses this one.
+  await db.prepare('INSERT INTO sw_session (id_hash, email, site, host, csrf, created_at, expires_at) VALUES (?,?,?,?,?,?,?)').bind(await auth.sha256b64('allowed-token-0123456789'), 'allowed@example.com', 'community', PREV, 'c', T0, T0 + 86400000).run();
+  const allowedCookie = '__Host-wpsw=allowed-token-0123456789';
+  check('an allowed editor\'s preview cookie opens the preview', Boolean(await auth.sessionOf(env, req(PREV, { cookie: allowedCookie }), 'community', T0 + 8000)));
+  check('an allowed editor\'s preview cookie is refused on production', (await auth.sessionOf(env, req(PROD, { cookie: allowedCookie }), 'community', T0 + 8000)) === null);
   check('a community session is refused on productions', (await auth.sessionOf(env, req(PREV, { cookie }), 'productions', T0 + 8000)) === null);
   check('the cookie value is not stored, only its hash', !(await db.prepare('SELECT id_hash FROM sw_session').all()).results.some((r) => cookie.endsWith(r.id_hash)));
   check('a session ends after 7 days', (await auth.sessionOf(env, req(PREV, { cookie }), 'community', T0 + 7000 + 7 * 86400000 + 1)) === null);
