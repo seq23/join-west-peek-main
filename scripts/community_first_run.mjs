@@ -65,7 +65,7 @@ ok("a coloured period after each tile title", (home.text.match(/<span class="wpc
 ok('the top bar carries the "west peek." wordmark next to the logo', /<span class="wpc-nav__mark">west peek<span class="wpc-dot">\.<\/span><\/span>/.test(home.text));
 const heroHtml = (/<header class="wpc-hero"[\s\S]*?<\/header>/.exec(home.text) || [""])[0];
 const signupHtml = (/<form class="wpc-signup"[\s\S]*?<\/form>/.exec(heroHtml) || [""])[0];
-const signupFields = [...signupHtml.matchAll(/<(?:input|select|textarea)[^>]*name="([a-z_]+)"/g)].map((m) => m[1]).filter((n) => !["site", "lead_type", "website"].includes(n));
+const signupFields = [...signupHtml.matchAll(/<(?:input|select|textarea)[^>]*name="([a-z_]+)"/g)].map((m) => m[1]).filter((n) => !["site", "lead_type", "_gotcha"].includes(n));
 // His fields and line, 1 Dec 2026.
 ok("sign-up form in the hero: name, email, city, what describes you best (with Student and the college box), where you work, the 12-month goal", signupFields.join() === "name,email,city,role,college,company,description" && /<option>Student<\/option>/.test(signupHtml) && /data-student-toggle="su-college-field"/.test(signupHtml) && />Where do you work\?</.test(signupHtml) && /value="community_join_home"/.test(signupHtml), signupFields.join());
 ok("his line sits above the sign-up form", heroHtml.indexOf("More than 5,000 operators, investors, creators, and builders are in the community.") > -1 && heroHtml.indexOf("More than 5,000 operators") < heroHtml.indexOf('<form class="wpc-signup"'));
@@ -202,7 +202,7 @@ if (!GIVE_TAKE_OPEN) {
     const box = (s.text.match(/<input[^>]*name="newsletter"[^>]*>/g) || []);
     ok("/f/preview-sample: the labelled sample in the community page", s.status === 200 && /Preview only: a sample form/.test(s.text) && /class="wpc-nav"/.test(s.text) && /href="\/privacy"/.test(s.text) && !/Loading the form/.test(s.text), s.text.slice(0, 200));
     ok("/f/preview-sample: one newsletter box, unticked and optional, in his words", box.length === 1 && !/checked|required/.test(box[0]) && s.text.includes("Send me West Peek news and event invites (optional)."), box.join(" "));
-    ok("/f/preview-sample: the bot check, the honeypot and forms.js are there", /data-bot-check="turnstile"/.test(s.text) && /name="website"[^>]*tabindex="-1"/.test(s.text) && /\/assets\/js\/forms\.js/.test(s.text));
+    ok("/f/preview-sample: the bot check, the honeypot and forms.js are there", /data-bot-check="turnstile"/.test(s.text) && /name="_gotcha"[^>]*tabindex="-1"/.test(s.text) && /\/assets\/js\/forms\.js/.test(s.text));
     const sent = await postLead({ lead_type: "site_form", form_slug: "preview-sample", name: "TEST Former", email: `first-run-former-${Date.now().toString(36)}@example.test`, q_stage: "Idea" });
     ok("the sample never sends (nothing kept or emailed)", sent.status === 400 && sent.body.error === "sample_form", JSON.stringify(sent));
     const fc = await fetch(base + "/api/email-code", { method: "POST", headers: { origin: base, "content-type": "application/json" }, body: JSON.stringify({ email: "not an address", purpose: "form", "cf-turnstile-response": "XXXX.DUMMY.TOKEN.XXXX" }) });

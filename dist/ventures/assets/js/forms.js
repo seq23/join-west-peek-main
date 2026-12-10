@@ -271,6 +271,7 @@
    * unchecked lane, without the attachment.
    */
   var TOKEN_WAIT_MS = 15000;
+  var SEND_WAIT_MS = 45000;
   var CHALLENGE_WAIT_MS = 120000;
   function tokenFor(botCheck) {
     if (!botCheck.api || botCheck.widget === null) return Promise.resolve('');
@@ -362,14 +363,26 @@
         }
       }
 
+      // A phone on a weak signal can hang a request for minutes. After SEND_WAIT_MS the visitor is
+      // told plainly that we cannot confirm it arrived, and given the address, instead of "Sending…"
+      // forever.
       function send(token) {
         var data = new FormData(form);
         if (token) data.set('cf-turnstile-response', token);
-        return fetch(form.getAttribute('action') || DEFAULT_ACTION, {
-          method: 'POST',
-          body: data,
-          headers: { Accept: 'application/json' }
-        });
+        var controller = typeof AbortController === 'function' ? new AbortController() : null;
+        var timer = controller ? setTimeout(function () { controller.abort(); }, SEND_WAIT_MS) : null;
+        var options = { method: 'POST', body: data, headers: { Accept: 'application/json' } };
+        if (controller) options.signal = controller.signal;
+        return fetch(form.getAttribute('action') || DEFAULT_ACTION, options).then(
+          function (response) { clearTimeout(timer); return response; },
+          function (err) { clearTimeout(timer); throw (controller && controller.signal.aborted) ? new Error('timeout') : err; }
+        );
+      }
+
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        setError(form, 'You seem to be offline, so nothing was sent.');
+        release();
+        return;
       }
 
       // With a widget, wait for its token first; without one, send at once.
@@ -397,8 +410,9 @@
               }
             });
         })
-        .catch(function () {
-          setError(form, 'We could not reach the server.');
+        .catch(function (err) {
+          if (err && err.message === 'timeout') setError(form, 'We did not hear back in time, so we cannot confirm it was sent.');
+          else setError(form, 'We could not reach the server.');
         })
         .then(release, release);
     });

@@ -84,26 +84,34 @@ const MAX_FILE_BYTES = 10 * 1024 * 1024;
  * Fields that exist ONLY to catch bots. Every one of these must be genuinely
  * hidden in every form that carries it - no label, display:none, tabindex="-1".
  *
- * This list used to read ['company_website', '_gotcha'], which was exactly
- * backwards. `company_website` is the VISIBLE "Website (optional)" input on
- * pitch.html, and the actually-hidden trap in that same form is named
- * `website` - a name this handler never looked at. So the trap caught nothing,
- * and every founder who answered the visible website question honestly was
- * dropped on the floor and told "Received. We'll reply soon."
+ * The trap used to be named `website`. Browsers and password managers fill a
+ * field by its name, so a person whose autofill knows their website had the
+ * hidden trap filled for them and was dropped as a bot while being told
+ * "Received" (Porch & Party lost real requests exactly this way, Dec 2026). A
+ * trap is now named so nothing autofills it, and even a filled trap never
+ * decides on its own: a passed Turnstile check overrides it (that is a person),
+ * and without one the visitor is told plainly that nothing was sent and where
+ * to write instead - never a fake success.
  *
  * scripts/validate_forms.mjs parses this array and asserts that every form in
- * the repo hides exactly these names and exposes no others, so the two halves
- * cannot drift apart again.
+ * the repo hides exactly these names, exposes no others, and that no name here
+ * is one autofill recognises (FORM-5).
  */
-const HONEYPOT_FIELDS = ['website', '_gotcha'];
+const HONEYPOT_FIELDS = ['_gotcha'];
 
 /** Cloudflare Turnstile: the token field the widget adds, and where it is verified. */
 const TURNSTILE_FIELD = 'cf-turnstile-response';
 const TURNSTILE_VERIFY_URL = 'https://challenges.cloudflare.com/turnstile/v0/siteverify';
 const TURNSTILE_TIMEOUT_MS = 4000;
 
-/** How long the sheet write may take before the visitor stops waiting for it. */
-const INTAKE_TIMEOUT_MS = 5000;
+/**
+ * The sheet write. The Network OS door reads the whole contacts tab, and at 5 s a third of its calls
+ * were cut off (30 days to 9 Dec 2026: 44 of 138 ended 499), each one emailed but never saved and
+ * never alarmed. The write now gets INTAKE_TIMEOUT_MS and runs on after the reply (waitUntil); the
+ * visitor waits at most SHEET_WAIT_MS for it, and its result is reported to the alarm either way.
+ */
+const INTAKE_TIMEOUT_MS = 25000;
+const SHEET_WAIT_MS = 8000;
 
 /**
  * Which property a request arrived on. Productions is tested FIRST so a
@@ -416,7 +424,57 @@ function json(body, status) {
   });
 }
 
-export async function onRequestPost({ request, env, waitUntil }) {
+/** `promise`, or `fallback` after `ms`; the timer never outlives the race. */
+function within(promise, ms, fallback) {
+  let timer;
+  return Promise.race([promise, new Promise((r) => { timer = setTimeout(() => r(fallback), ms); })]).finally(() => clearTimeout(timer));
+}
+
+/**
+ * An exception anywhere below used to end as Cloudflare's own 500 page with no alarm: the visitor
+ * saw a failure, nobody else knew. Now it is a JSON refusal the form turns into its email fallback,
+ * and an alarm (handler_crashed).
+ */
+export async function onRequestPost(context) {
+  try {
+    return asPageIfNoScript(context.request, await handlePost(context));
+  } catch (err) {
+    const { request, env, waitUntil } = context;
+    let host = '';
+    try { host = new URL(request.url).hostname; } catch { /* no url */ }
+    const detail = String(err && err.stack ? err.stack : err).slice(0, 300);
+    console.error('lead crashed', JSON.stringify({ host, detail }));
+    const report = reportOutcome(env || {}, { host, form: 'unknown', delivered: false, delivered_by: null, channels: {}, error: 'handler_crashed', detail });
+    if (typeof waitUntil === 'function') waitUntil(report);
+    return asPageIfNoScript(request, json({ ok: false, error: 'server_error' }, 500));
+  }
+}
+
+/**
+ * A form sent before forms.js ran (a slow phone network, a blocked script) is a plain browser POST:
+ * it asks for a page, not JSON, and used to be shown the raw {"ok":...} answer. It now gets a short
+ * page that says plainly whether it arrived, and where to write if not. Same status code.
+ */
+export const FALLBACK_EMAIL = { ventures: 'info@westpeek.ventures', community: 'os@joinwestpeek.com', productions: 'os@joinwestpeek.com' };
+async function asPageIfNoScript(request, response) {
+  const accept = (request && request.headers && request.headers.get('accept')) || '';
+  if (accept.includes('application/json') || !accept.includes('text/html')) return response;
+  const body = await response.clone().json().catch(() => null);
+  if (!body) return response;
+  let host = '';
+  try { host = new URL(request.url).hostname; } catch { /* no url */ }
+  const address = FALLBACK_EMAIL[siteForHost(host)] || FALLBACK_EMAIL.ventures;
+  const ok = response.ok && body.ok === true;
+  const esc = (v) => String(v).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+  const title = ok ? 'Received' : 'Not sent';
+  const text = ok
+    ? 'Received. We read every submission and reply to the ones we can help.'
+    : `Nothing was sent. Please go back and try again, or email <a href="mailto:${esc(address)}">${esc(address)}</a> and we will pick it up from there.`;
+  const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>${title}</title></head><body style="font-family:system-ui,sans-serif;max-width:32rem;margin:3rem auto;padding:0 1.25rem;line-height:1.5"><h1>${title}</h1><p data-lead-result="${ok ? 'ok' : 'error'}">${text}</p><p><a href="/">Back to the site</a></p></body></html>`;
+  return new Response(html, { status: response.status, headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' } });
+}
+
+async function handlePost({ request, env, waitUntil }) {
   const later = typeof waitUntil === 'function' ? waitUntil : () => {};
   // The signed probe (workers/forms-mailer runProbe; daily on ventures, Mondays elsewhere). A header that is present but wrong,
   // stale, or unverifiable is refused outright: it never falls through to a normal submission.
@@ -452,16 +510,10 @@ export async function onRequestPost({ request, env, waitUntil }) {
     return json({ ok: false, error: 'unreadable_body' }, 400);
   }
 
-  // A bot filling a genuinely hidden field is the cheapest possible filter.
-  // Answer 200 so it does not learn anything, and drop the message. Only names
-  // in HONEYPOT_FIELDS may trigger this: a field a human can see and was asked
-  // to fill in must never be able to discard their submission.
   const host = new URL(request.url).hostname;
   const formName = clean(fields.lead_type) || clean(fields.lead_source) || 'unknown';
-  if (HONEYPOT_FIELDS.some((key) => clean(fields[key]))) {
-    console.error('lead dropped', JSON.stringify({ reason: 'honeypot', form: formName, host }));
-    return json({ ok: true, sheet: 'skipped' }, 200);
-  }
+  // A filled trap is judged after the bot check below, never alone (HONEYPOT_FIELDS above).
+  const trapFilled = HONEYPOT_FIELDS.some((key) => clean(fields[key]));
 
   // Give and Take is closed for the first launch (Scooter, 28 Nov 2026: "Nothing should collect
   // names, emails or asks yet, and nothing should be added to any list"). A closed ask or offer is
@@ -503,6 +555,16 @@ export async function onRequestPost({ request, env, waitUntil }) {
       return json({ ok: false, error: 'bot_check_failed' }, 400);
     }
     lane = botCheck === 'ok' ? 'checked' : 'unchecked';
+  }
+  if (trapFilled) {
+    if (botCheck === 'ok' || isProbe) {
+      // Turnstile passed: a person whose browser filled the trap. Delivered as normal.
+      console.error('lead trap overridden', JSON.stringify({ reason: 'trap_filled_check_passed', form: formName, host }));
+    } else {
+      // Counted (this log line and the 422 in the zone's analytics), never the answers.
+      console.error('lead refused', JSON.stringify({ reason: 'trap_filled', bot_check: botCheck, form: formName, host }));
+      return json({ ok: false, error: 'not_sent' }, 422);
+    }
   }
 
   // The Get in touch form asks first and last name apart (Scooter, 15 Nov 2026); everything
@@ -598,11 +660,15 @@ export async function onRequestPost({ request, env, waitUntil }) {
 
   const leadSource = clean(fields.lead_source);
   const isCommunityViabilityAssessment = leadSource === 'community_viability_assessment';
+  // Our own TEST submissions reach only her inbox, never the lead recipient (Scooter).
+  const ourTest = !isProbe && isOurTest(fields, env, request.url);
   const to = isProbe
     ? PROBE_TO
     : isCommunityViabilityAssessment
       ? clean(env.COMMUNITY_ASSESSMENT_TO) || 'scooter@westpeek.ventures'
-      : clean(env.LEAD_TO) || 'scooter@westpeek.ventures';
+      : ourTest
+        ? clean(env.LEAD_TEST_TO)
+        : clean(env.LEAD_TO) || 'scooter@westpeek.ventures';
   const site = host;
 
   // Give and Take and Network OS forms: KEPT in Network OS before anything is sent, so the review
@@ -704,28 +770,30 @@ export async function onRequestPost({ request, env, waitUntil }) {
   // For the alarm, an unconfigured channel is a broken channel: the lead has one way out, not two.
   const alarmChannels = {};
   for (const [ch, v] of Object.entries(delivery.channels)) alarmChannels[ch] = !bothUnconfigured && v === 'not_configured' ? 'failed' : v;
-  later(reportOutcome(env, {
+  // Reported once the sheet write has finished, so a lost save alarms like a lost email.
+  later(sheetWrite.then((sheet) => reportOutcome(env, {
     host, form: formName, delivered, delivered_by: delivery.deliveredBy, channels: alarmChannels,
-    bot_check: botCheck, quota, error, detail: delivery.detail
-  }));
+    bot_check: botCheck, quota, error, detail: delivery.detail, sheet
+  })));
+  const sheetSoFar = () => within(sheetWrite, SHEET_WAIT_MS, 'pending');
 
   // A Give and Take ask or a form answer is already KEPT in Network OS's review queue, so a failed
   // email (alarmed above) does not lose it and the visitor is not asked to send it twice.
   if (!delivered && !nosMail) {
     console.error('lead delivery failed on every channel', JSON.stringify({ host, form: formName, channels: delivery.channels, detail: delivery.detail }));
     await dashboardKept;
-    return json({ ok: false, error, sheet: await sheetWrite, bot_check: botCheck, lane, deck, channels: delivery.channels }, bothUnconfigured ? 503 : 502);
+    return json({ ok: false, error, sheet: await sheetSoFar(), bot_check: botCheck, lane, deck, channels: delivery.channels }, bothUnconfigured ? 503 : 502);
   }
 
   // The email is delivered, so the visitor succeeded. The sheet result is
   // reported, never allowed to overturn that.
   await dashboardKept;
   const nosOut = nosMail ? { kept: 'network_os', ...(gtKind ? { give_take: 'saved' } : { form: 'saved' }), ...(nosId ? { id: nosId } : {}) } : {};
-  const sheet = await sheetWrite;
+  const sheet = await sheetSoFar();
   if (sheet === 'ok' && (formName === 'community_join' || formName === 'community_join_home')) {
     await invalidateMemberCountCache(host);
   }
-  return json({ ok: true, sheet, bot_check: botCheck, lane, deck, delivered_by: delivery.deliveredBy, channels: delivery.channels, ...nosOut }, 200);
+  return json({ ok: true, ...(ourTest ? { test_inbox: true } : {}), sheet, bot_check: botCheck, lane, deck, delivered_by: delivery.deliveredBy, channels: delivery.channels, ...nosOut }, 200);
 }
 
 const escapeHtml = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
@@ -734,6 +802,18 @@ const escapeHtml = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', 
  * A submission is a TEST when it came through a preview deployment (pages.dev, localhost) or its
  * name, organization or email says test (a reserved .test / example domain, or the word "test").
  */
+/**
+ * A TEST submission we made ourselves: marked TEST (isTestInquiry) AND sent from an address in
+ * LEAD_TEST_TO (a +tag allowed). Its email goes to LEAD_TEST_TO only. A keyword alone never reroutes
+ * a real person's lead: the address has to be ours.
+ */
+export function isOurTest(fields, env, requestUrl) {
+  const ours = parseAddressList(env && env.LEAD_TEST_TO).map((a) => a.toLowerCase());
+  if (!ours.length) return false;
+  const email = clean(fields.email).toLowerCase().replace(/\+[^@]*@/, '@');
+  return ours.includes(email) && isTestInquiry(fields, requestUrl);
+}
+
 export function isTestInquiry(fields, requestUrl) {
   const host = new URL(requestUrl).hostname.toLowerCase();
   if (isPreviewHost(host)) return true;
@@ -967,6 +1047,8 @@ export function onRequestGet({ request, env } = {}) {
     body.bot_check = state;
     // The site key is public by design; the page needs it to render the widget.
     if (state === 'ok') body.turnstile_site_key = clean(env.TURNSTILE_SITE_KEY);
+    // Whether our TEST submissions have their own inbox (the e2e refuses to send on production without it).
+    body.test_inbox = parseAddressList(env && env.LEAD_TEST_TO).length ? 'configured' : 'missing';
   }
   return json(body, 405);
 }

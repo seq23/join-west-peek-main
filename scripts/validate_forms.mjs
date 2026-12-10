@@ -125,6 +125,8 @@ function lineOf(html, index) {
 // The honeypot names, read from the handler that enforces them.
 // ---------------------------------------------------------------------------
 
+const AUTOFILL_WORDS = /web|site|url|name|mail|phone|tel|mobile|company|org|address|street|city|town|zip|postal|country|state|region|birth|card|pass|user|login/i;
+
 function honeypotNames() {
   if (!fs.existsSync(LEAD_HANDLER)) {
     fail('FORM-5', rel(LEAD_HANDLER), 'lead handler is missing; cannot read HONEYPOT_FIELDS');
@@ -144,6 +146,14 @@ function honeypotNames() {
   const names = [...m[1].matchAll(/['"]([^'"]+)['"]/g)].map((x) => x[1]);
   if (!names.length) fail('FORM-5', rel(LEAD_HANDLER), 'HONEYPOT_FIELDS is empty');
   else pass();
+  // A trap named like something a browser or password manager fills (website, url, name, email,
+  // phone, company, address...) is filled for real people by autofill, and they are dropped as bots
+  // (Porch & Party, Dec 2026). Trap names must be meaningless to autofill.
+  for (const n of names) {
+    if (AUTOFILL_WORDS.test(n)) {
+      fail('FORM-5', rel(LEAD_HANDLER), `honeypot name "${n}" is a word autofill recognises, so a real person's browser can fill the hidden trap. Use a name like _gotcha.`);
+    }
+  }
   return names;
 }
 
@@ -457,10 +467,11 @@ function loadSharedHandler(fetchStub, extras = {}) {
     'globalThis',
     'setTimeout',
     'clearTimeout',
+    'navigator',
     `${src}\nreturn globalThis.WestPeekForms;`
   );
   const clock = extras.clock || { setTimeout, clearTimeout };
-  const api = factory(documentStub, fetchStub, FormDataStub, shim, clock.setTimeout, clock.clearTimeout);
+  const api = factory(documentStub, fetchStub, FormDataStub, shim, clock.setTimeout, clock.clearTimeout, extras.navigator || { onLine: true });
   if (!api || typeof api.wire !== 'function') {
     fail(
       'FORM-7',
@@ -634,6 +645,45 @@ async function checkBotCheckClient() {
     if (scenario === 'deck_not_attached' ? noted : !noted) pass();
     else fail('FORM-7', where, `[turnstile ${scenario}] deck note shown=${noted} in "${text}"`);
   }
+}
+
+/**
+ * FORM-14 (wpv-form-proof, 9 Dec 2026): a phone on a weak signal or with no signal. A request that
+ * never answers ends, after the send wait, in a plain "cannot confirm" error with the address and
+ * the button back - never "Sending…" forever; an offline phone is told at once and nothing is sent.
+ */
+async function checkSlowAndOffline() {
+  const where = rel(SHARED_HANDLER);
+  const clock = fakeClock();
+  let aborted = false;
+  const hang = (url, init) => new Promise((resolve, reject) => {
+    if (init && init.signal) init.signal.addEventListener('abort', () => { aborted = true; reject(new Error('AbortError')); });
+  });
+  const api = loadSharedHandler(hang, { clock });
+  if (!api) return;
+  const form = makeFormStub('Received. Validator success copy.');
+  api.wire(form);
+  form.submit();
+  await tick();
+  clock.advance(44000);
+  await tick();
+  if (form.status.getAttribute('data-state') !== 'pending') fail('FORM-14', where, 'a slow request was given up before the send wait');
+  clock.advance(2000);
+  await tick(); await tick(); await tick();
+  const text = form.status.text();
+  if (!aborted) fail('FORM-14', where, 'a request that never answered was not aborted after the send wait');
+  if (form.status.getAttribute('data-state') !== 'error' || !/cannot confirm/i.test(text) || !/@/.test(text)) fail('FORM-14', where, `a hung request did not end in the "cannot confirm" error with an address (got "${text}")`);
+  else if (form.button.disabled) fail('FORM-14', where, 'the button stayed disabled after the send wait');
+  else pass();
+
+  let calls = 0;
+  const offline = loadSharedHandler(() => { calls += 1; return Promise.resolve({ ok: true, json: () => Promise.resolve({ ok: true }) }); }, { navigator: { onLine: false } });
+  const f2 = makeFormStub('Received. Validator success copy.');
+  offline.wire(f2);
+  f2.submit();
+  await tick();
+  if (calls !== 0 || f2.status.getAttribute('data-state') !== 'error' || !/offline/i.test(f2.status.text())) fail('FORM-14', where, `an offline phone was not told plainly (calls=${calls}, "${f2.status.text()}")`);
+  else pass();
 }
 
 async function checkSharedHandlerBehaviour() {
@@ -1213,6 +1263,7 @@ async function main() {
   await checkFormsRegister();
   checkBotCheck();
   await checkBotCheckClient();
+  await checkSlowAndOffline();
 
   if (process.argv.includes('--json')) {
     console.log(JSON.stringify({ ok: failures.length === 0, failures, notes, checks_passed: passes }, null, 2));

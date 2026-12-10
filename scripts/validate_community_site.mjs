@@ -259,7 +259,7 @@ function checkHomepage(label, dir) {
   const signup = (/<form class="wpc-signup"[\s\S]*?<\/form>/.exec(hero) || [""])[0];
   if (!signup) errors.push(`${label}/index.html: the hero has no sign-up form under the line`);
   else {
-    const names = [...signup.matchAll(/<(?:input|select|textarea)[^>]*name="([a-z_]+)"/g)].map((m) => m[1]).filter((n) => !["site", "lead_type", "website"].includes(n));
+    const names = [...signup.matchAll(/<(?:input|select|textarea)[^>]*name="([a-z_]+)"/g)].map((m) => m[1]).filter((n) => !["site", "lead_type", "_gotcha"].includes(n));
     if (names.join() !== "name,email,city,role,college,company,description") errors.push(`${label}/index.html: the sign-up fields are [${names.join(", ")}], his are name, email, city, role, college (students), company ("Where do you work?"), description (12-month goal)`);
     const labelFor = (id) => ((new RegExp(`<label for="${id}">([^<]+)</label>`)).exec(signup) || [])[1];
     if (labelFor("su-role") !== "What describes you best?" || labelFor("su-company") !== "Where do you work?" || labelFor("su-goal") !== "What are you looking to accomplish in the next 12 months?") errors.push(`${label}/index.html: the sign-up labels must be his: "What describes you best?", "Where do you work?", "What are you looking to accomplish in the next 12 months?"`);
@@ -561,7 +561,7 @@ function checkJoinAndPitch(label, dir) {
     const intro = "More than 5,000 operators, investors, creators, and builders are in the community. It&rsquo;s free to join and we&rsquo;ll only email you when we want to introduce you to new ideas, opportunities, or relationships that can benefit you.";
     if (!html.includes(intro)) errors.push(`${label}/join.html: lacks Scooter's 1 Dec intro line word for word`);
     check();
-    const names = [...form.matchAll(/<(?:input|select|textarea)[^>]*name="([a-z_]+)"/g)].map((m) => m[1]).filter((n) => !["site", "lead_type", "website"].includes(n));
+    const names = [...form.matchAll(/<(?:input|select|textarea)[^>]*name="([a-z_]+)"/g)].map((m) => m[1]).filter((n) => !["site", "lead_type", "_gotcha"].includes(n));
     if (names.join() !== "name,email,city,role,college,company,description") errors.push(`${label}/join.html: fields are [${names.join(", ")}], expected name,email,city,role,college,company,description`);
     check();
     if (!/data-student-toggle="join-college-field"/.test(form) || !/id="join-college-field"/.test(form) || !/<option>Student<\/option>/.test(form)) errors.push(`${label}/join.html: picking Student must reveal the college/university box`);
