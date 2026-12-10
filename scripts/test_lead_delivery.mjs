@@ -313,7 +313,7 @@ try {
     const nt = await submit(w, { host, token: null });
     check(`${host} no token: delivered on the unchecked lane`, nt.status === 200 && nt.body.lane === 'unchecked', JSON.stringify(nt.body));
     const noOrigin = await submit(w, { host, headers: { origin: '' } });
-    check(`${host} no Origin: dropped, nothing more sent`, noOrigin.status === 200 && noOrigin.body.sheet === 'skipped' && allLeads(w).length === 2, JSON.stringify(noOrigin.body));
+    check(`${host} no Origin: dropped, nothing more sent`, noOrigin.status === 202 && noOrigin.body.ok === true && noOrigin.body.sheet === 'skipped' && allLeads(w).length === 2, JSON.stringify(noOrigin.body));
   }
 
   // 11. Cloudflare's published TEST secret is a rubber stamp: refused as "no key" on a real host,
@@ -563,6 +563,30 @@ try {
     check('inquiry: every production host links to the live dashboard, never its own host', linked.every((x) => x.dashboard === live && x.text.includes(live) && x.html.includes(`href="${live}"`)), linked.map((x) => x.dashboard).join(' '));
     const pv = lead.productionsInquiryMail({ name: 'Dana Reyes', email: 'dana@harborfund.org' }, 'https://work-wpc.west-peek-productions.pages.dev/api/lead');
     check('inquiry: only a branch preview links to itself, and it is marked TEST', pv.dashboard === 'https://work-wpc.west-peek-productions.pages.dev/dashboard/inquiries' && pv.test === true && /^TEST: /.test(pv.subject));
+    {
+      // TEST only in capitals (name or organization), a reserved domain, or a preview host: never a real
+      // person whose name or address merely contains "test" (the hourly watch never alerts a TEST lead).
+      const prod = 'https://westpeek.ventures/api/lead';
+      const real = [
+        { name: 'Celeste Moore', email: 'celeste@gmail.com' }, { name: 'Ana Testa', email: 'ana@testa.vc' },
+        { name: 'Jane test', email: 'jane@acmefund.vc' }, { name: 'Jane Doe', email: 'jane.test@gmail.com' },
+        { name: 'Jane Doe', email: 'test@janedoe.vc' }, { name: 'Sam Lee', organization: 'Test Kitchen Labs', email: 'sam@tk.vc' },
+        { name: 'Sam Lee', organization: 'Testing Ground', email: 'sam@tg.vc' }, { name: 'TESTA ROSSI', email: 'tr@tr.vc' }
+      ];
+      const marked = [
+        { name: 'TEST post-land-check', email: 'ops@ourfund.vc' }, { name: 'Jane Doe', organization: 'TEST', email: 'jane@ourfund.vc' },
+        { name: 'Sam (TEST)', email: 'sam@ourfund.vc' }, { name: 'Sam', email: 'sam@x.example.com' }
+      ];
+      const wrongReal = real.filter((f) => lead.isTestInquiry(f, prod)).map((f) => f.name);
+      const wrongMarked = marked.filter((f) => !lead.isTestInquiry(f, prod)).map((f) => f.name);
+      check('inquiry: a real name or address containing "test" is a real lead; TEST in capitals or a reserved domain is TEST', !wrongReal.length && !wrongMarked.length, JSON.stringify({ wrongReal, wrongMarked }));
+      const ours = { LEAD_TEST_TO: 'owner@ourfund.vc' };
+      check('inquiry: our own test inbox with a +test tag is TEST (email-only newsletter); a stranger\'s +test, or ours untagged, is real',
+        lead.isTestInquiry({ email: 'Owner+test@ourfund.vc' }, prod, ours) && lead.isTestInquiry({ email: 'owner+test-nl@ourfund.vc' }, prod, ours)
+        && !lead.isTestInquiry({ email: 'jane+test@gmail.com' }, prod, ours) && !lead.isTestInquiry({ email: 'owner@ourfund.vc' }, prod, ours)
+        && !lead.isTestInquiry({ email: 'owner+test@ourfund.vc' }, prod, {}) && !lead.isTestInquiry({ email: 'owner+testament@ourfund.vc' }, prod, ours));
+      check('inquiry: any preview host is TEST whatever the name', lead.isTestInquiry({ name: 'Celeste Moore', email: 'celeste@gmail.com' }, 'https://abc.west-peek-ventures.pages.dev/api/lead'));
+    }
     check('inquiry: a test address on production is TEST too', lead.isTestInquiry({ email: 'scooter+x@example.test', name: 'Scooter' }, 'https://westpeekproductions.com/api/lead') && !lead.isTestInquiry({ email: 'a@testament.org', name: 'Testament Fund' }, 'https://westpeekproductions.com/api/lead'));
 
     const c = world({ cloudflare: 'down' });
@@ -1062,6 +1086,13 @@ try {
     const rf = await submit(f, { host: V, body: founder({ email: 'owner+wpvtest@example.test', name: 'TEST wpv form proof' }) });
     const resendTo = [...f.sent.resend, ...f.sent.cloudflare].flatMap((m) => [].concat(m.to));
     check('our TEST: mailed to LEAD_TEST_TO only, never LEAD_TO', rf.status === 200 && rf.body.test_inbox === true && resendTo.includes(her) && !resendTo.includes('leads@example.test'), JSON.stringify({ rf, resendTo }));
+    // Our inbox with a +test tag and no TEST name (the email-only newsletter): still our TEST, end to end.
+    const ourInbox = 'owner@ourfund.vc';
+    const tg = world({ pages: { LEAD_TEST_TO: ourInbox } });
+    const rt = await submit(tg, { host: V, body: founder({ email: 'owner+test@ourfund.vc', name: 'Owner' }) });
+    const tgMail = [...tg.sent.resend, ...tg.sent.cloudflare];
+    const tgLedger = [...tg.workerEnv.ALARMS.map.keys()].filter((k) => k.startsWith('watch:lead:')).map((k) => tg.workerEnv.ALARMS.opts.get(k).metadata);
+    check('our +test inbox, no TEST name: her inbox only, subject TEST:, ledger marked test', rt.status === 200 && rt.body.test_inbox === true && tgMail.some((m) => [].concat(m.to).includes(ourInbox) && /^TEST: /.test(m.subject)) && !tgMail.some((m) => [].concat(m.to).includes('leads@example.test')) && tgLedger.length === 1 && tgLedger[0].test === true, JSON.stringify({ rt, subjects: tgMail.map((m) => m.subject), tgLedger }));
     // A real person who happens to write "Test" is never rerouted: the address has to be ours.
     const g = world({ pages: { LEAD_TEST_TO: her } });
     const rg = await submit(g, { host: V, body: founder({ email: 'pat@realco.example', name: 'Pat Test' }) });
@@ -1104,6 +1135,11 @@ try {
     const t = world();
     await submit(t, { host: 'joinwestpeek.com', body: { email: 'founder@example.test', name: 'TEST Founder', lead_type: 'community_join' } });
     check('watch ledger: a TEST submission is marked test', ledgerOf(t).length === 1 && ledgerOf(t)[0].metadata.test === true, JSON.stringify(ledgerOf(t)));
+    const st = world(); const reports = []; const realMailer = st.pagesEnv.FORMS_MAILER.fetch;
+    st.pagesEnv.FORMS_MAILER.fetch = (u, init) => { if (new URL(u).pathname === '/report') reports.push(JSON.parse(init.body)); return realMailer(u, init); };
+    const before = Date.now();
+    await submit(st, { host: 'westpeek.ventures' });
+    check('watch ledger: lead.js reports when the request started (the hour Cloudflare counts it in)', reports.length === 1 && Number.isFinite(reports[0].started_at) && reports[0].started_at >= before && reports[0].started_at <= Date.now(), JSON.stringify(reports.map((r) => r.started_at)));
     const p = world();
     await submit(p, { host: 'westpeekproductions.com', body: { email: 'client@example.test', name: 'A Client', lead_type: 'productions_inquiry', message: 'hi' } });
     check('watch ledger: productions is not watched (no entry)', ledgerOf(p).length === 0, JSON.stringify(ledgerOf(p)));

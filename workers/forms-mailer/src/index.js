@@ -19,7 +19,7 @@
 import {
   applyOutcome, alarmEmail, fixedEmail, alarmAvoids, incidentsFor, parseAddressList, signProbe, PROBE_HEADER, PROBE_TO
 } from '../../../functions/_lib/lead-delivery.mjs';
-import { recordLead, runLeadWatch, watchAlive, WATCH_CRON, ALIVE_CRON } from '../../../functions/_lib/lead-watch.mjs';
+import { recordLead, recordProbe, runLeadWatch, watchAlive, WATCH_CRON, ALIVE_CRON } from '../../../functions/_lib/lead-watch.mjs';
 
 export const FROM = { email: 'forms@joinwestpeek.com', name: 'West Peek forms' };
 export const PROBE_SITES = ['westpeek.ventures', 'joinwestpeek.com', 'westpeekproductions.com'];
@@ -235,6 +235,7 @@ export async function runProbe(env, fetchImpl = fetch, sites = PROBE_SITES) {
   const results = [];
   for (const host of sites) {
     let r = { host, ok: false };
+    const sentAt = Date.now();
     try {
       const res = await fetchImpl(`https://${host}/api/lead`, {
         method: 'POST',
@@ -243,6 +244,8 @@ export async function runProbe(env, fetchImpl = fetch, sites = PROBE_SITES) {
       });
       const body = await res.json().catch(() => null);
       const cf = body?.channels?.cloudflare;
+      // The hourly watch counts every 200 on /api/lead against its ledger; this one is ours.
+      if (env.ALARMS) await recordProbe(env.ALARMS, host, res.status, sentAt).catch((e) => console.error(`OUTPUT probe ledger NAMED_STOP=LEDGER_NOT_WRITTEN ${String(e && e.message ? e.message : e).slice(0, 160)}`));
       r = { host, status: res.status, ok: Boolean(res.ok && body && body.ok && body.probe && (cf === 'ok' || cf === 'unverified') && body.channels?.resend === 'ok'), channels: body?.channels, error: body?.error, ...(body?.unverified ? { unverified: body.unverified } : {}) };
     } catch (err) {
       r = { host, ok: false, error: String(err && err.message ? err.message : err).slice(0, 200) };

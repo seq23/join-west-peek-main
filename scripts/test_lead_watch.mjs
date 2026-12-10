@@ -5,8 +5,9 @@
 // Run in CI by .github/workflows/entity-validation.yml ("Hourly lead watch").
 import worker, { sendWatchMail } from '../workers/forms-mailer/src/index.js';
 import {
-  runLeadWatch, watchAlive, recordLead, contactEmailHash, WATCH_CRON, ALIVE_CRON, CONTACT_AFTER_MS
+  runLeadWatch, watchAlive, recordLead, recordProbe, contactEmailHash, WATCH_CRON, ALIVE_CRON, CONTACT_AFTER_MS, LOST_AFTER_MS
 } from '../functions/_lib/lead-watch.mjs';
+import { runProbe } from '../workers/forms-mailer/src/index.js';
 import { readFileSync } from 'node:fs';
 
 let cases = 0;
@@ -36,7 +37,10 @@ function fakeKV({ pageSize = 1000, listDown = false, putDown = false } = {}) {
   };
 }
 
-/** Cloudflare + Network OS. cf: [{host, hour, status, count, sample}] ; contacts: Set of hashes. */
+/**
+ * Cloudflare + Network OS. cf: [{host, hour, status, count, reqHost}] (reqHost: the request's Host,
+ * default host; only rows whose Host the query asked for are answered); contacts: Set of hashes.
+ */
 function fakeNet({ cf = [], contacts = new Set(), cfDown = false, sampled = false, doorDown = false, doorEmpty = false, zoneMissing = false } = {}) {
   const calls = { door: [], graphql: 0 };
   async function fetchFn(url, init = {}) {
@@ -51,7 +55,7 @@ function fakeNet({ cf = [], contacts = new Set(), cfDown = false, sampled = fals
       const { variables } = JSON.parse(init.body);
       const host = variables.z.replace('zone-', '');
       const a = Date.parse(variables.a); const b = Date.parse(variables.b);
-      const groups = cf.filter((r) => r.host === host && r.hour >= a && r.hour < b)
+      const groups = cf.filter((r) => r.host === host && r.hour >= a && r.hour < b && (variables.h || []).includes(r.reqHost || r.host))
         .map((r) => ({ count: r.count, avg: { sampleInterval: sampled ? 10 : 1 }, dimensions: { datetimeHour: new Date(r.hour).toISOString(), edgeResponseStatus: r.status } }));
       return Response.json({ data: { viewer: { zones: [{ httpRequestsAdaptiveGroups: groups }] } } });
     }
@@ -78,10 +82,14 @@ const log = (l) => logs.push(l);
 
 // A fixed clock: Thu 10 Dec 2026 15:25 UTC (09:25 CST).
 const T0 = Date.parse('2026-12-10T15:25:00Z');
-async function lead(kv, { at, host = 'westpeek.ventures', email = 'founder@acme.co', sheet = 'ok', delivered = true, error = null, test = false, form = 'founder_apply' }) {
+async function lead(kv, { at, host = 'westpeek.ventures', email = 'founder@example.com', sheet = 'ok', delivered = true, error = null, test = false, form = 'founder_apply' }) {
   await recordLead(kv, { host, form, delivered, sheet, error, test, email_hash: await contactEmailHash(email) }, at);
 }
-const run = (kv, net, m, nowMs, extra) => runLeadWatch(env(kv, extra), { nowMs, fetchFn: net.fetchFn, send: m.send, log });
+// The lost-lead compare counts hours from watch:lost_from (its first run); these cases start it long ago.
+const run = (kv, net, m, nowMs, extra) => {
+  if (kv && kv.m && !kv.m.has('watch:lost_from')) kv.m.set('watch:lost_from', { value: '1' });
+  return runLeadWatch(env(kv, extra), { nowMs, fetchFn: net.fetchFn, send: m.send, log });
+};
 
 // 1. The hash is the one Network OS computes (pinned in west-peek-network-os tests/domain/site-form-check.mjs).
 check('hash: pinned value shared with Network OS', await contactEmailHash('  Founder@Example.TEST ') === '1def60b5410b0e92a0301eef0bbae8062ce4fa207b1b5158e2424581e93ad1b0');
@@ -90,8 +98,8 @@ check('hash: pinned value shared with Network OS', await contactEmailHash('  Fou
 {
   const kv = fakeKV(); const m = mailer();
   await lead(kv, { at: T0 - 40 * 60000 });
-  await lead(kv, { at: T0 - 50 * 60000, host: 'www.joinwestpeek.com', email: 'member@acme.co', form: 'community_join' });
-  const net2 = fakeNet({ contacts: new Set([await contactEmailHash('founder@acme.co'), await contactEmailHash('member@acme.co')]), cf: [{ host: 'westpeek.ventures', hour: Date.parse('2026-12-10T14:00:00Z'), status: 200, count: 1 }, { host: 'joinwestpeek.com', hour: Date.parse('2026-12-10T14:00:00Z'), status: 200, count: 1 }] });
+  await lead(kv, { at: T0 - 50 * 60000, host: 'www.joinwestpeek.com', email: 'member@example.com', form: 'community_join' });
+  const net2 = fakeNet({ contacts: new Set([await contactEmailHash('founder@example.com'), await contactEmailHash('member@example.com')]), cf: [{ host: 'westpeek.ventures', hour: Date.parse('2026-12-10T14:00:00Z'), status: 200, count: 1 }, { host: 'joinwestpeek.com', hour: Date.parse('2026-12-10T14:00:00Z'), status: 200, count: 1 }] });
   logs.length = 0;
   const r = await run(kv, net2, m, T0);
   check('healthy: no stop, no alert, no email', r.stop === null && r.alerts === 0 && m.sent.length === 0, JSON.stringify(r));
@@ -110,7 +118,7 @@ check('hash: pinned value shared with Network OS', await contactEmailHash('  Fou
   const kv = fakeKV(); const m = mailer();
   await lead(kv, { at: T0 - 5 * 60000, sheet: 'failed' });
   await recordLead(kv, { host: 'joinwestpeek.com', form: 'unknown', delivered: false, error: 'handler_crashed', sheet: undefined }, T0 - 10 * 60000);
-  const net = fakeNet({ contacts: new Set([await contactEmailHash('founder@acme.co')]) });
+  const net = fakeNet({ contacts: new Set([await contactEmailHash('founder@example.com')]) });
   const r = await run(kv, net, m, T0);
   const text = m.sent[0] && m.sent[0].text;
   check('sheet_failed + crash: one email with both, to her alert inbox', m.sent.length === 1 && m.sent[0].to === OWNER && /sheet_failed/.test(text) && /handler_crashed/.test(text), JSON.stringify(m.sent));
@@ -123,11 +131,11 @@ check('hash: pinned value shared with Network OS', await contactEmailHash('  Fou
 // 4. Accepted lead with no contacts row: 30-minute boundary, daily repeat while missing, TEST never alerted.
 {
   const kv = fakeKV(); const m = mailer();
-  await lead(kv, { at: T0 - CONTACT_AFTER_MS + 60000, email: 'young@acme.co' });       // 29 min: not due
-  await lead(kv, { at: T0 - CONTACT_AFTER_MS, email: 'exactly30@acme.co' });            // 30 min: due
-  await lead(kv, { at: T0 - 2 * H, email: 'lost@acme.co' });                           // missing
-  await lead(kv, { at: T0 - 2 * H, email: 'tester@acme.co', test: true });             // TEST, missing
-  const net = fakeNet({ contacts: new Set([await contactEmailHash('exactly30@acme.co'), await contactEmailHash('young@acme.co')]) });
+  await lead(kv, { at: T0 - CONTACT_AFTER_MS + 60000, email: 'young@example.com' });       // 29 min: not due
+  await lead(kv, { at: T0 - CONTACT_AFTER_MS, email: 'exactly30@example.com' });            // 30 min: due
+  await lead(kv, { at: T0 - 2 * H, email: 'lost@example.com' });                           // missing
+  await lead(kv, { at: T0 - 2 * H, email: 'tester@example.com', test: true });             // TEST, missing
+  const net = fakeNet({ contacts: new Set([await contactEmailHash('exactly30@example.com'), await contactEmailHash('young@example.com')]) });
   const r = await run(kv, net, m, T0);
   check('nocontact: 29 min not due, 30 min due (found), lost one missing, TEST counted not alerted',
     r.census.due === 3 && r.census.contactsFound === 1 && r.census.contactsMissing === 1 && r.census.testMissing === 1 && r.alerts === 1, JSON.stringify(r.census));
@@ -138,7 +146,7 @@ check('hash: pinned value shared with Network OS', await contactEmailHash('  Fou
   await run(kv, net, m, Date.parse('2026-12-11T06:30:00Z'));
   check('nocontact: still missing the next Central day is emailed again (at most daily)', m.sent.length === 2 && /NO row/.test(m.sent[1].text), m.sent.length);
   const lateNight = fakeKV(); const m2 = mailer();
-  await lead(lateNight, { at: Date.parse('2026-12-11T04:00:00Z'), email: 'late@acme.co' });
+  await lead(lateNight, { at: Date.parse('2026-12-11T04:00:00Z'), email: 'late@example.com' });
   await run(lateNight, fakeNet(), m2, Date.parse('2026-12-11T05:30:00Z'));  // 23:30 CST, 10 Dec
   await run(lateNight, fakeNet(), m2, Date.parse('2026-12-11T06:25:00Z'));  // 00:25 CST, 11 Dec
   check('nocontact: the day turns at Central midnight, not UTC', m2.sent.length === 2, m2.sent.length);
@@ -149,10 +157,12 @@ check('hash: pinned value shared with Network OS', await contactEmailHash('  Fou
   const kv = fakeKV(); const m = mailer();
   const h14 = Date.parse('2026-12-10T14:00:00Z');
   const cf = [{ host: 'westpeek.ventures', hour: h14, status: 502, count: 2 }, { host: 'westpeek.ventures', hour: h14, status: 200, count: 3 }];
-  const r = await run(kv, fakeNet({ cf }), m, T0);
+  const okLeads = new Set();
+  for (const i of [1, 2, 3]) { await lead(kv, { at: h14 + i * 60000, email: `ok${i}@example.com` }); okLeads.add(await contactEmailHash(`ok${i}@example.com`)); }
+  const r = await run(kv, fakeNet({ cf, contacts: okLeads }), m, T0);
   check('5xx: emailed the same hour with the count and the site', m.sent.length === 1 && /westpeek\.ventures: Cloudflare answered 2 lead-form sends/.test(m.sent[0].text) && r.census.errors5xx === 2, JSON.stringify(m.sent));
   const cf2 = [...cf, { host: 'westpeek.ventures', hour: h14 + H, status: 503, count: 1 }];
-  const r2 = await run(kv, fakeNet({ cf: cf2 }), m, T0 + H);
+  const r2 = await run(kv, fakeNet({ cf: cf2, contacts: okLeads }), m, T0 + H);
   check('5xx: the next hour of the same outage is folded, not emailed', m.sent.length === 1 && r2.alerts === 2, JSON.stringify(r2));
   const cf3 = [{ host: 'joinwestpeek.com', hour: h14 + H, status: 500, count: 1 }];
   await run(fakeKV(), fakeNet({ cf: cf3 }), m, T0 + H);
@@ -167,8 +177,8 @@ check('hash: pinned value shared with Network OS', await contactEmailHash('  Fou
 // 6. Network OS unreadable: a stop emailed once a Central day; other alerts still go; never "found".
 {
   const kv = fakeKV(); const m = mailer();
-  await lead(kv, { at: T0 - 2 * H, email: 'lost@acme.co' });
-  await lead(kv, { at: T0 - 5 * 60000, sheet: 'failed', email: 'other@acme.co' });
+  await lead(kv, { at: T0 - 2 * H, email: 'lost@example.com' });
+  await lead(kv, { at: T0 - 5 * 60000, sheet: 'failed', email: 'other@example.com' });
   const r = await run(kv, fakeNet({ doorDown: true }), m, T0);
   check('door down: NAMED STOP [CONTACTS_UNREADABLE], contacts not claimed checked', r.stop === 'CONTACTS_UNREADABLE' && r.census.contactsRead === false && r.census.contactsMissing === 0, JSON.stringify(r));
   check('door down: the sheet_failed alert still goes, and the stop email goes', m.sent.length === 2 && m.sent.some((x) => /could not check: CONTACTS_UNREADABLE/.test(x.subject)) && m.sent.some((x) => /sheet_failed/.test(x.text)), JSON.stringify(m.sent.map((x) => x.subject)));
@@ -183,7 +193,7 @@ check('hash: pinned value shared with Network OS', await contactEmailHash('  Fou
 }
 
 // 7. Cloudflare unreadable, sampled, zone missing, or no token: a stop; the ledger is still checked.
-for (const [why, opts, extra, reason] of [['down', { cfDown: true }, {}, 'CF_UNREADABLE'], ['sampled', { sampled: true }, {}, 'CF_SAMPLED'], ['zone missing', { zoneMissing: true }, {}, 'CF_UNREADABLE'], ['no token', {}, { CF_ANALYTICS_TOKEN: '' }, 'MISSING_SECRET']]) {
+for (const [why, opts, extra, reason] of [['down', { cfDown: true }, {}, 'CF_UNREADABLE'], ['zone missing', { zoneMissing: true }, {}, 'CF_UNREADABLE'], ['no token', {}, { CF_ANALYTICS_TOKEN: '' }, 'MISSING_SECRET']]) {
   const kv = fakeKV(); const m = mailer();
   await lead(kv, { at: T0 - 5 * 60000, sheet: 'failed' });
   const r = await run(kv, fakeNet({ ...opts, cf: [{ host: 'westpeek.ventures', hour: Date.parse('2026-12-10T14:00:00Z'), status: 500, count: 1 }] }), m, T0, extra);
@@ -223,11 +233,11 @@ for (const [why, opts, extra, reason] of [['down', { cfDown: true }, {}, 'CF_UNR
 // 10. Pages: a ledger over one page is read whole; past the page cap is a stop.
 {
   const kv = fakeKV({ pageSize: 2 });
-  for (let i = 0; i < 5; i += 1) await lead(kv, { at: T0 - (40 + i) * 60000, email: `p${i}@acme.co` });
-  const r = await run(kv, fakeNet({ contacts: new Set(await Promise.all([0, 1, 2, 3, 4].map((i) => contactEmailHash(`p${i}@acme.co`)))) }), mailer(), T0);
+  for (let i = 0; i < 5; i += 1) await lead(kv, { at: T0 - (40 + i) * 60000, email: `p${i}@example.com` });
+  const r = await run(kv, fakeNet({ contacts: new Set(await Promise.all([0, 1, 2, 3, 4].map((i) => contactEmailHash(`p${i}@example.com`)))) }), mailer(), T0);
   check('pages: all 5 leads read across 3 pages', r.census.ledger === 5 && r.census.contactsFound === 5, JSON.stringify(r.census));
   const big = fakeKV({ pageSize: 1 });
-  for (let i = 0; i < 21; i += 1) await lead(big, { at: T0 - 3 * H - i, email: `b${i}@acme.co` });
+  for (let i = 0; i < 21; i += 1) await lead(big, { at: T0 - 3 * H - i, email: `b${i}@example.com` });
   const r2 = await run(big, fakeNet(), mailer(), T0);
   check('pages: more than 20 pages is NAMED STOP [LEDGER_UNREADABLE], not a partial pass', r2.stop === 'LEDGER_UNREADABLE', JSON.stringify(r2));
 }
@@ -237,7 +247,7 @@ for (const [why, opts, extra, reason] of [['down', { cfDown: true }, {}, 'CF_UNR
   const kv = fakeKV();
   check('recordLead: productions is not watched', await recordLead(kv, { host: 'westpeekproductions.com', delivered: true, sheet: 'ok', email_hash: 'a'.repeat(64) }) === 'not_watched');
   check('recordLead: a preview host is not watched', await recordLead(kv, { host: 'x.west-peek-ventures.pages.dev', delivered: true, sheet: 'ok', email_hash: 'a'.repeat(64) }) === 'not_watched');
-  await recordLead(kv, { host: 'westpeek.ventures', delivered: true, sheet: 'ok', email_hash: 'founder@acme.co' }, T0);
+  await recordLead(kv, { host: 'westpeek.ventures', delivered: true, sheet: 'ok', email_hash: 'founder@example.com' }, T0);
   await recordLead(kv, { host: 'westpeek.ventures', delivered: 'yes', sheet: 'ok', email_hash: 'a'.repeat(64) }, T0 + 1);
   await recordLead(kv, { host: 'westpeek.ventures', delivered: true, sheet: 'not_applicable', email_hash: 'a'.repeat(64) }, T0 + 2);
   const metas = [...kv.m.values()].map((v) => v.metadata);
@@ -275,7 +285,7 @@ for (const [why, opts, extra, reason] of [['down', { cfDown: true }, {}, 'CF_UNR
   const ctx = { waitUntil: (p) => waits.push(p) };
   const oldLog = console.log; const oldErr = console.error; console.log = quiet; console.error = quiet;
   try {
-    const res = await worker.fetch(new Request('https://mailer/report', { method: 'POST', headers: { 'x-forms-mailer-secret': 'mailer-secret' }, body: JSON.stringify({ host: 'westpeek.ventures', form: 'founder_apply', delivered: true, sheet: 'failed', email_hash: await contactEmailHash('x@acme.co'), channels: { cloudflare: 'ok' } }) }), wenv);
+    const res = await worker.fetch(new Request('https://mailer/report', { method: 'POST', headers: { 'x-forms-mailer-secret': 'mailer-secret' }, body: JSON.stringify({ host: 'westpeek.ventures', form: 'founder_apply', delivered: true, sheet: 'failed', email_hash: await contactEmailHash('x@example.com'), channels: { cloudflare: 'ok' } }) }), wenv);
     const body = await res.json();
     check('worker /report: records the ledger and still raises the sheet_failed alarm', body.ledger === 'recorded' && body.alarms.includes('sheet_failed'), JSON.stringify(body));
     const forged = await worker.fetch(new Request('https://mailer/report', { method: 'POST', headers: { 'x-forms-mailer-secret': 'wrong' }, body: '{}' }), wenv);
@@ -311,6 +321,121 @@ for (const [why, opts, extra, reason] of [['down', { cfDown: true }, {}, 'CF_UNR
   let threw = false;
   try { await sendWatchMail({ EMAIL: null, RESEND_API_KEY: '' }, { to: OWNER, subject: 's', text: 't' }, fetchImpl); } catch { threw = true; }
   check('sendWatchMail: both channels down throws (the watch records ALERT_NOT_SENT)', threw);
+}
+
+// 15. Lost to the watch: Cloudflare's 200 answers per site and whole hour vs the ledger's accepted
+//     leads plus our own probes. Only whole hours ended 10 minutes ago; never a sampled site.
+{
+  const h14 = Date.parse('2026-12-10T14:00:00Z');
+  const wpv = (status, count, hour = h14, extra = {}) => ({ host: 'westpeek.ventures', hour, status, count, ...extra });
+  const kv = fakeKV(); const m = mailer();
+  await lead(kv, { at: h14 + 10 * 60000, email: 'kept@example.com' });
+  await lead(kv, { at: h14 + 20 * 60000, email: 'refused@example.com', delivered: false, sheet: 'none', error: 'delivery_failed' });
+  const kept = new Set([await contactEmailHash('kept@example.com')]);
+  const r = await run(kv, fakeNet({ cf: [wpv(200, 2), wpv(502, 1)], contacts: kept }), m, T0);
+  check('lost: two 200s, one accepted lead in the ledger (a refused one never counts) -> 1 lost, emailed', r.census.lost === 1 && m.sent.length === 1 && /1 lead-form send was accepted .* ledger holds only 1/.test(m.sent[0].text), JSON.stringify([r.census, m.sent.map((x) => x.text)]));
+  check('lost: the alert carries counts and times only, no address', !/@/.test(m.sent[0].text), m.sent[0].text);
+  await run(kv, fakeNet({ cf: [wpv(200, 2), wpv(502, 1)], contacts: kept }), m, T0 + H);
+  check('lost: the same hour is not emailed again', m.sent.length === 1, m.sent.length);
+
+  const kvP = fakeKV();
+  await lead(kvP, { at: h14 + 10 * 60000, email: 'kept@example.com' });
+  check('recordProbe: a 200 probe on a watched site is recorded; a 502 or a preview host is not', await recordProbe(kvP, 'westpeek.ventures', 200, h14 + 60000) === 'recorded' && await recordProbe(kvP, 'westpeek.ventures', 502, h14) === 'not_watched' && await recordProbe(kvP, 'x.west-peek-ventures.pages.dev', 200, h14) === 'not_watched');
+  const rp = await run(kvP, fakeNet({ cf: [wpv(200, 2)], contacts: kept }), mailer(), T0);
+  check('lost: a 200 that is our own probe is accounted, no alert; probes are not counted as leads', rp.census.lost === 0 && rp.alerts === 0 && rp.census.ledger === 1 && rp.census.probes === 1, JSON.stringify(rp.census));
+  const exact = await run(fakeKV(), fakeNet({ cf: [wpv(202, 5)] }), mailer(), T0);
+  check('lost: 202 (a dropped cross-origin post) is never a lost lead', exact.census.lost === 0 && exact.alerts === 0, JSON.stringify(exact.census));
+
+  // The hour must have ended LOST_AFTER_MS ago: at 15:09 the 14:00 hour is not compared yet, at 15:10 it is.
+  const early = await run(fakeKV(), fakeNet({ cf: [wpv(200, 1)] }), mailer(), h14 + H + LOST_AFTER_MS - 60000);
+  const due = await run(fakeKV(), fakeNet({ cf: [wpv(200, 1)] }), mailer(), h14 + H + LOST_AFTER_MS);
+  check('lost: an hour ended 9 minutes ago is not compared, 10 minutes ago is', early.census.lost === 0 && due.census.lost === 1, JSON.stringify([early.census.lost, due.census.lost]));
+  const partial = await run(fakeKV(), fakeNet({ cf: [wpv(200, 1, h14 + H)] }), mailer(), T0);
+  check('lost: the current partial hour is never compared (its reports may still be on the way)', partial.census.lost === 0, JSON.stringify(partial.census));
+  const jwp = await run(fakeKV(), fakeNet({ cf: [{ host: 'joinwestpeek.com', hour: h14, status: 200, count: 1, reqHost: 'www.joinwestpeek.com' }] }), mailer(), T0);
+  check('lost: joinwestpeek.com, asked for by its www. host too, is compared on its own', jwp.census.lost === 1 && jwp.census.answers === 1, JSON.stringify(jwp.census));
+  const other = fakeKV(); await lead(other, { at: h14 + 5 * 60000, host: 'joinwestpeek.com', email: 'member@example.com' });
+  const cross = await run(other, fakeNet({ cf: [wpv(200, 1)], contacts: new Set([await contactEmailHash('member@example.com')]) }), mailer(), T0);
+  check('lost: a lead on the other site never accounts for this one', cross.census.lost === 1, JSON.stringify(cross.census));
+
+  // The ledger's hour is the hour the request arrived (started_at from lead.js), when believable.
+  const kvS = fakeKV();
+  const now = h14 + H + 30000; // the report lands 30 s into the next hour
+  await recordLead(kvS, { host: 'westpeek.ventures', form: 'founder_apply', delivered: true, sheet: 'ok', email_hash: 'b'.repeat(64), started_at: h14 + H - 5000 }, now);
+  await recordLead(kvS, { host: 'westpeek.ventures', form: 'founder_apply', delivered: true, sheet: 'ok', email_hash: 'c'.repeat(64), started_at: now + 60000 }, now);
+  await recordLead(kvS, { host: 'westpeek.ventures', form: 'founder_apply', delivered: true, sheet: 'ok', email_hash: 'd'.repeat(64), started_at: now - 16 * 60000 }, now);
+  const ats = [...kvS.m.values()].map((v) => v.metadata.at).sort((a, b) => a - b);
+  check('recordLead: started_at is used when 15 minutes or less before the report; a future or older one is ignored', ats[0] === h14 + H - 5000 && ats[1] === now && ats[2] === now, JSON.stringify(ats));
+
+  // Sampled: the stop is raised, the 5xx it saw still alerted, the lost compare skipped for that site only.
+  const kvSa = fakeKV(); const mS = mailer();
+  await lead(kvSa, { at: T0 - 5 * 60000, sheet: 'failed' });
+  const net = fakeNet({ sampled: true, cf: [wpv(500, 1), wpv(200, 4), { host: 'joinwestpeek.com', hour: h14, status: 200, count: 1 }] });
+  const rs = await run(kvSa, net, mS, T0);
+  check('sampled: NAMED STOP [CF_SAMPLED], the 5xx it saw and the sheet_failed alert still go', rs.stops.includes('CF_SAMPLED') && rs.census.cfRead === true && mS.sent.some((x) => /Cloudflare answered 1 lead-form send .*5xx/.test(x.text) && /sheet_failed/.test(x.text)), JSON.stringify([rs, mS.sent.map((x) => x.text)]));
+  check('sampled: estimated 200s are never called lost', !mS.sent.some((x) => /accepted \(Cloudflare counted/.test(x.text)) && rs.census.lost === 0, JSON.stringify(rs.census));
+
+  // Ledger unreadable: every 200 would look lost, so nothing is counted lost.
+  const nl = await run(fakeKV({ listDown: true }), fakeNet({ cf: [wpv(200, 3)] }), mailer(), T0);
+  check('lost: with the ledger unreadable nothing is called lost (the stop says why)', nl.stop === 'LEDGER_UNREADABLE' && nl.census.lost === null && !(nl.alerts > 0), JSON.stringify(nl));
+
+  // First run of the compare (deploy): hours before it are never counted; it keeps its start in KV.
+  const kvF = fakeKV(); const mF = mailer();
+  const cfF = [wpv(200, 1), wpv(200, 1, h14 + 2 * H)];
+  const f1 = await runLeadWatch(env(kvF), { nowMs: T0, fetchFn: fakeNet({ cf: cfF }).fetchFn, send: mF.send, log: quiet });
+  const f2 = await runLeadWatch(env(kvF), { nowMs: T0 + 2 * H, fetchFn: fakeNet({ cf: cfF }).fetchFn, send: mF.send, log: quiet });
+  check('lost: hours before the first run are never counted; an hour after it is', f1.census.lost === 0 && await kvF.get('watch:lost_from') === String(T0) && f2.census.lost === 1, JSON.stringify([f1.census.lost, f2.census.lost]));
+  const kvU = fakeKV(); kvU.get = async () => { throw new Error('KV get 503'); };
+  const fu = await runLeadWatch(env(kvU), { nowMs: T0, fetchFn: fakeNet({ cf: cfF }).fetchFn, send: mailer().send, log: quiet });
+  check('lost: an unreadable start counts nothing lost ("not counted", never 0)', fu.census.lost === null, JSON.stringify(fu.census));
+
+  // The Worker's probe records itself, at the time it sent.
+  const kvW = fakeKV();
+  const probeFetch = async () => Response.json({ ok: true, probe: true, channels: { cloudflare: 'ok', resend: 'ok' } });
+  const oldLog = console.log; const oldErr = console.error; console.log = quiet; console.error = quiet;
+  try { await runProbe({ ALARMS: kvW, FORMS_PROBE_SECRET: 'probe-secret' }, probeFetch, ['westpeek.ventures']); } finally { console.log = oldLog; console.error = oldErr; }
+  const probes = [...kvW.m.entries()].filter(([k, v]) => k.startsWith('watch:lead:') && v.metadata.probe === true && v.metadata.host === 'westpeek.ventures');
+  check('runProbe: a 200 probe is written to the ledger as a probe', probes.length === 1, JSON.stringify([...kvW.m.keys()]));
+}
+
+// 16. Cloudflare: every status from 500 up is an error (504, 520), the current partial hour included,
+//     and a site's www. host is asked for too.
+{
+  const h15 = Date.parse('2026-12-10T15:00:00Z');
+  const m = mailer();
+  const r = await run(fakeKV(), fakeNet({ cf: [
+    { host: 'westpeek.ventures', hour: h15, status: 504, count: 1 },
+    { host: 'joinwestpeek.com', hour: h15 - H, status: 520, count: 2, reqHost: 'www.joinwestpeek.com' }
+  ] }), m, T0);
+  check('5xx: a 504 in the current partial hour (15:00-15:25) is alerted', r.census.errors5xx === 3 && m.sent.length === 1 && /westpeek\.ventures: Cloudflare answered 1 lead-form send .*5xx/.test(m.sent[0].text), JSON.stringify([r.census, m.sent.map((x) => x.text)]));
+  check('5xx: a 520 on the www. host is alerted for its site', /joinwestpeek\.com: Cloudflare answered 2 lead-form sends/.test(m.sent[0] && m.sent[0].text), m.sent[0] && m.sent[0].text);
+}
+
+// 17. "Could not check" stops: once a Central day, again the next Central day; the day turns at
+//     Central midnight, never UTC. watchAlive the same.
+{
+  const kv = fakeKV(); const m = mailer();
+  const at = (iso) => Date.parse(iso);
+  await run(kv, fakeNet({ cfDown: true }), m, at('2026-12-10T23:25:00Z'));  // 17:25 CST, 10 Dec
+  await run(kv, fakeNet({ cfDown: true }), m, at('2026-12-11T01:25:00Z'));  // 19:25 CST, still 10 Dec (UTC is 11 Dec)
+  check('stop: a new UTC day inside the same Central day is not emailed again', m.sent.length === 1, m.sent.map((x) => x.subject).join(' | '));
+  await run(kv, fakeNet({ cfDown: true }), m, at('2026-12-11T06:25:00Z'));  // 00:25 CST, 11 Dec
+  check('stop: still broken the next Central day is emailed again', m.sent.length === 2 && /CF_UNREADABLE/.test(m.sent[1].subject), m.sent.map((x) => x.subject).join(' | '));
+
+  const kvA = fakeKV(); const mA = mailer();
+  await kvA.put('watch:last_run', JSON.stringify({ ran_at: at('2026-12-10T20:00:00Z') }));
+  const a1 = await watchAlive(env(kvA), { nowMs: at('2026-12-10T23:55:00Z'), send: mA.send, log: quiet });  // 17:55 CST
+  const a2 = await watchAlive(env(kvA), { nowMs: at('2026-12-11T01:55:00Z'), send: mA.send, log: quiet });  // 19:55 CST, UTC 11 Dec
+  check('alive: a new UTC day inside the same Central day is not emailed again', a1.emailed === true && a2.already === true && mA.sent.length === 1, JSON.stringify([a1, a2]));
+  const a3 = await watchAlive(env(kvA), { nowMs: at('2026-12-11T06:55:00Z'), send: mA.send, log: quiet });  // 00:55 CST, 11 Dec
+  check('alive: the next Central day is emailed again', a3.emailed === true && mA.sent.length === 2, JSON.stringify(a3));
+}
+
+// 18. No KV binding at all: nothing can be read or deduped, so the stop is emailed every run.
+{
+  const m = mailer();
+  const r = await runLeadWatch({ WATCH_ALERT_TO: OWNER }, { nowMs: T0, fetchFn: fakeNet().fetchFn, send: m.send, log: quiet });
+  check('no KV binding: LEDGER_UNREADABLE is emailed to her alert inbox', r.stop === 'LEDGER_UNREADABLE' && m.sent.length === 1 && m.sent[0].to === OWNER && /LEDGER_UNREADABLE/.test(m.sent[0].subject), JSON.stringify([r, m.sent]));
 }
 
 if (cases === 0) { console.error('test_lead_watch: NAMED STOP [ZERO_CASES]'); process.exit(1); }

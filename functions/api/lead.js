@@ -501,6 +501,7 @@ async function asPageIfNoScript(request, response) {
 }
 
 async function handlePost({ request, env, waitUntil }) {
+  const startedAt = Date.now();
   const later = typeof waitUntil === 'function' ? waitUntil : () => {};
   // The signed probe (workers/forms-mailer runProbe; daily on ventures, Mondays elsewhere). A header that is present but wrong,
   // stale, or unverifiable is refused outright: it never falls through to a normal submission.
@@ -568,7 +569,9 @@ async function handlePost({ request, env, waitUntil }) {
   if (!isProbe) {
     if (!sameOrigin(request, host)) {
       console.error('lead dropped', JSON.stringify({ reason: 'origin', form: formName, host }));
-      return json({ ok: true, sheet: 'skipped' }, 200);
+      // 202, not 200: the hourly watch matches every 200 to an accepted lead in its ledger
+      // (functions/_lib/lead-watch.mjs, "lost to the watch"). The browser code reads response.ok.
+      return json({ ok: true, sheet: 'skipped' }, 202);
     }
     if (turnstileState(env, host) !== 'ok') {
       console.error('lead refused NAMED_STOP=TURNSTILE_KEYS_MISSING', JSON.stringify({ form: formName, host }));
@@ -704,7 +707,7 @@ async function handlePost({ request, env, waitUntil }) {
   let nosMail = null;
   let nosId = null;
   if (gtKind || isSiteForm) {
-    const test = isTestInquiry(fields, request.url);
+    const test = isTestInquiry(fields, request.url, env);
     const sid = newSubmissionId();
     const at = confirmedAt || Date.now();
     const payload = gtKind
@@ -763,7 +766,7 @@ async function handlePost({ request, env, waitUntil }) {
     to,
     replyTo: email,
     // One line, always: no visitor text can add a header. A TEST submission says so up front.
-    subject: `${isProbe ? '[probe] ' : ''}${!inquiry && !isProbe && isTestInquiry(fields, request.url) ? 'TEST: ' : ''}${inquiry ? inquiry.subject : nosMail ? nosMail.subject : isCommunityViabilityAssessment
+    subject: `${isProbe ? '[probe] ' : ''}${!inquiry && !isProbe && isTestInquiry(fields, request.url, env) ? 'TEST: ' : ''}${inquiry ? inquiry.subject : nosMail ? nosMail.subject : isCommunityViabilityAssessment
       ? `New Community Viability Assessment — ${clean(fields.organization) || email}`
       : `New enquiry from ${site}`}`.replace(/[\r\n]+/g, ' '),
     text: inquiry ? inquiry.text : nosMail ? `${nosMail.text}\n\nSubmitted from: ${request.url}` : `${lines}\n\nSubmitted from: ${request.url}`,
@@ -797,7 +800,7 @@ async function handlePost({ request, env, waitUntil }) {
   later(sheetWrite.then(async (sheet) => reportOutcome(env, {
     host, form: formName, delivered, delivered_by: delivery.deliveredBy, channels: alarmChannels,
     bot_check: botCheck, quota, error, detail: delivery.detail, sheet,
-    email_hash: await contactEmailHash(email), test: isTestInquiry(fields, request.url)
+    email_hash: await contactEmailHash(email), test: isTestInquiry(fields, request.url, env), started_at: startedAt
   })));
   const sheetSoFar = () => within(sheetWrite, SHEET_WAIT_MS, 'pending');
 
@@ -823,10 +826,6 @@ async function handlePost({ request, env, waitUntil }) {
 const escapeHtml = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 
 /**
- * A submission is a TEST when it came through a preview deployment (pages.dev, localhost) or its
- * name, organization or email says test (a reserved .test / example domain, or the word "test").
- */
-/**
  * A TEST submission we made ourselves: marked TEST (isTestInquiry) AND sent from an address in
  * LEAD_TEST_TO (a +tag allowed). Its email goes to LEAD_TEST_TO only. A keyword alone never reroutes
  * a real person's lead: the address has to be ours.
@@ -835,15 +834,25 @@ export function isOurTest(fields, env, requestUrl) {
   const ours = parseAddressList(env && env.LEAD_TEST_TO).map((a) => a.toLowerCase());
   if (!ours.length) return false;
   const email = clean(fields.email).toLowerCase().replace(/\+[^@]*@/, '@');
-  return ours.includes(email) && isTestInquiry(fields, requestUrl);
+  return ours.includes(email) && isTestInquiry(fields, requestUrl, env);
 }
 
-export function isTestInquiry(fields, requestUrl) {
+/**
+ * A submission is a TEST when it came through a preview deployment (pages.dev, localhost), its email
+ * is at a reserved domain no person can own (.test, example.com/.org/.net, RFC 2606), its name or
+ * organization is marked with the word TEST in capitals, or it comes from our own test inbox
+ * (env.LEAD_TEST_TO) with a +test tag (the email-only newsletter form has no name to mark). Never a
+ * word in lower or mixed case: a real founder named "Celeste Testa", "Test Kitchen LLC" or
+ * "jane.test@gmail.com" is a real lead, and a TEST lead is never alerted by the hourly watch.
+ */
+export function isTestInquiry(fields, requestUrl, env = {}) {
   const host = new URL(requestUrl).hostname.toLowerCase();
   if (isPreviewHost(host)) return true;
   const email = clean(fields.email).toLowerCase();
   if (/\.test$/.test(email) || /@(?:[^@]+\.)?example\.(?:com|org|net)$/.test(email)) return true;
-  return [fields.name, fields.organization, email.split('@')[0]].some((v) => /(^|[^a-z])test([^a-z]|$)/i.test(clean(v)));
+  const tagged = email.match(/^([^@+]+)\+test(?:[-_.][^@]*)?@(.+)$/);
+  if (tagged && parseAddressList(env && env.LEAD_TEST_TO).includes(`${tagged[1]}@${tagged[2]}`)) return true;
+  return [fields.name, fields.organization].some((v) => /(^|[^A-Za-z])TEST([^A-Za-z]|$)/.test(clean(v)));
 }
 
 /** "Saturday, November 15, 2026 at 3:42 PM EST": the moment it arrived, in Eastern time. */
