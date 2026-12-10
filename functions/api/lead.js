@@ -338,12 +338,6 @@ function bytesToBase64(bytes) {
 }
 
 /**
- * Post one submission to the Network OS intake door.
- *
- * Returns a short status string rather than throwing, because no outcome here
- * may change what the visitor sees. The caller records it and moves on.
- */
-/**
  * The body the Network OS site-form door receives for one submission: every field except the traps.
  * Shared with scripts/backfill_lead_contacts.mjs, which rebuilds lost submissions from their emails.
  */
@@ -372,6 +366,12 @@ export function leadMailLines(fields, deck, now = new Date()) {
 export const DECK_NOT_ATTACHED_LINE = 'deck_file: a file was sent but NOT attached (the bot check could not run), so the sender was asked to email it';
 export const DECK_ATTACHED_SUFFIX = ' (attached to this email)';
 
+/**
+ * Post one submission to the Network OS intake door.
+ *
+ * Returns a short status string rather than throwing, because no outcome here
+ * may change what the visitor sees. The caller records it and moves on.
+ */
 async function addToNetworkSheet(fields, env, request, site) {
   const url = clean(env.WP_NETWORK_OS_INTAKE_URL);
   const secret = clean(env.WP_NETWORK_OS_INTAKE_SECRET);

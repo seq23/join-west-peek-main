@@ -21,15 +21,37 @@
  * again and every replayed address must be there.
  *
  * Prints COUNTS ONLY: never a name, an address or a field value (lead data is personal).
- * Exit 0 done · 1 a replay failed or a replayed contact is not there · 2 nothing read (fewer mails
- * than --min-mails) · 3 a credential is missing or refused · 75 Google or the door unreachable.
+ * Exit 0 done · 1 a replay failed, a replayed contact is not there, or contacts has no email column
+ * (CONTACTS_SCHEMA) · 2 nothing read (fewer mails than --min-mails, too few contacts, a bad window) · 3 a credential is missing or refused · 75 Google or the door unreachable.
  */
 import { createSign } from 'node:crypto';
+import { readFileSync, readdirSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { networkSheetPayload, writesToSheet, isTestInquiry, looksLikeEmail, DECK_NOT_ATTACHED_LINE, DECK_ATTACHED_SUFFIX } from '../functions/api/lead.js';
 
 export const DOOR = 'https://network.joinwestpeek.com/api/intake/site-form';
 const SUBJECTS = ['New enquiry from', 'New Community Viability Assessment'];
+
+/**
+ * Every field name a West Peek form can send: the name="" attributes in the site pages and shared
+ * scripts. Only these start a field when an email is read back; any other `word: x` line is part
+ * of the answer above it (a founder's "traction: 10k MRR" stays inside their description).
+ */
+export function formFieldNames(root = new URL('..', import.meta.url)) {
+  const names = new Set();
+  const walk = (dir) => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const path = new URL(entry.name + (entry.isDirectory() ? '/' : ''), dir);
+      if (entry.isDirectory()) walk(path);
+      else if (/\.(html|js)$/.test(entry.name)) for (const m of readFileSync(path, 'utf8').matchAll(/name="([a-z][a-z0-9_]*)"/g)) names.add(m[1]);
+    }
+  };
+  for (const dir of ['sites/', 'shared/']) walk(new URL(dir, root));
+  return names;
+}
+/** Keys the door payload sets itself: a mail that would supply one is held back, never replayed. */
+const RESERVED = ['host', 'form', 'submission_id'];
+const FIELD_NAMES = formFieldNames();
 
 const stop = (code, exit, why) => Object.assign(new Error(`NAMED STOP [${code}] ${why}`), { exit });
 
@@ -39,7 +61,7 @@ const stop = (code, exit, why) => Object.assign(new Error(`NAMED STOP [${code}] 
  * A line `key: value` with a snake_case key starts a field; any other line continues the previous
  * value (a multi-line description). The mail's own trailing `submitted_at` is the time, not a field.
  */
-export function parseLeadMail(text) {
+export function parseLeadMail(text, fieldNames = FIELD_NAMES) {
   const body = String(text || '').replace(/\r\n?/g, '\n');
   const cut = body.lastIndexOf('\n\nSubmitted from: ');
   if (cut < 0) return null;
@@ -51,7 +73,13 @@ export function parseLeadMail(text) {
   for (const line of body.slice(0, cut).split('\n')) {
     if (line === DECK_NOT_ATTACHED_LINE) { last = null; continue; }
     const m = line.match(/^([a-z][a-z0-9_]*): ?(.*)$/);
-    if (m && !(m[1] in fields)) { fields[m[1]] = m[2]; last = m[1]; continue; }
+    if (m && RESERVED.includes(m[1])) return { ambiguous: `reserved:${m[1]}` };
+    if (m && (fieldNames.has(m[1]) || m[1] === 'submitted_at')) {
+      // A known name seen twice means an answer quoted another field's line: which line is the real
+      // field cannot be told, so the mail is held back rather than guessed.
+      if (m[1] in fields) return { ambiguous: `repeated:${m[1]}` };
+      fields[m[1]] = m[2]; last = m[1]; continue;
+    }
     if (last === null) return null;
     fields[last] += `\n${line}`;
   }
@@ -66,13 +94,14 @@ export function parseLeadMail(text) {
  * Which mails to replay. `mails`: [{ id, subject, text }]; `contactEmails`: a Set of lowercased
  * addresses in `contacts`. Every mail is counted in exactly one bucket.
  */
-export function planBackfill(mails, contactEmails) {
-  const counts = { mails: mails.length, probe_or_test_subject: 0, not_a_field_list: 0, not_sheet_bound: 0, test_submission: 0, no_valid_email: 0, already_saved: 0, to_replay: 0 };
+export function planBackfill(mails, contactEmails, fieldNames = FIELD_NAMES) {
+  const counts = { mails: mails.length, probe_or_test_subject: 0, not_a_field_list: 0, held_back_ambiguous: 0, not_sheet_bound: 0, test_submission: 0, no_valid_email: 0, already_saved: 0, to_replay: 0 };
   const replay = [];
   for (const mail of mails) {
     if (/^\s*(\[probe\]|TEST:)/i.test(mail.subject || '')) { counts.probe_or_test_subject += 1; continue; }
-    const parsed = parseLeadMail(mail.text);
+    const parsed = parseLeadMail(mail.text, fieldNames);
     if (!parsed) { counts.not_a_field_list += 1; continue; }
+    if (parsed.ambiguous) { counts.held_back_ambiguous += 1; continue; }
     const form = parsed.fields.lead_type || parsed.fields.lead_source || 'unknown';
     if (!writesToSheet(parsed.site, form)) { counts.not_sheet_bound += 1; continue; }
     if (isTestInquiry(parsed.fields, parsed.requestUrl)) { counts.test_submission += 1; continue; }

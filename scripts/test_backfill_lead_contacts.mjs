@@ -42,6 +42,19 @@ const founder = (over = {}) => ({ lead_type: 'founder_apply', name: 'Ada Founder
   eq(parseLeadMail(''), null, 'an empty body is nothing');
 }
 
+// 1b. A line inside an answer that looks like a field (reviewer finding, 10 Dec 2026).
+{
+  const fields = founder({ description: 'We sell X.\ntraction: 10k MRR\nnext_step: raise a seed' });
+  const parsed = parseLeadMail(mailText(fields));
+  eq(parsed.fields.description, fields.description, 'a lowercase "word: x" line that is no form field stays inside the answer');
+  ok(!('traction' in parsed.fields) && !('next_step' in parsed.fields), 'and never becomes a field of its own');
+  eq(networkSheetPayload(parsed.fields, parsed.site, 'sub_x'), networkSheetPayload(fields, 'westpeek.ventures', 'sub_x'), 'so the door payload is still exactly what lead.js sent');
+  ok(parseLeadMail(mailText(founder({ description: 'Market\nform: B2B SaaS' }))).ambiguous, 'an answer line naming a key the door sets (form) holds the mail back');
+  ok(parseLeadMail(mailText(founder({ description: 'Where\ncity: Memphis', city: 'Nashville' }))).ambiguous, 'an answer quoting another real field holds the mail back, never guesses');
+  const held = planBackfill([{ id: 'h1', subject: 'New enquiry from westpeek.ventures', text: mailText(founder({ email: 'h@x.example.co', description: 'a\nsubmission_id: sub_evil' })) }], new Set());
+  eq([held.counts.held_back_ambiguous, held.counts.to_replay], [1, 0], 'a held-back mail is counted and never replayed');
+}
+
 // 2. Buckets and the plan.
 {
   const mails = [
@@ -58,7 +71,7 @@ const founder = (over = {}) => ({ lead_type: 'founder_apply', name: 'Ada Founder
     { id: 'm11', subject: 'New enquiry from westpeek.ventures', text: 'no field list here' }
   ];
   const { counts, replay: plan } = planBackfill(mails, new Set(['saved@known.example.co']));
-  eq(counts, { mails: 11, probe_or_test_subject: 2, not_a_field_list: 1, not_sheet_bound: 1, test_submission: 2, no_valid_email: 1, already_saved: 1, to_replay: 3, people_to_replay: 2 }, 'every mail is in exactly one bucket');
+  eq(counts, { mails: 11, probe_or_test_subject: 2, not_a_field_list: 1, held_back_ambiguous: 0, not_sheet_bound: 1, test_submission: 2, no_valid_email: 1, already_saved: 1, to_replay: 3, people_to_replay: 2 }, 'every mail is in exactly one bucket');
   eq(plan.map((r) => r.id), ['m2', 'm1', 'm3'], 'replays go oldest first');
   eq(plan.map((r) => r.payload.submission_id), ['sub_backfill_m2', 'sub_backfill_m1', 'sub_backfill_m3'], 'each replay has a fixed id from its email, so a rerun is a duplicate');
   eq(plan[0].payload.host, 'westpeek.ventures', 'the host is the real site');
