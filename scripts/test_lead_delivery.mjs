@@ -11,6 +11,7 @@ import { pathToFileURL } from 'node:url';
 import { resolve } from 'node:path';
 import { signProbe } from '../functions/_lib/lead-delivery.mjs';
 import worker from '../workers/forms-mailer/src/index.js';
+import { contactEmailHash } from '../functions/_lib/lead-watch.mjs';
 import { readFileSync, readdirSync } from 'node:fs';
 import { fakeD1 } from './lib/fake_d1.mjs';
 import { GIVE_TAKE_OPEN as GT_OPEN } from '../functions/_lib/give-take.mjs';
@@ -36,7 +37,8 @@ function check(name, cond, detail = '') {
 
 function memKV() {
   const m = new Map();
-  return { map: m, get: async (k) => (m.has(k) ? m.get(k) : null), put: async (k, v) => { m.set(k, v); }, delete: async (k) => { m.delete(k); } };
+  const opts = new Map();
+  return { map: m, opts, get: async (k) => (m.has(k) ? m.get(k) : null), put: async (k, v, o) => { m.set(k, v); opts.set(k, o); }, delete: async (k) => { m.delete(k); } };
 }
 
 /** A KV that cannot be read (or written): what an outage or the free-plan write limit looks like. */
@@ -1085,6 +1087,26 @@ try {
       check('no-JS POST: success is an HTML page that says Received', okPage.status === 200 && /text\/html/.test(okPage.type) && /data-lead-result="ok"/.test(okPage.text), okPage.text.slice(0, 200));
       check('no-JS POST: a refusal is an HTML page with the fallback address', badPage.status === 400 && /text\/html/.test(badPage.type) && /data-lead-result="error"/.test(badPage.text) && /info@westpeek\.ventures/.test(badPage.text), badPage.text.slice(0, 200));
     } finally { globalThis.fetch = real; }
+  }
+  // ---- the hourly watch's ledger (10 Dec 2026): the real lead.js -> /report path ---------------------
+  {
+    const ledgerOf = (w) => [...w.workerEnv.ALARMS.map.keys()].filter((k) => k.startsWith('watch:lead:')).map((k) => ({ key: k, ...w.workerEnv.ALARMS.opts.get(k) }));
+    const v = world();
+    await submit(v, { host: 'westpeek.ventures', body: { email: ' Founder@Acme.co', name: 'A Founder', lead_type: 'founder_apply', company: 'Acme', description: 'We build things.' } });
+    const [e] = ledgerOf(v);
+    check('watch ledger: an accepted ventures lead is recorded with the hash of its email (contacts row expected)',
+      ledgerOf(v).length === 1 && e.metadata.h === await contactEmailHash('founder@acme.co') && e.metadata.host === 'westpeek.ventures' && e.metadata.sheet === 'ok' && e.metadata.delivered === true && e.metadata.test === false && e.expirationTtl > 0, JSON.stringify(ledgerOf(v)));
+    check('watch ledger: no email address is stored, only the hash', !JSON.stringify(ledgerOf(v)).includes('@'), JSON.stringify(ledgerOf(v)));
+    const down = world({ sheetDoor: 'down' });
+    await submit(down, { host: 'joinwestpeek.com' });
+    const [d] = ledgerOf(down);
+    check('watch ledger: a failed contacts write is recorded as sheet failed, row still expected', d && d.metadata.sheet === 'failed' && d.metadata.h && d.metadata.host === 'joinwestpeek.com', JSON.stringify(ledgerOf(down)));
+    const t = world();
+    await submit(t, { host: 'joinwestpeek.com', body: { email: 'founder@example.test', name: 'TEST Founder', lead_type: 'community_join' } });
+    check('watch ledger: a TEST submission is marked test', ledgerOf(t).length === 1 && ledgerOf(t)[0].metadata.test === true, JSON.stringify(ledgerOf(t)));
+    const p = world();
+    await submit(p, { host: 'westpeekproductions.com', body: { email: 'client@example.test', name: 'A Client', lead_type: 'productions_inquiry', message: 'hi' } });
+    check('watch ledger: productions is not watched (no entry)', ledgerOf(p).length === 0, JSON.stringify(ledgerOf(p)));
   }
 } finally {
   console.error = quiet;

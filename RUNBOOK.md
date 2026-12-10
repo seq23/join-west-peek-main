@@ -548,6 +548,32 @@ full why: `functions/_lib/lead-delivery.mjs`; guard: `npm run test:lead` (`scrip
 - **Run by hand** (needs `FORMS_MAILER_SECRET` from the vault): `POST <worker workers.dev URL>/probe`
   runs the probe now (body `{"sites":["westpeek.ventures"]}` for one site); `POST /test-alarm` sends a TEST alarm through each channel.
 
+## Hourly lead watch
+
+The second line of defence behind the real-time alarms above (her ask, 10 Dec 2026: "P&P and WPV forms
+without failures"; 79 leads reached the inbox but not contacts from 10 Nov to 9 Dec unseen). Code:
+`functions/_lib/lead-watch.mjs`; tests: `scripts/test_lead_watch.mjs` (CI) and the ledger section of
+`scripts/test_lead_delivery.mjs`.
+
+- **Where it runs:** the `west-peek-forms-mailer` Worker's own Cloudflare cron, `25 * * * *` UTC (every
+  hour, Mac asleep or not). `55 * * * *` (and the 8 AM probe) runs `watchAlive`.
+- **What it reads:** the lead ledger in KV `ALARMS` (`watch:lead:*`, one per real submission on
+  westpeek.ventures and joinwestpeek.com, written by `/report`, kept 3 days: site, form, outcome codes,
+  a SHA-256 hash of the email, never the address); Cloudflare analytics for POST `/api/lead` by status;
+  Network OS `POST /api/intake/site-form-check` (hashes in, hashes found out).
+- **What it emails** to her alert inbox (Worker secret `WATCH_ALERT_TO`): sheet_failed, handler_crashed,
+  any 5xx on POST `/api/lead`, and an accepted lead with no contacts row 30 minutes or more after it was
+  sent (TEST leads counted, never alerted). Each once; a missing lead or a running 5xx outage at most
+  daily. "Could not check" (named stops) once per Central day per reason; "has not run in 2 hours" once
+  per Central day. Counts, times, site, form and ledger ids only.
+- **A missing lead:** the forms inbox has the lead email; add the person, or run the backfill
+  (`scripts/backfill_lead_contacts.mjs`, see the task notes for the mailbox).
+- **Secrets** (vault, never in the repo): from west-peek-os,
+  `npm run -s vault:run -- node ~/GitHub/join-west-peek-main/scripts/ops/set_watch_secrets.mjs` sets
+  `WATCH_ALERT_TO`, `CF_ANALYTICS_TOKEN` and `WP_NETWORK_OS_INTAKE_SECRET`. Then `npm run mailer:deploy`.
+- **Proof it ran:** `npm run watch:last-run` (reads `watch:last_run` from KV, appends a `WATCH_RUN` line
+  to `~/Library/Logs/wpv-watch-runs.log`; exit 2 on no run in 2 hours or a stop).
+
 ## How to make a change
 1. Branch `work/<slug>` off `main` (CI runs on `work/**` pushes and on the PR).
 2. Edit under `sites/<site>/`. New pages need a `<title>`, canonical, and a link to `/disclosures/`

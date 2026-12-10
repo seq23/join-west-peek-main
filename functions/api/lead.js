@@ -72,6 +72,7 @@ import { codeStoreReady, checkCode, claimCode, releaseCode } from '../_lib/email
 import { FORM_LEAD_TYPE, SAMPLE_SLUG, validSlug, normalizeForm, readAnswers, answersMail } from '../_lib/site-forms.mjs';
 import { fetchForm, postFormResponse, postGiveTake, submissionId as newSubmissionId } from '../_lib/network-os.mjs';
 import { invalidateMemberCountCache } from './member-count.js';
+import { contactEmailHash } from '../_lib/lead-watch.mjs';
 
 const MAX_FIELD = 5000;
 const REQUIRED = ['email'];
@@ -791,9 +792,12 @@ async function handlePost({ request, env, waitUntil }) {
   const alarmChannels = {};
   for (const [ch, v] of Object.entries(delivery.channels)) alarmChannels[ch] = !bothUnconfigured && v === 'not_configured' ? 'failed' : v;
   // Reported once the sheet write has finished, so a lost save alarms like a lost email.
-  later(sheetWrite.then((sheet) => reportOutcome(env, {
+  // email_hash and test feed the hourly watch's ledger (functions/_lib/lead-watch.mjs): the hash lets
+  // it ask Network OS whether this lead owns a contacts row, without the address leaving this site.
+  later(sheetWrite.then(async (sheet) => reportOutcome(env, {
     host, form: formName, delivered, delivered_by: delivery.deliveredBy, channels: alarmChannels,
-    bot_check: botCheck, quota, error, detail: delivery.detail, sheet
+    bot_check: botCheck, quota, error, detail: delivery.detail, sheet,
+    email_hash: await contactEmailHash(email), test: isTestInquiry(fields, request.url)
   })));
   const sheetSoFar = () => within(sheetWrite, SHEET_WAIT_MS, 'pending');
 
