@@ -338,6 +338,35 @@ function bytesToBase64(bytes) {
 }
 
 /**
+ * The body the Network OS site-form door receives for one submission: every field except the traps.
+ * Shared with scripts/backfill_lead_contacts.mjs, which rebuilds lost submissions from their emails.
+ */
+export function networkSheetPayload(fields, site, submissionId) {
+  const form = clean(fields.lead_type) || clean(fields.lead_source) || 'unknown';
+  const payload = { submission_id: submissionId, host: site, form };
+  for (const [key, value] of Object.entries(fields)) {
+    if (HONEYPOT_FIELDS.includes(key) || key === TURNSTILE_FIELD) continue;
+    payload[key] = clean(value);
+  }
+  return payload;
+}
+
+/**
+ * The raw field list of a lead email (every site but productions): one `key: value` line per field,
+ * traps left out, then `submitted_at`. scripts/backfill_lead_contacts.mjs reads it back.
+ */
+export function leadMailLines(fields, deck, now = new Date()) {
+  return Object.entries(fields)
+    .filter(([k]) => !HONEYPOT_FIELDS.includes(k) && k !== TURNSTILE_FIELD)
+    .map(([k, v]) => (k === FILE_FIELD && v ? `${k}: ${clean(v)}${DECK_ATTACHED_SUFFIX}` : `${k}: ${clean(v)}`))
+    .concat(deck === 'not_attached' ? [DECK_NOT_ATTACHED_LINE] : [])
+    .concat([`submitted_at: ${now.toISOString()}`])
+    .join('\n');
+}
+export const DECK_NOT_ATTACHED_LINE = 'deck_file: a file was sent but NOT attached (the bot check could not run), so the sender was asked to email it';
+export const DECK_ATTACHED_SUFFIX = ' (attached to this email)';
+
+/**
  * Post one submission to the Network OS intake door.
  *
  * Returns a short status string rather than throwing, because no outcome here
@@ -365,11 +394,7 @@ async function addToNetworkSheet(fields, env, request, site) {
 
   // One id per submission, so a retry of this call cannot create a second row.
   const submissionId = `sub_${Date.now()}_${crypto.randomUUID()}`;
-  const payload = { submission_id: submissionId, host: site, form };
-  for (const [key, value] of Object.entries(fields)) {
-    if (HONEYPOT_FIELDS.includes(key) || key === TURNSTILE_FIELD) continue;
-    payload[key] = clean(value);
-  }
+  const payload = networkSheetPayload(fields, site, submissionId);
 
   try {
     const res = await fetch(url, {
@@ -729,12 +754,7 @@ async function handlePost({ request, env, waitUntil }) {
 
   // Only the traps are stripped from the notification. company_website is real
   // founder-supplied data the fund wants, so it stays in the email body.
-  const lines = Object.entries(fields)
-    .filter(([k]) => !HONEYPOT_FIELDS.includes(k) && k !== TURNSTILE_FIELD)
-    .map(([k, v]) => (k === FILE_FIELD && v ? `${k}: ${clean(v)} (attached to this email)` : `${k}: ${clean(v)}`))
-    .concat(deck === 'not_attached' ? ['deck_file: a file was sent but NOT attached (the bot check could not run), so the sender was asked to email it'] : [])
-    .concat([`submitted_at: ${new Date().toISOString()}`])
-    .join('\n');
+  const lines = leadMailLines(fields, deck);
   // A productions inquiry is read on Scooter's phone (Scooter, 15 Nov 2026): his own layout, no
   // empty or tracking lines, a link to Inquiries. Every other site keeps its raw field list.
   const inquiry = siteForHost(host) === 'productions' ? productionsInquiryMail(fields, request.url) : null;
