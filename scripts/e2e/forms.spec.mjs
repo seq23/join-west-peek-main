@@ -74,19 +74,43 @@ async function open(page, formKey) {
   if (LIVE) await page.waitForLoadState('networkidle').catch(() => {});
 }
 
-/** The submit button brought to the middle of the screen (never under the fixed header). */
-function submitButton(form) {
+/**
+ * Press the submit button the way a person does: on a still page, where the button is. The site
+ * scrolls smoothly (html { scroll-behavior: smooth }); Playwright's own Firefox click scrolls with
+ * that animation and presses mid-scroll, so mouse-down lands on the button and mouse-up on the form
+ * and no click happens (diagnosed live 9 Dec 2026; a real press on a still page submits).
+ */
+async function press(page, form, { double = false } = {}) {
   const button = form.locator('button[type="submit"]');
-  return button.evaluate((el) => el.scrollIntoView({ block: 'center', behavior: 'instant' })).then(() => button);
+  await button.evaluate((el) => el.scrollIntoView({ block: 'center', behavior: 'instant' }));
+  // Still = the button has not moved for 150 ms (works with JavaScript off too).
+  let last = null;
+  for (let i = 0; i < 50; i += 1) {
+    const now = (await button.boundingBox())?.y;
+    if (now !== undefined && now === last) break;
+    last = now;
+    await page.waitForTimeout(150);
+  }
+  const box = await button.boundingBox();
+  const x = box.x + box.width / 2;
+  const y = box.y + box.height / 2;
+  const onButton = await button.evaluate((el, [px, py]) => el.contains(document.elementFromPoint(px, py)), [x, y]);
+  expect(onButton, 'the submit button is what a person would press at that spot').toBe(true);
+  if (double) await page.mouse.dblclick(x, y);
+  else await page.mouse.click(x, y);
 }
 
 const status = (form) => form.locator('[data-form-status]');
+
+/** The always-pass Turnstile test key (previews): every real send there must be on the checked lane. */
+let liveTestKey = false;
 
 test.beforeAll(async ({ request }) => {
   if (!LIVE) return;
   if (!LIVE_EMAIL.includes('@')) throw new Error('NAMED STOP [TEST_EMAIL_MISSING]: E2E_TEST_EMAIL (vault WP_LEAD_TEST_TO) is not set; no live TEST is sent.');
   const res = await request.get('/api/lead');
   const body = await res.json().catch(() => ({}));
+  liveTestKey = /^[123]x0+AA$/.test(String(body.turnstile_site_key || ''));
   if (body.test_inbox !== 'configured') throw new Error(`NAMED STOP [TEST_INBOX_MISSING]: GET /api/lead test_inbox=${body.test_inbox}; a TEST here would reach the real lead inbox.`);
 });
 
@@ -101,7 +125,7 @@ for (const formKey of Object.keys(FORMS)) {
     await open(page, formKey);
     const form = await fill(page, formKey, who);
     const answer = page.waitForResponse((r) => r.url().includes('/api/lead') && r.request().method() === 'POST');
-    await (await submitButton(form)).click();
+    await press(page, form);
     const res = await answer;
     await expect(status(form)).toHaveAttribute('data-state', 'ok', { timeout: 60_000 });
     expect(live.posts).toHaveLength(1);
@@ -112,6 +136,8 @@ for (const formKey of Object.keys(FORMS)) {
       const body = await res.json();
       testInfo.annotations.push({ type: 'server', description: `status=${res.status()} sheet=${body.sheet} lane=${body.lane} test_inbox=${body.test_inbox}` });
       expect(body).toMatchObject({ ok: true, test_inbox: true, sheet: 'ok' });
+      // A press before the widget loaded once posted with no token (preview, 9 Dec 2026).
+      if (liveTestKey) expect(body.lane, 'the bot check passed (always-pass key)').toBe('checked');
     }
   });
 }
@@ -121,7 +147,7 @@ test('double tap: one submission, one email, one row', async ({ page, request },
   const live = await guardLive(page, testInfo, 'double-tap');
   await open(page, 'apply');
   const form = await fill(page, 'apply', who);
-  await (await submitButton(form)).dblclick();
+  await press(page, form, { double: true });
   await form.locator('button[type="submit"]').click({ force: true, noWaitAfter: true }).catch(() => {});
   await expect(status(form)).toHaveAttribute('data-state', 'ok', { timeout: 60_000 });
   // A second tap that slipped through waits out the bot-check token (forms.js TOKEN_WAIT_MS, 15 s)
@@ -137,7 +163,7 @@ test('browser autofill fills the hidden trap: still delivered, never a fake succ
   await open(page, 'apply');
   const form = await fill(page, 'apply', who);
   await form.locator('[name="_gotcha"]').evaluate((el, v) => { el.value = v; }, who.name);
-  await (await submitButton(form)).click();
+  await press(page, form);
   await expect(status(form)).toHaveAttribute('data-state', 'ok', { timeout: 60_000 });
   expect(live.posts).toHaveLength(1);
   if (!LIVE) expect(await records(request, who.email)).toMatchObject({ leads: 1, sheet: 1 });
@@ -149,7 +175,7 @@ test('bot-check widget blocked (ad blocker): still delivered', async ({ page, re
   await page.route('https://challenges.cloudflare.com/**', (route) => route.abort());
   await open(page, 'apply');
   const form = await fill(page, 'apply', who);
-  await (await submitButton(form)).click();
+  await press(page, form);
   await expect(status(form)).toHaveAttribute('data-state', 'ok', { timeout: 60_000 });
   expect(live.posts).toHaveLength(1);
   if (!LIVE) expect(await records(request, who.email)).toMatchObject({ leads: 1, sheet: 1 });
@@ -162,7 +188,7 @@ test('slow network: "Sending…" while it waits, then received', async ({ page, 
   else await page.route('**/api/lead', async (route) => { await new Promise((r) => setTimeout(r, 6000)); return route.fallback(); });
   await open(page, 'apply');
   const form = await fill(page, 'apply', who);
-  await (await submitButton(form)).click();
+  await press(page, form);
   await expect(status(form)).toHaveAttribute('data-state', 'pending');
   await expect(form.locator('button[type="submit"]')).toBeDisabled();
   await expect(status(form)).toHaveAttribute('data-state', 'ok', { timeout: 60_000 });
@@ -176,7 +202,7 @@ test('offline: told plainly nothing was sent, nothing kept', async ({ page, cont
   await open(page, 'apply');
   const form = await fill(page, 'apply', who);
   await context.setOffline(true);
-  await (await submitButton(form)).click();
+  await press(page, form);
   await expect(status(form)).toHaveAttribute('data-state', 'error');
   await expect(status(form)).toContainText(/offline/i);
   await expect(status(form)).toContainText('@');
@@ -193,7 +219,7 @@ test('page left open 30 minutes: a fresh check, still delivered', async ({ page,
   const form = await fill(page, 'apply', who);
   await page.clock.fastForward('30:00');
   await page.clock.resume();
-  await (await submitButton(form)).click();
+  await press(page, form);
   await expect(status(form)).toHaveAttribute('data-state', 'ok', { timeout: 60_000 });
   expect(live.posts).toHaveLength(1);
   if (!LIVE) expect(await records(request, who.email)).toMatchObject({ leads: 1, sheet: 1 });
@@ -207,7 +233,7 @@ test('no JavaScript: the browser posts the form and gets a plain received page',
   const page = await context.newPage();
   await page.goto(FORMS.apply.path);
   const form = await fill(page, 'apply', who);
-  await (await submitButton(form)).click();
+  await press(page, form);
   await expect(page.locator('[data-lead-result]')).toHaveAttribute('data-lead-result', 'ok');
   await testInfo.attach('no-js-result', { body: await page.screenshot(), contentType: 'image/png' });
   await context.close();
@@ -221,7 +247,7 @@ test('contacts sheet down: the person is still received by email, and the loss a
   await mode(request, { sheet: 'down' });
   await open(page, 'apply');
   const form = await fill(page, 'apply', who);
-  await (await submitButton(form)).click();
+  await press(page, form);
   await expect(status(form)).toHaveAttribute('data-state', 'ok', { timeout: 60_000 });
   const r = await records(request, who.email);
   expect(r.leads).toBe(1);
@@ -236,7 +262,7 @@ test('email down on every channel: told plainly it was not sent, never a success
   await mode(request, { mail: 'down' });
   await open(page, 'apply');
   const form = await fill(page, 'apply', who);
-  await (await submitButton(form)).click();
+  await press(page, form);
   await expect(status(form)).toHaveAttribute('data-state', 'error', { timeout: 60_000 });
   await expect(status(form)).toContainText('@');
   expect((await records(request, who.email)).leads).toBe(0);

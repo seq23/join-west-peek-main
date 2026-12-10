@@ -610,6 +610,46 @@ async function checkBotCheckClient() {
     if (early === 0 && posts.length === 1 && posts[0].fields['cf-turnstile-response'] === 'tok-human') pass();
     else fail('FORM-7', where, `[turnstile interactive] a shown challenge must get time to be answered; posted ${early} before the answer, then ${posts.length} with ${posts[0] && posts[0].fields['cf-turnstile-response']}`);
   }
+  // Pressed before the widget finished loading (fast or autofilled form, slow phone; preview run
+  // 9 Dec 2026 posted no token): the send waits for the widget and posts its token. A widget whose
+  // script never arrives still sends, without a token, after the wait.
+  for (const scenario of ['loads_after_press', 'never_loads']) {
+    const posts = [];
+    const widgetOpts = {};
+    const clock = fakeClock();
+    let pendingTag = null;
+    const turnstile = {
+      render(holder, opts) { Object.assign(widgetOpts, opts); return 'w1'; },
+      reset() {},
+      execute() { setTimeout(() => widgetOpts.callback('tok-late'), 0); }
+    };
+    const head = { appendChild(tag) { pendingTag = tag; } };
+    const fetchStub = (url, init) => {
+      if (!init || init.method !== 'POST') return Promise.resolve({ ok: false, json: () => Promise.resolve({ bot_check: 'ok', turnstile_site_key: 'site-key' }) });
+      posts.push(init.body);
+      return Promise.resolve({ ok: true, json: () => Promise.resolve({ ok: true }) });
+    };
+    const api = loadSharedHandler(fetchStub, { head, turnstile, clock });
+    if (!api) return;
+    const form = makeFormStub('Thanks, it reached us.');
+    form.attrs['data-bot-check'] = 'turnstile';
+    api.wire(form);
+    for (let i = 0; i < 4; i += 1) await tick();
+    form.submit();
+    for (let i = 0; i < 4; i += 1) await tick();
+    const early = posts.length;
+    if (scenario === 'loads_after_press') {
+      if (pendingTag) pendingTag.onload();
+      for (let i = 0; i < 8; i += 1) await tick();
+      if (early === 0 && posts.length === 1 && posts[0].fields['cf-turnstile-response'] === 'tok-late') pass();
+      else fail('FORM-7', where, `[turnstile ${scenario}] a press before the widget loaded must wait for it and post its token; posted ${early} early, then ${posts.length} with ${posts[0] && posts[0].fields['cf-turnstile-response']}`);
+    } else {
+      clock.advance(20000);
+      for (let i = 0; i < 4; i += 1) await tick();
+      if (early === 0 && posts.length === 1 && !posts[0].fields['cf-turnstile-response']) pass();
+      else fail('FORM-7', where, `[turnstile ${scenario}] a widget that never loads must still send, without a token, after the wait; posted ${early} early, then ${posts.length}`);
+    }
+  }
   for (const scenario of ['token', 'deck_not_attached']) {
     const executed = [];
     const posts = [];
