@@ -207,6 +207,7 @@ async function readMails(since, until) {
   // read-only grant covers (the lead recipient's, which received every lead the forms mailbox missed).
   const mailbox = String(process.env.BACKFILL_MAILBOX || process.env.WP_FORMS_PROBE_CF_TO || '').split(',')[0].trim();
   if (!mailbox) throw stop('CREDENTIAL_MISSING', 3, 'WP_FORMS_PROBE_CF_TO is not set; run under the west-peek-os vault');
+  if (!/@westpeek\.ventures$/i.test(mailbox)) throw stop('NOT_DOMAIN_MAILBOX', 2, 'the mailbox to read is not a westpeek.ventures mailbox; the read-only grant covers only that domain');
   const token = await googleToken(process.env.GSC_SERVICE_ACCOUNT_JSON, 'https://www.googleapis.com/auth/gmail.readonly', mailbox);
   const q = `after:${Math.floor(since / 1000)} before:${Math.ceil(until / 1000)} (${SUBJECTS.map((s) => `subject:"${s}"`).join(' OR ')})`;
   const ids = [];

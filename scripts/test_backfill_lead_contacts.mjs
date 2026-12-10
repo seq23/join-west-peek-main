@@ -129,4 +129,12 @@ const founder = (over = {}) => ({ lead_type: 'founder_apply', name: 'Ada Founder
   ok(/NAMED STOP \[CREDENTIAL_MISSING\]/.test(run.stderr) && !/BACKFILL PLAN|OUTPUT/.test(run.stdout), 'and says so, with no plan printed');
 }
 
+// 5. Another mailbox is read only when it is on the westpeek.ventures domain the grant covers.
+{
+  const env = { PATH: process.env.PATH, HOME: process.env.HOME, BACKFILL_MAILBOX: 'someone@gmail.example.com' };
+  const run = spawnSync(process.execPath, [fileURLToPath(new URL('./backfill_lead_contacts.mjs', import.meta.url))], { env, encoding: 'utf8' });
+  eq(run.status, 2, 'a mailbox off the domain exits 2');
+  ok(/NAMED STOP \[NOT_DOMAIN_MAILBOX\]/.test(run.stderr) && !/BACKFILL PLAN|OUTPUT/.test(run.stdout), 'and is never read, with no plan printed');
+}
+
 console.log(`test_backfill_lead_contacts PASS (${checks} checks)`);
