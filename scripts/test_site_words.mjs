@@ -10,7 +10,8 @@
  * wrangler pages dev (the Workers runtime, real HTMLRewriter, local D1 and R2) and drives the editor
  * over HTTP the way a phone or an attacker would. Needs `npm run build` first.
  */
-import { spawn, spawnSync } from 'node:child_process';
+import { spawn, execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 import { cpSync, readFileSync, writeFileSync } from 'node:fs';
 import { mkdtempSync, rmSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -395,25 +396,70 @@ async function partB() {
     check('the live page shows the new words, inert', live.includes('Tell the Truth &lt;script&gt;alert(1)&lt;/script&gt; &amp; &lt;b&gt;bold&lt;/b&gt;') && !live.includes('<script>alert(1)') && !live.includes('<b>bold</b>'));
     const metaDesc = (/<meta data-edit="index.description" name="description" content="[^"]*"/.exec(live) || [''])[0];
     check('the description is replaced inside its attribute, escaped', /content="Desc &quot;quoted&quot; (<|&lt;)x(>|&gt;) &amp; more"/.test(metaDesc), metaDesc);
+    const ldBlocks = [...live.matchAll(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/g)].map((m) => m[1]);
+    const ldDescs = [];
+    const walk = (o) => { if (Array.isArray(o)) o.forEach(walk); else if (o && typeof o === 'object') for (const [k, v] of Object.entries(o)) { if (k === 'description' && typeof v === 'string') ldDescs.push(v); else walk(v); } };
+    for (const t of ldBlocks) { try { walk(JSON.parse(t)); } catch { ldDescs.push('UNPARSABLE'); } }
+    check('the JSON-LD description follows the page description (valid JSON, no raw "<" in the script)', ldBlocks.length > 0 && ldDescs.includes('Desc "quoted" <x> & more') && !ldDescs.includes('UNPARSABLE') && !ldDescs.some((d) => d.startsWith('West Peek is a community for the world')) && !ldBlocks.some((t) => t.includes('<x>')), JSON.stringify(ldDescs).slice(0, 300));
     const condRes = await fetch(`${C.base}/`, { headers: { 'if-none-match': '*' } });
     check('a browser revalidating gets the new words, never a stale 304', condRes.status === 200 && !condRes.headers.get('etag'));
     check('the release check sees the published keys', JSON.stringify(JSON.parse((await anon.call('/edit-7k3q/published-keys')).text).keys['/']) === JSON.stringify(['index.description', 'index.integrity-first']));
     // The release check: green while every published key has its box, red when a page edit drops one.
     const vdir = mkdtempSync(join(tmpdir(), 'site-words-validate-'));
     for (const d of ['sites', 'dist']) cpSync(d, join(vdir, d), { recursive: true });
-    const validate = () => spawnSync(process.execPath, [join(process.cwd(), 'scripts/validate_site_words.mjs'), '--published', '--base-community', C.base, '--base-productions', Pd.base], { cwd: vdir, encoding: 'utf8' });
-    const green = validate();
+    // Async on purpose: a spawnSync froze this process for seconds while its kept-alive sockets to the dev
+    // servers sat idle; the server closed them unseen and the next fetch reused a dead one (ECONNRESET).
+    const validate = (...extra) => new Promise((resolve) => execFile(process.execPath, [join(process.cwd(), 'scripts/validate_site_words.mjs'), '--published', '--base-community', C.base, '--base-productions', Pd.base, ...extra], { cwd: vdir, encoding: 'utf8' },
+      (err, stdout, stderr) => resolve({ status: err ? (typeof err.code === 'number' ? err.code : -1) : 0, stdout, stderr })));
+    const green = await validate();
     check('the release check passes while every published box is on the page', green.status === 0 && /community: 2 published key\(s\)/.test(green.stdout), green.stdout + green.stderr);
     const idx = join(vdir, 'dist/community/index.html');
     writeFileSync(idx, readFileSync(idx, 'utf8').replace(' data-edit="index.integrity-first"', ''));
-    const red = validate();
+    const red = await validate();
     check('the release check fails when a page edit drops a published box', red.status === 1 && /index\.integrity-first" has no box on the built page/.test(red.stderr), red.stdout + red.stderr);
+    // The reword warning: a source edit that rewords a box with a published change is named, never a fail.
+    cpSync('dist/community/index.html', idx);
+    const git = (...a) => promisify(execFile)('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', '-c', 'commit.gpgsign=false', ...a], { cwd: vdir });
+    await git('init', '-q'); await git('add', 'sites'); await git('commit', '-qm', 'base');
+    const same = await validate('--base-ref', 'HEAD');
+    check('the release check warns nothing when no published box was reworded', same.status === 0 && !/WARN/.test(same.stdout), same.stdout + same.stderr);
+    const srcIdx = join(vdir, 'sites/community/index.html');
+    writeFileSync(srcIdx, readFileSync(srcIdx, 'utf8').replace('data-edit="index.integrity-first">Integrity First<', 'data-edit="index.integrity-first">Integrity, First<'));
+    const reworded = await validate('--base-ref', 'HEAD');
+    check('the release check warns (and still passes) when a source edit rewords a published box', reworded.status === 0 && /WARN site-words community \/ "index\.integrity-first"/.test(reworded.stdout) && !/"index\.description"/.test(reworded.stdout), reworded.stdout + reworded.stderr);
     rmSync(vdir, { recursive: true, force: true });
     const hist = await c.call('/edit-7k3q/history?p=%2F');
     check('history lists the publish', /Published/.test(hist.text) && /on the site now/.test(hist.text));
     const und = await c.call('/edit-7k3q/undo', { method: 'POST', form: { csrf, p: '/' } });
     check('undo answers Undone', und.status === 303 && /w=undo/.test(und.location || ''));
     check('after undo the live page has the original words again', />Integrity First</.test(await (await fetch(`${C.base}/`)).text()));
+
+    // A box with a link: the words change, the link (href, target) stays; bad brackets are refused.
+    const RK = 'workshops.no-workshops-scheduled-yet-follow';
+    const wsEd = await c.call('/edit-7k3q/page?p=%2Fworkshops');
+    const wsOld = (new RegExp(`name="t\\.${RK.replace(/\./g, '\\.')}"[^>]*>([^<]*)<`).exec(wsEd.text) || [])[1] || '';
+    check('the editor shows the link words in [brackets]', /\[Follow the calendar on Luma/.test(wsOld), wsOld.slice(0, 200));
+    const badRich = await c.call('/edit-7k3q/save', { method: 'POST', form: { csrf, p: '/workshops', [`t.${RK}`]: 'Nothing booked yet, see Luma', [`o.${RK}`]: wsOld } });
+    check('a link box saved without its brackets is refused and keeps no draft', /m=brackets/.test(badRich.location || '') && !/changes? not live yet/.test((await c.call('/edit-7k3q/page?p=%2Fworkshops')).text));
+    await c.call('/edit-7k3q/save', { method: 'POST', form: { csrf, p: '/workshops', [`t.${RK}`]: 'Nothing booked yet. [See the Luma calendar]', [`o.${RK}`]: wsOld } });
+    await c.call('/edit-7k3q/publish', { method: 'POST', form: { csrf, p: '/workshops' } });
+    const wsLive = await (await fetch(`${C.base}/workshops`)).text();
+    const richEl = (new RegExp(`<span data-edit="${RK}"[\\s\\S]*?</a></span>`).exec(wsLive) || [''])[0];
+    check('a published link paragraph keeps its link with the new words', /<span data-edit-part>Nothing booked yet\. ?<\/span>/.test(richEl) && /<a href="https:\/\/luma\.com\/westpeekcommunity" target="_blank" rel="noopener" data-edit-part>See the Luma calendar<\/a>/.test(richEl), richEl.slice(0, 400));
+    await c.call('/edit-7k3q/undo', { method: 'POST', form: { csrf, p: '/workshops' } });
+
+    // The community hero photo: hidden until one is set, then shown.
+    const HK = 'index.hero-photo';
+    const heroTag = (html) => (new RegExp(`<img[^>]*data-edit-img="${HK}"[^>]*>`).exec(html) || [''])[0];
+    check('before a hero photo is set the photo stays hidden (no data-loaded)', !/data-loaded/.test(heroTag(await (await fetch(`${C.base}/`)).text())));
+    const hero = await c.call('/edit-7k3q/photo', { method: 'POST', headers: { accept: 'application/json' }, form: { csrf, p: '/', k: HK, alt: 'TEST hero photo', rights: 'yes', file: { bytes: makePng(), type: 'image/png', name: 'h.png' } } });
+    check('a hero photo is kept as a draft', hero.status === 200, hero.text.slice(0, 200));
+    await c.call('/edit-7k3q/publish', { method: 'POST', form: { csrf, p: '/' } });
+    const heroLive = heroTag(await (await fetch(`${C.base}/`)).text());
+    const css = await (await fetch(`${C.base}/assets/community.css`)).text();
+    check('once set, the hero photo is on the live page with its src, alt and data-loaded (which the CSS shows)', /src="\/site-photos\/[A-Za-z0-9_-]+\.png"/.test(heroLive) && /alt="TEST hero photo"/.test(heroLive) && /data-loaded/.test(heroLive) && /\.wpc-hero__photo\[data-loaded\]\s*\{\s*display:\s*block/.test(css), heroLive);
+    await c.call('/edit-7k3q/undo', { method: 'POST', form: { csrf, p: '/' } });
+    check('after undo the hero photo is hidden again', !/data-loaded/.test(heroTag(await (await fetch(`${C.base}/`)).text())));
 
     // Drift: a published key whose box is gone is shown, not lost.
     // (the release check covers the source side; here the editor side)
