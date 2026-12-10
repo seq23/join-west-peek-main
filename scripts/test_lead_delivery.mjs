@@ -61,7 +61,7 @@ let nextIp = 1;
 const SITES = ['joinwestpeek.com', 'westpeek.ventures', 'westpeekproductions.com'];
 
 /** A world: Cloudflare email up or down, Resend up or down, one shared KV and one clock. */
-function world({ cloudflare = 'up', resend = 'up', kv = memKV(), unverified = [], pages = {}, siteverify = 'up' } = {}) {
+function world({ cloudflare = 'up', resend = 'up', kv = memKV(), unverified = [], pages = {}, siteverify = 'up', sheetDoor = 'up', mailer = 'current' } = {}) {
   const sent = { cloudflare: [], resend: [] };
   const verify = [];
   const sheet = [];
@@ -103,6 +103,7 @@ function world({ cloudflare = 'up', resend = 'up', kv = memKV(), unverified = []
       const path = new URL(u).pathname;
       const hdr = (k) => (init.headers || {})[k];
       if (path === '/api/intake/site-form') {
+        if (sheetDoor === 'down') return Response.json({ ok: false, error_code: 'SHEETS_UNAVAILABLE' }, { status: 503 });
         sheet.push(JSON.parse(init.body));
         return Response.json({ ok: true, contact_id: 'c1', result: 'created' });
       }
@@ -146,7 +147,11 @@ function world({ cloudflare = 'up', resend = 'up', kv = memKV(), unverified = []
     FORMS_MAILER_SECRET: 'mailer-secret',
     FORMS_PROBE_SECRET: 'probe-secret',
     FORMS_ALARM_TO: ALARM_TO,
-    FORMS_MAILER: { fetch: (u, init) => worker.fetch(new Request(u, init), workerEnv) },
+    // mailer 'old': the deployed Worker runs a copy from before this site's alarm codes (it was last
+    // deployed 23 Nov 2026): /report answers ok, judges nothing it does not know, and has no `judged`.
+    FORMS_MAILER: { fetch: (u, init) => (mailer === 'old' && new URL(u).pathname === '/report')
+      ? Promise.resolve(Response.json({ ok: true, alarms: [], fixed: [], sent: [] }))
+      : worker.fetch(new Request(u, init), workerEnv) },
     TURNSTILE_SITE_KEY: '0x4AAAAAAAsite',
     TURNSTILE_SECRET_KEY: '0x4AAAAAAAsecret-real',
     WP_NETWORK_OS_INTAKE_URL: 'https://intake.example.test/api/intake/site-form',
@@ -1003,6 +1008,83 @@ try {
         r.status === 200 && delivered && writes.length === 0 && !heldInDb && !heldInKv,
         JSON.stringify({ status: r.status, body: r.body, delivered, writes, heldInDb, heldInKv }));
     }
+  }
+
+  // ---- wpv-form-proof (9 Dec 2026): westpeek.ventures form failure modes -------------------------
+  {
+    const V = 'westpeek.ventures';
+    const founder = (extra = {}) => ({ email: 'founder@example.test', name: 'A Founder', lead_type: 'founder_apply', site: 'ventures', company: 'Acme', description: 'We build things.', ...extra });
+
+    // Autofill filled the hidden trap, Turnstile passed: a person. Delivered and saved, never dropped.
+    const a = world();
+    const ra = await submit(a, { host: V, body: founder({ _gotcha: 'https://acme.example' }) });
+    check('trap filled + check passed: delivered and saved (autofill never drops a person)',
+      ra.status === 200 && ra.body.ok === true && allLeads(a).length > 0 && a.sheet.length === 1, JSON.stringify(ra));
+
+    // Trap filled and no Turnstile pass: refused visibly (422 not_sent), never a fake "Received".
+    const b = world();
+    const rb = await submit(b, { host: V, body: founder({ _gotcha: 'spam' }), token: null });
+    check('trap filled + no check: refused 422 not_sent, nothing sent or saved',
+      rb.status === 422 && rb.body.ok === false && rb.body.error === 'not_sent' && allLeads(b).length === 0 && b.sheet.length === 0, JSON.stringify(rb));
+
+    // A page loaded before the rename still sends `website`. It is no longer a trap: autofill there loses nobody.
+    const c = world();
+    const rc = await submit(c, { host: V, body: founder({ website: 'https://acme.example' }), token: null });
+    check('old `website` field filled: delivered, not dropped', rc.status === 200 && rc.body.ok === true && allLeads(c).length > 0, JSON.stringify(rc));
+
+    // The sheet door fails: the visitor still succeeds (the email arrived) and the alarm names sheet_failed.
+    const d = world({ sheetDoor: 'down' });
+    const rd = await submit(d, { host: V, body: founder() });
+    const sheetAlarm = alarmsIn([...d.sent.cloudflare, ...d.sent.resend]).filter((m) => /sheet_failed/.test(m.subject));
+    check('sheet door down: visitor ok, alarm sheet_failed sent', rd.status === 200 && rd.body.ok === true && rd.body.sheet === 'failed' && sheetAlarm.length > 0, JSON.stringify({ rd, subjects: [...d.sent.cloudflare, ...d.sent.resend].map((m) => m.subject) }));
+
+    // The alarm Worker runs older code (deployed by hand): the site alarms the codes it did not judge
+    // itself, so a lost save is never silent; with the current Worker nothing is sent twice.
+    const dOld = world({ sheetDoor: 'down', mailer: 'old' });
+    const rdOld = await submit(dOld, { host: V, body: founder() });
+    const oldAlarm = alarmsIn(dOld.sent.resend).filter((m) => /sheet_failed/.test(m.subject));
+    check('sheet door down + outdated alarm Worker: sheet_failed alarmed from the site', rdOld.body.ok === true && oldAlarm.length > 0, JSON.stringify({ subjects: dOld.sent.resend.map((m) => m.subject) }));
+    const direct = alarmsIn(d.sent.resend).filter((m) => /older code/.test(m.text || ''));
+    check('sheet door down + current alarm Worker: no second alarm from the site', direct.length === 0, JSON.stringify({ subjects: d.sent.resend.map((m) => m.subject) }));
+
+    // A crash inside the handler: JSON 500 server_error (the form shows its email fallback) and an alarm.
+    const e = world();
+    const boomEnv = new Proxy(e.pagesEnv, { get(t, k) { if (k === 'LEAD_TO') throw new Error('boom'); return t[k]; } });
+    const re = await submit(e, { host: V, body: founder(), env: boomEnv });
+    const crashAlarm = alarmsIn([...e.sent.cloudflare, ...e.sent.resend]).filter((m) => /handler_crashed/.test(m.subject));
+    check('handler crash: 500 server_error JSON and alarm handler_crashed', re.status === 500 && re.body.error === 'server_error' && crashAlarm.length > 0, JSON.stringify({ re, subjects: [...e.sent.cloudflare, ...e.sent.resend].map((m) => m.subject) }));
+
+    // Our own TEST: her address (+tag) and TEST in the name -> her inbox only, never LEAD_TO.
+    const her = 'owner@example.test';
+    const f = world({ pages: { LEAD_TEST_TO: her } });
+    const rf = await submit(f, { host: V, body: founder({ email: 'owner+wpvtest@example.test', name: 'TEST wpv form proof' }) });
+    const resendTo = [...f.sent.resend, ...f.sent.cloudflare].flatMap((m) => [].concat(m.to));
+    check('our TEST: mailed to LEAD_TEST_TO only, never LEAD_TO', rf.status === 200 && rf.body.test_inbox === true && resendTo.includes(her) && !resendTo.includes('leads@example.test'), JSON.stringify({ rf, resendTo }));
+    // A real person who happens to write "Test" is never rerouted: the address has to be ours.
+    const g = world({ pages: { LEAD_TEST_TO: her } });
+    const rg = await submit(g, { host: V, body: founder({ email: 'pat@realco.example', name: 'Pat Test' }) });
+    const gTo = [...g.sent.resend, ...g.sent.cloudflare].flatMap((m) => [].concat(m.to));
+    check('a real "Test" name with another address: still goes to LEAD_TO', rg.status === 200 && !rg.body.test_inbox && gTo.includes('leads@example.test') && !gTo.includes(her), JSON.stringify({ rg, gTo }));
+
+    // GET says whether the TEST inbox is set (state only, no address).
+    const getOn = await lead.onRequestGet({ request: new Request(`https://${V}/api/lead`), env: { ...f.pagesEnv } }).json();
+    const getOff = await lead.onRequestGet({ request: new Request(`https://${V}/api/lead`), env: { ...a.pagesEnv } }).json();
+    check('GET reports test_inbox configured/missing, never the address', getOn.test_inbox === 'configured' && getOff.test_inbox === 'missing' && !JSON.stringify(getOn).includes(her), JSON.stringify({ getOn, getOff }));
+
+    // A form sent before forms.js ran (Accept: text/html) gets a page, not raw JSON; a refusal names the address.
+    const h = world();
+    const real = globalThis.fetch; globalThis.fetch = h.fetchStub; h.setHost(V);
+    try {
+      const page = async (fields) => {
+        const fd = new FormData(); for (const [k, v] of Object.entries(fields)) fd.set(k, v);
+        const res = await lead.onRequestPost({ request: new Request(`https://${V}/api/lead`, { method: 'POST', headers: { origin: `https://${V}`, accept: 'text/html,application/xhtml+xml', 'cf-connecting-ip': `203.0.113.${nextIp++ % 250}` }, body: fd }), env: h.pagesEnv, waitUntil: () => {} });
+        return { status: res.status, type: res.headers.get('content-type') || '', text: await res.text() };
+      };
+      const okPage = await page(founder());
+      const badPage = await page(founder({ email: 'not-an-email' }));
+      check('no-JS POST: success is an HTML page that says Received', okPage.status === 200 && /text\/html/.test(okPage.type) && /data-lead-result="ok"/.test(okPage.text), okPage.text.slice(0, 200));
+      check('no-JS POST: a refusal is an HTML page with the fallback address', badPage.status === 400 && /text\/html/.test(badPage.type) && /data-lead-result="error"/.test(badPage.text) && /info@westpeek\.ventures/.test(badPage.text), badPage.text.slice(0, 200));
+    } finally { globalThis.fetch = real; }
   }
 } finally {
   console.error = quiet;

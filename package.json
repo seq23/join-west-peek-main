@@ -29,12 +29,16 @@
     "live-links": "node scripts/live_links.mjs",
     "give-take:setup": "node scripts/give_take_setup.mjs",
     "network-os:link-preview": "node scripts/network_os_link_preview.mjs",
-    "model-plan:check": "node node_modules/search-loop/bin/model-call-check.mjs --allow model-plan.allow.json"
+    "model-plan:check": "node node_modules/search-loop/bin/model-call-check.mjs --allow model-plan.allow.json",
+    "e2e:forms": "npm run build:ventures && playwright test -c scripts/e2e/playwright.config.mjs",
+    "e2e:forms:live": "playwright test -c scripts/e2e/playwright.config.mjs",
+    "e2e:table": "node scripts/e2e/table.mjs"
   },
   "engines": {
     "node": ">=22.13"
   },
   "devDependencies": {
+    "@playwright/test": "1.62.1",
     "search-loop": "github:seq23/search-loop#v1.22.0"
   }
 }

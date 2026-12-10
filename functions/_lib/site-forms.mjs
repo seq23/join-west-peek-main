@@ -33,7 +33,7 @@ export const SAMPLE_SLUG = 'preview-sample';
 const SLUG_RE = /^[a-z0-9](?:[a-z0-9-]{0,58}[a-z0-9])?$/;
 const QID_RE = /^[a-z0-9_]{1,40}$/;
 const LIMITS = { title: 140, intro: 1200, label: 300, help: 500, option: 140, options: 30, questions: 40, short: 500, long: 5000 };
-const RESERVED_IDS = ['name', 'email', 'newsletter', 'email_code', 'website', 'lead_type'];
+const RESERVED_IDS = ['name', 'email', 'newsletter', 'email_code', '_gotcha', 'lead_type'];
 
 const str = (v, max) => String(v ?? '').replace(/\r\n?/g, '\n').trim().slice(0, max);
 export const escapeHtml = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
@@ -149,7 +149,7 @@ export function renderForm(form, { sample = false } = {}) {
     <input type="hidden" name="form_slug" value="${escapeHtml(form.slug)}">
     <input type="hidden" name="form_updated_at" value="${escapeHtml(form.updated_at)}">
     <!-- Bot trap. Genuinely hidden: no label, display:none, not focusable. -->
-    <input type="text" name="website" autocomplete="off" tabindex="-1" aria-hidden="true" style="display:none">
+    <input type="text" name="_gotcha" autocomplete="off" tabindex="-1" aria-hidden="true" style="display:none">
     <div class="wpc-form__q"><label for="f-name">Your name</label>
       <input id="f-name" name="name" autocomplete="name" maxlength="120" required></div>
     <div class="wpc-form__q"><label for="f-email">Your email</label>

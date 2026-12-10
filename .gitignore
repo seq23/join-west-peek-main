@@ -9,3 +9,4 @@ dist/.DS_Store
 
 # Local Pages dev secrets (wrangler pages dev); never committed
 .dev.vars
+test-results/

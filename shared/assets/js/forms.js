@@ -237,10 +237,12 @@
    * long form is sent.
    */
   function wireBotCheck(form) {
-    var state = { widget: null, api: null, waiting: null, interactive: null };
+    var state = { widget: null, api: null, waiting: null, interactive: null, ready: null };
     if (form.getAttribute('data-bot-check') !== 'turnstile' || typeof fetch !== 'function') return state;
     var action = form.getAttribute('action') || DEFAULT_ACTION;
-    fetch(action, { headers: { Accept: 'application/json' } })
+    // Settles (never rejects) once the widget is drawn or known to be absent; a submit pressed
+    // before then waits on it instead of sending with no check.
+    state.ready = fetch(action, { headers: { Accept: 'application/json' } })
       .then(function (r) { return r.json(); })
       .then(function (body) {
         if (!body || !body.turnstile_site_key) return null;
@@ -271,9 +273,31 @@
    * unchecked lane, without the attachment.
    */
   var TOKEN_WAIT_MS = 15000;
+  var SEND_WAIT_MS = 45000;
   var CHALLENGE_WAIT_MS = 120000;
   function tokenFor(botCheck) {
-    if (!botCheck.api || botCheck.widget === null) return Promise.resolve('');
+    if (botCheck.api && botCheck.widget !== null) return askWidget(botCheck);
+    if (!botCheck.ready) return Promise.resolve('');
+    // Pressed before the widget finished loading (a fast or autofilled form, a slow phone): wait for
+    // it within the same budget, so the visitor is checked and a deck is attached, rather than
+    // posting with no token to the capped unchecked lane that drops the deck.
+    return new Promise(function (resolve) {
+      var settled = false;
+      var timer = setTimeout(function () {
+        if (settled) return;
+        settled = true;
+        resolve('');
+      }, TOKEN_WAIT_MS);
+      botCheck.ready.then(function () {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        resolve(botCheck.api && botCheck.widget !== null ? askWidget(botCheck) : '');
+      });
+    });
+  }
+
+  function askWidget(botCheck) {
     return new Promise(function (resolve) {
       var done = false;
       function finish(token) {
@@ -362,19 +386,32 @@
         }
       }
 
+      // A phone on a weak signal can hang a request for minutes. After SEND_WAIT_MS the visitor is
+      // told plainly that we cannot confirm it arrived, and given the address, instead of "Sending…"
+      // forever.
       function send(token) {
         var data = new FormData(form);
         if (token) data.set('cf-turnstile-response', token);
-        return fetch(form.getAttribute('action') || DEFAULT_ACTION, {
-          method: 'POST',
-          body: data,
-          headers: { Accept: 'application/json' }
-        });
+        var controller = typeof AbortController === 'function' ? new AbortController() : null;
+        var timer = controller ? setTimeout(function () { controller.abort(); }, SEND_WAIT_MS) : null;
+        var options = { method: 'POST', body: data, headers: { Accept: 'application/json' } };
+        if (controller) options.signal = controller.signal;
+        return fetch(form.getAttribute('action') || DEFAULT_ACTION, options).then(
+          function (response) { clearTimeout(timer); return response; },
+          function (err) { clearTimeout(timer); throw (controller && controller.signal.aborted) ? new Error('timeout') : err; }
+        );
       }
 
-      // With a widget, wait for its token first; without one, send at once.
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        setError(form, 'You seem to be offline, so nothing was sent.');
+        release();
+        return;
+      }
+
+      // With a bot check (widget drawn or still loading), wait for its token first; without one,
+      // send at once.
       var request;
-      if (botCheck.api && botCheck.widget !== null) request = tokenFor(botCheck).then(send);
+      if (botCheck.ready) request = tokenFor(botCheck).then(send);
       else {
         try { request = send(''); } catch (err) { request = Promise.reject(err); }
       }
@@ -397,8 +434,9 @@
               }
             });
         })
-        .catch(function () {
-          setError(form, 'We could not reach the server.');
+        .catch(function (err) {
+          if (err && err.message === 'timeout') setError(form, 'We did not hear back in time, so we cannot confirm it was sent.');
+          else setError(form, 'We could not reach the server.');
         })
         .then(release, release);
     });
