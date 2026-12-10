@@ -98,6 +98,17 @@ export async function runE2E({ community, productions, testKey, shots }) {
       check(`community ${w}px: after Undo a visitor sees the original again`, (await visitor.locator(`[data-edit="${TEXT_KEY}"]`).innerText()) === 'Integrity First');
       await visitor.close();
     }
+    // A slow phone network: words typed before the script arrives still filter once it does.
+    await page.route('**/edit-7k3q/app.js', async (route) => { await new Promise((r) => setTimeout(r, 1500)); await route.continue(); });
+    // (a deferred script holds back DOMContentLoaded, so type as soon as the box exists, not after it)
+    await page.goto(`${community}/edit-7k3q/page?p=%2F`, { waitUntil: 'commit' });
+    await page.waitForSelector('[data-find-input]');
+    await page.fill('[data-find-input]', 'integrity');
+    await page.waitForLoadState('load');
+    await page.waitForTimeout(300);
+    check('community: words typed before the script loaded still filter the boxes', (await page.locator('[data-box]:visible').count()) <= 3, `${await page.locator('[data-box]:visible').count()} boxes shown`);
+    await page.unroute('**/edit-7k3q/app.js');
+    await page.fill('[data-find-input]', '');
     await page.goto(`${community}/edit-7k3q/page?p=%2F`);
     await noSideways(page, 'community page screen');
     await page.emulateMedia({ colorScheme: 'dark' });
