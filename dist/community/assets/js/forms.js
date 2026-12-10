@@ -236,6 +236,19 @@
    * (23 Nov 2026: 784 tokens solved in a week against 4 verified), and it can expire before a
    * long form is sent.
    */
+  /**
+   * The bot check asked the person to tick its box (Cloudflare shows it only when it cannot tell on
+   * its own). The form says so instead of "Sending…"; the box sits just below. Unticked, the form
+   * still sends after CHALLENGE_WAIT_MS, on the capped unchecked lane (her 15 Nov 2026 ruling).
+   */
+  var CHALLENGE_TEXT = 'One more step: tick “Verify you are human” below and it sends.';
+  function challengeOver(form) {
+    if (form.getAttribute('data-bot-check-state') !== 'interactive') return;
+    form.setAttribute('data-bot-check-state', 'answered');
+    var el = status(form);
+    if (el && el.getAttribute('data-state') === 'pending') setPending(form, 'Sending…');
+  }
+
   function wireBotCheck(form) {
     var state = { widget: null, api: null, waiting: null, interactive: null, ready: null };
     if (form.getAttribute('data-bot-check') !== 'turnstile' || typeof fetch !== 'function') return state;
@@ -255,11 +268,18 @@
             sitekey: body.turnstile_site_key,
             appearance: 'interaction-only',
             execution: 'execute',
-            callback: function (token) { if (state.waiting) state.waiting(token || ''); },
-            'error-callback': function () { if (state.waiting) state.waiting(''); },
-            'timeout-callback': function () { if (state.waiting) state.waiting(''); },
-            // A person is being shown the checkbox: give them time to answer it.
-            'before-interactive-callback': function () { if (state.interactive) state.interactive(); }
+            callback: function (token) { challengeOver(form); if (state.waiting) state.waiting(token || ''); },
+            'error-callback': function () { challengeOver(form); if (state.waiting) state.waiting(''); },
+            'timeout-callback': function () { challengeOver(form); if (state.waiting) state.waiting(''); },
+            // A person is being shown the checkbox: say so (not "Sending…"), bring it into view and
+            // give them time to answer it.
+            'before-interactive-callback': function () {
+              form.setAttribute('data-bot-check-state', 'interactive');
+              var el = status(form);
+              if (el && el.getAttribute('data-state') === 'pending') setPending(form, CHALLENGE_TEXT);
+              if (typeof holder.scrollIntoView === 'function') holder.scrollIntoView({ block: 'nearest' });
+              if (state.interactive) state.interactive();
+            }
           });
         });
       })

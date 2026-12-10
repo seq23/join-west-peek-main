@@ -102,6 +102,23 @@ async function press(page, form, { double = false } = {}) {
 
 const status = (form) => form.locator('[data-form-status]');
 
+/**
+ * Waits for the form to settle in `state`. Live, Cloudflare's real bot check may ask the browser to
+ * tick its box (it always does under automation, seen 10 Dec 2026). We never tick it (never past a
+ * CAPTCHA), so that cell proves nothing either way: it is reported as CHALLENGE_INTERACTIVE, its
+ * own named state, never a pass and never a fail. Locally the always-pass key must never ask.
+ */
+async function settled(form, testInfo, state = 'ok') {
+  const now = async () => ((await form.getAttribute('data-bot-check-state')) === 'interactive' ? 'challenge' : await status(form).getAttribute('data-state'));
+  await expect.poll(now, { timeout: 60_000 }).toMatch(new RegExp(`^(${state}|challenge)$`));
+  if ((await now()) === 'challenge') {
+    expect(LIVE, 'the local always-pass key never asks for a tick').toBe(true);
+    await expect(status(form), 'the person is told to tick the box, not left on "Sending…"').toContainText(/tick/i);
+    testInfo.annotations.push({ type: 'CHALLENGE_INTERACTIVE', description: 'the real bot check asked for a tick; not ticked by automation, nothing sent' });
+    test.skip(true, 'CHALLENGE_INTERACTIVE: the real bot check asked for a person to tick its box');
+  }
+}
+
 /** The always-pass Turnstile test key (previews): every real send there must be on the checked lane. */
 let liveTestKey = false;
 
@@ -125,9 +142,10 @@ for (const formKey of Object.keys(FORMS)) {
     await open(page, formKey);
     const form = await fill(page, formKey, who);
     const answer = page.waitForResponse((r) => r.url().includes('/api/lead') && r.request().method() === 'POST');
+    answer.catch(() => {}); // a CHALLENGE_INTERACTIVE cell ends before any POST; awaited below otherwise
     await press(page, form);
+    await settled(form, testInfo);
     const res = await answer;
-    await expect(status(form)).toHaveAttribute('data-state', 'ok', { timeout: 60_000 });
     expect(live.posts).toHaveLength(1);
     if (!LIVE) {
       const r = await records(request, who.email);
@@ -149,7 +167,7 @@ test('double tap: one submission, one email, one row', async ({ page, request },
   const form = await fill(page, 'apply', who);
   await press(page, form, { double: true });
   await form.locator('button[type="submit"]').click({ force: true, noWaitAfter: true }).catch(() => {});
-  await expect(status(form)).toHaveAttribute('data-state', 'ok', { timeout: 60_000 });
+  await settled(form, testInfo);
   // A second tap that slipped through waits out the bot-check token (forms.js TOKEN_WAIT_MS, 15 s)
   // before it posts, so count only after that window.
   await page.waitForTimeout(17_000);
@@ -164,7 +182,7 @@ test('browser autofill fills the hidden trap: still delivered, never a fake succ
   const form = await fill(page, 'apply', who);
   await form.locator('[name="_gotcha"]').evaluate((el, v) => { el.value = v; }, who.name);
   await press(page, form);
-  await expect(status(form)).toHaveAttribute('data-state', 'ok', { timeout: 60_000 });
+  await settled(form, testInfo);
   expect(live.posts).toHaveLength(1);
   if (!LIVE) expect(await records(request, who.email)).toMatchObject({ leads: 1, sheet: 1 });
 });
@@ -176,7 +194,7 @@ test('bot-check widget blocked (ad blocker): still delivered', async ({ page, re
   await open(page, 'apply');
   const form = await fill(page, 'apply', who);
   await press(page, form);
-  await expect(status(form)).toHaveAttribute('data-state', 'ok', { timeout: 60_000 });
+  await settled(form, testInfo);
   expect(live.posts).toHaveLength(1);
   if (!LIVE) expect(await records(request, who.email)).toMatchObject({ leads: 1, sheet: 1 });
 });
@@ -191,7 +209,7 @@ test('slow network: "Sending…" while it waits, then received', async ({ page, 
   await press(page, form);
   await expect(status(form)).toHaveAttribute('data-state', 'pending');
   await expect(form.locator('button[type="submit"]')).toBeDisabled();
-  await expect(status(form)).toHaveAttribute('data-state', 'ok', { timeout: 60_000 });
+  await settled(form, testInfo);
   expect(live.posts).toHaveLength(1);
   if (!LIVE) expect(await records(request, who.email)).toMatchObject({ leads: 1, sheet: 1 });
 });
@@ -220,7 +238,7 @@ test('page left open 30 minutes: a fresh check, still delivered', async ({ page,
   await page.clock.fastForward('30:00');
   await page.clock.resume();
   await press(page, form);
-  await expect(status(form)).toHaveAttribute('data-state', 'ok', { timeout: 60_000 });
+  await settled(form, testInfo);
   expect(live.posts).toHaveLength(1);
   if (!LIVE) expect(await records(request, who.email)).toMatchObject({ leads: 1, sheet: 1 });
 });
@@ -248,7 +266,7 @@ test('contacts sheet down: the person is still received by email, and the loss a
   await open(page, 'apply');
   const form = await fill(page, 'apply', who);
   await press(page, form);
-  await expect(status(form)).toHaveAttribute('data-state', 'ok', { timeout: 60_000 });
+  await settled(form, testInfo);
   const r = await records(request, who.email);
   expect(r.leads).toBe(1);
   expect(r.sheet).toBe(0);
@@ -266,4 +284,29 @@ test('email down on every channel: told plainly it was not sent, never a success
   await expect(status(form)).toHaveAttribute('data-state', 'error', { timeout: 60_000 });
   await expect(status(form)).toContainText('@');
   expect((await records(request, who.email)).leads).toBe(0);
+});
+
+test('bot check asks for a tick: the person is told so, never shown sent, nothing posted', async ({ page }, testInfo) => {
+  test.skip(LIVE, 'live: the real key decides by itself when to ask; forced here with the always-ask TEST key');
+  testInfo.annotations.push({ type: 'send', description: 'local handler' });
+  const posts = [];
+  await page.route('**/api/lead', async (route) => {
+    const req = route.request();
+    if (req.method() === 'POST') { posts.push(1); return route.continue(); }
+    // Cloudflare's TEST site key that always shows the interactive checkbox.
+    return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: false, error: 'method_not_allowed', turnstile_site_key: '3x00000000000000000000FF' }) });
+  });
+  await open(page, 'apply');
+  const form = await fill(page, 'apply', identity(testInfo, 'challenge'));
+  await press(page, form);
+  await expect(form).toHaveAttribute('data-bot-check-state', 'interactive', { timeout: 30_000 });
+  await expect(status(form)).toHaveAttribute('data-state', 'pending');
+  await expect(status(form)).toContainText(/tick/i);
+  await expect(form.locator('button[type="submit"]')).toBeDisabled();
+  await expect(form.locator('[data-turnstile-holder]'), 'the box is on screen').toBeInViewport();
+  await testInfo.attach('challenge', { body: await page.screenshot(), contentType: 'image/png' });
+  // Past TOKEN_WAIT_MS (15 s) it is still waiting for the person, not sent without the check.
+  await page.waitForTimeout(17_000);
+  await expect(status(form)).toContainText(/tick/i);
+  expect(posts).toHaveLength(0);
 });
