@@ -13,7 +13,7 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { leadMailLines, networkSheetPayload } from '../functions/api/lead.js';
-import { parseLeadMail, planBackfill, replay, stillMissing } from './backfill_lead_contacts.mjs';
+import { doorMailCount, parseLeadMail, planBackfill, replay, stillMissing } from './backfill_lead_contacts.mjs';
 
 let checks = 0;
 const eq = (a, b, m) => { assert.deepEqual(a, b, m); checks += 1; };
@@ -55,6 +55,30 @@ const founder = (over = {}) => ({ lead_type: 'founder_apply', name: 'Ada Founder
   eq([held.counts.held_back_ambiguous, held.counts.to_replay], [1, 0], 'a held-back mail is counted and never replayed');
 }
 
+// 1c. Only the mail's OWN form's field names start a field (reviewer follow-up on #55, 10 Dec 2026).
+{
+  const fields = founder({ description: 'We sell X.\nask: warm intros to seed funds\noffer: our data' });
+  const parsed = parseLeadMail(mailText(fields));
+  eq(parsed.fields.description, fields.description, 'a founder answer line naming another form\'s field (ask, offer) stays inside the answer');
+  ok(!('ask' in parsed.fields) && !('offer' in parsed.fields), 'and never becomes a field of the founder form');
+  eq(networkSheetPayload(parsed.fields, parsed.site, 'sub_x'), networkSheetPayload(fields, 'westpeek.ventures', 'sub_x'), 'so the door payload is still exactly what lead.js sent');
+  const trap = founder({ description: 'We sell X.\nwebsite: co.example' });
+  eq(parseLeadMail(mailText(trap)).fields.description, trap.description, 'a "website:" line (the old spam trap, never in a mail) stays inside the answer');
+  const join = (at) => parseLeadMail(mailText({ lead_type: 'community_join', name: 'Jo', email: 'jo@x.example.co', company: 'Jo Co', interest: 'dinners', city: 'Memphis' }, { url: 'https://joinwestpeek.com/api/lead', at: new Date(at) })).fields;
+  eq([join('2026-11-20T15:00:00Z').interest, join('2026-11-20T15:00:00Z').company], ['dinners', 'Jo Co'], 'a join mail from before `interest` left the form reads it as its own field, not glued onto company');
+  ok(!('interest' in join('2026-12-09T15:00:00Z')) && /interest: dinners/.test(join('2026-12-09T15:00:00Z').company), 'after it left (and a day of grace) an "interest:" line is answer text, never a field');
+  ok(parseLeadMail(mailText(founder({ lead_type: 'no_such_form' })))?.ambiguous, 'a mail from a form no page has is held back, never read with another form\'s names');
+  const { lead_type, ...noType } = founder();
+  ok(parseLeadMail(mailText(noType))?.ambiguous, 'a field list with no form line is held back');
+  ok(parseLeadMail(mailText(founder({ description: 'a\nlead_type: newsletter_signup' }))).ambiguous, 'an answer quoting a form line (two form lines) is held back');
+  const plan = planBackfill([
+    { id: 'u1', subject: 'New enquiry from westpeek.ventures', text: mailText(founder({ lead_type: 'no_such_form', email: 'u@x.example.co' })) },
+    { id: 'u2', subject: 'New enquiry from westpeek.ventures', text: mailText(founder({ email: 'v@x.example.co', description: 'a\ncity: Memphis', city: 'Nashville' })) }
+  ], new Set());
+  eq(plan.counts.held_back_why, { unknown_form: 1, 'repeated:city': 1 }, 'each held-back mail is counted under its reason (field names only, no answers)');
+  eq(plan.counts.to_replay, 0, 'and none is replayed');
+}
+
 // 2. Buckets and the plan.
 {
   const mails = [
@@ -71,8 +95,9 @@ const founder = (over = {}) => ({ lead_type: 'founder_apply', name: 'Ada Founder
     { id: 'm11', subject: 'New enquiry from westpeek.ventures', text: 'no field list here' }
   ];
   const { counts, replay: plan } = planBackfill(mails, new Set(['saved@known.example.co']));
-  eq(counts, { mails: 11, probe_or_test_subject: 2, not_a_field_list: 1, held_back_ambiguous: 0, not_sheet_bound: 1, test_submission: 2, no_valid_email: 1, already_saved: 1, to_replay: 3, people_to_replay: 2 }, 'every mail is in exactly one bucket');
+  eq(counts, { mails: 11, probe_subject: 1, test_subject: 1, not_a_field_list: 1, held_back_ambiguous: 0, held_back_why: {}, not_sheet_bound: 1, test_submission: 2, no_valid_email: 1, already_saved: 1, to_replay: 3, people_to_replay: 2 }, 'every mail is in exactly one bucket');
   eq(plan.map((r) => r.id), ['m2', 'm1', 'm3'], 'replays go oldest first');
+  eq(doorMailCount(counts), 8, 'mails that went through the door: all but the probe, the non-field-list and the off-sheet (productions) one; TEST ones did');
   eq(plan.map((r) => r.payload.submission_id), ['sub_backfill_m2', 'sub_backfill_m1', 'sub_backfill_m3'], 'each replay has a fixed id from its email, so a rerun is a duplicate');
   eq(plan[0].payload.host, 'westpeek.ventures', 'the host is the real site');
   eq(plan[0].payload.form, 'founder_apply', 'the form is the lead type');
@@ -106,6 +131,14 @@ const founder = (over = {}) => ({ lead_type: 'founder_apply', name: 'Ada Founder
   const run = spawnSync(process.execPath, [fileURLToPath(new URL('./backfill_lead_contacts.mjs', import.meta.url))], { env, encoding: 'utf8' });
   eq(run.status, 3, 'no credentials exits 3');
   ok(/NAMED STOP \[CREDENTIAL_MISSING\]/.test(run.stderr) && !/BACKFILL PLAN|OUTPUT/.test(run.stdout), 'and says so, with no plan printed');
+}
+
+// 5. Another mailbox is read only when it is on the westpeek.ventures domain the grant covers.
+{
+  const env = { PATH: process.env.PATH, HOME: process.env.HOME, BACKFILL_MAILBOX: 'someone@gmail.example.com' };
+  const run = spawnSync(process.execPath, [fileURLToPath(new URL('./backfill_lead_contacts.mjs', import.meta.url))], { env, encoding: 'utf8' });
+  eq(run.status, 2, 'a mailbox off the domain exits 2');
+  ok(/NAMED STOP \[NOT_DOMAIN_MAILBOX\]/.test(run.stderr) && !/BACKFILL PLAN|OUTPUT/.test(run.stdout), 'and is never read, with no plan printed');
 }
 
 console.log(`test_backfill_lead_contacts PASS (${checks} checks)`);
