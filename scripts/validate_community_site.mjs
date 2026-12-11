@@ -271,7 +271,7 @@ function checkHomepage(label, dir) {
     if (roles.join() !== "Entrepreneur,Creative,Professional,Investor,Student") errors.push(`${label}/index.html: "What describes you best?" offers [${roles.join(", ")}], his are Entrepreneur, Creative, Professional, Investor, Student`);
     if (!/<select id="su-role" name="role" required data-student-toggle="su-college-field">/.test(signup) || !/id="su-college-field"/.test(signup)) errors.push(`${label}/index.html: picking Student must open the college or university box (data-student-toggle)`);
     if (!/<button type="submit" class="wpc-btn wpc-signup__join" id="signup-join" data-member-count>Join West Peek<\/button>/.test(signup)) errors.push(`${label}/index.html: the Join button must carry data-member-count and read "Join West Peek" until the live count arrives`);
-    const intro = "More than 5,000 operators, investors, creators, and builders are in the community. It&rsquo;s free to join and we&rsquo;ll only email you when we want to introduce you to new ideas, opportunities, or relationships that can benefit you.";
+    const intro = "Roughly 5,000 operators, investors, creators, and builders are in the community. It&rsquo;s free to join and we&rsquo;ll only email you when we want to introduce you to new ideas, opportunities, or relationships that can benefit you.";
     const introAt = hero.indexOf(`<p class="wpc-signup__intro" id="signup-intro">${intro}</p>`);
     if (introAt < 0 || introAt > hero.indexOf("<form class=\"wpc-signup\"")) errors.push(`${label}/index.html: his line must sit above the sign-up form, word for word`);
     if (!/name="lead_type" value="community_join_home"/.test(signup)) errors.push(`${label}/index.html: the sign-up form must post lead_type community_join_home`);
@@ -562,7 +562,7 @@ function checkJoinAndPitch(label, dir) {
     const html = fs.readFileSync(joinPath, "utf8");
     const form = (/<form\b[\s\S]*?<\/form>/.exec(html) || [""])[0];
     check();
-    const intro = "More than 5,000 operators, investors, creators, and builders are in the community. It&rsquo;s free to join and we&rsquo;ll only email you when we want to introduce you to new ideas, opportunities, or relationships that can benefit you.";
+    const intro = "Roughly 5,000 operators, investors, creators, and builders are in the community. It&rsquo;s free to join and we&rsquo;ll only email you when we want to introduce you to new ideas, opportunities, or relationships that can benefit you.";
     if (!html.includes(intro)) errors.push(`${label}/join.html: lacks Scooter's 1 Dec intro line word for word`);
     check();
     const names = [...form.matchAll(/<(?:input|select|textarea)[^>]*name="([a-z_]+)"/g)].map((m) => m[1]).filter((n) => !["site", "lead_type", "_gotcha"].includes(n));
