@@ -68,7 +68,7 @@ const signupHtml = (/<form class="wpc-signup"[\s\S]*?<\/form>/.exec(heroHtml) ||
 const signupFields = [...signupHtml.matchAll(/<(?:input|select|textarea)[^>]*name="([a-z_]+)"/g)].map((m) => m[1]).filter((n) => !["site", "lead_type", "_gotcha"].includes(n));
 // His fields and line, 1 Dec 2026.
 ok("sign-up form in the hero: name, email, city, what describes you best (with Student and the college box), where you work, the 12-month goal", signupFields.join() === "name,email,city,role,college,company,description" && /<option>Student<\/option>/.test(signupHtml) && /data-student-toggle="su-college-field"/.test(signupHtml) && />Where do you work\?</.test(signupHtml) && /value="community_join_home"/.test(signupHtml), signupFields.join());
-ok("his line sits above the sign-up form", heroHtml.indexOf("More than 5,000 operators, investors, creators, and builders are in the community.") > -1 && heroHtml.indexOf("More than 5,000 operators") < heroHtml.indexOf('<form class="wpc-signup"'));
+ok("his line sits above the sign-up form", heroHtml.indexOf("Roughly 5,000 operators, investors, creators, and builders are in the community.") > -1 && heroHtml.indexOf("Roughly 5,000 operators") < heroHtml.indexOf('<form class="wpc-signup"'));
 ok('the Join button waits for the live count ("Join West Peek" until it arrives)', /data-member-count>Join West Peek<\/button>/.test(signupHtml));
 // "Join the other X community members ... Use the real number." On the live site the count must come
 // from Network OS; a preview not linked to a Network OS that has the count door answers 503 and the
