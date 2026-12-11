@@ -106,6 +106,9 @@ function makeWorld(site, pathname) {
   class FormData { constructor() {} }
   const ctx = {
     document, CustomEvent, FormData, dataLayer, URLSearchParams, URL, Promise, console,
+    // forms.js bounds each send with a timer and an AbortController (#50); a browser has both, so
+    // the sandbox must too, or every send throws before the success guard and no form event fires.
+    setTimeout, clearTimeout, AbortController,
     location: { pathname, hostname: "first-run.invalid", search: "?email=a%40b.c", hash: "#x" },
     gtag: function () { dataLayer.push(Array.from(arguments)); },
   };
