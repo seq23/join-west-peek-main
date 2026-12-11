@@ -3,11 +3,11 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>West Peek Community | Good People Should Meet Good People</title>
-  <meta name="description" content="West Peek is a community for the world's top professionals, creatives, and entrepreneurs to learn, partner, and connect.">
+  <title data-edit="index.title">West Peek Community | Good People Should Meet Good People</title>
+  <meta data-edit="index.description" name="description" content="West Peek is a community for the world's top professionals, creatives, and entrepreneurs to learn, partner, and connect.">
   <link rel="canonical" href="https://joinwestpeek.com/"/>
-  <meta property="og:title" content="West Peek Community | Good People Should Meet Good People">
-  <meta property="og:description" content="West Peek is a community for the world's top professionals, creatives, and entrepreneurs to learn, partner, and connect.">
+  <meta data-edit="index.title" property="og:title" content="West Peek Community | Good People Should Meet Good People">
+  <meta data-edit="index.description" property="og:description" content="West Peek is a community for the world's top professionals, creatives, and entrepreneurs to learn, partner, and connect.">
   <meta property="og:image" content="https://joinwestpeek.com/assets/img/og-west-peek-wordmark.png">
   <meta property="og:url" content="https://joinwestpeek.com/">
   <meta property="og:type" content="website">
@@ -123,7 +123,7 @@
        reads them the same way. The button reads "Join the other X community members" with the live
        count from Network OS (/api/member-count); until that answers it reads "Join West Peek".
        Posts to /api/lead as community_join_home (shared/forms-register.json). -->
-  <p class="wpc-signup__intro" id="signup-intro">More than 5,000 operators, investors, creators, and builders are in the community. It&rsquo;s free to join and we&rsquo;ll only email you when we want to introduce you to new ideas, opportunities, or relationships that can benefit you.</p>
+  <p data-edit="index.more-than-5-000-operators" class="wpc-signup__intro" id="signup-intro">More than 5,000 operators, investors, creators, and builders are in the community. It&rsquo;s free to join and we&rsquo;ll only email you when we want to introduce you to new ideas, opportunities, or relationships that can benefit you.</p>
   <form class="wpc-signup" data-westpeek-form data-bot-check="turnstile" action="/api/lead" method="POST"
         aria-describedby="signup-intro"
         data-fallback-email="os@joinwestpeek.com"
@@ -157,9 +157,10 @@
     </div>
     <div class="small" data-form-status role="status" aria-live="polite"></div>
   </form>
-  <!-- Hidden until assets/data/hero.json names a photo (Scooter, 27 Sep 2026:
-       an event/dinner photo, not in hand yet). No empty placeholder ships. -->
-  <img class="wpc-hero__photo" id="hero-photo" alt="" loading="lazy">
+  <!-- Hidden until it has a photo (Scooter, 27 Sep 2026: an event/dinner photo, not in hand yet):
+       one put in through the site words editor (it sets data-loaded) or named in assets/data/hero.json.
+       No empty placeholder ships. -->
+  <img class="wpc-hero__photo" id="hero-photo" data-edit-img="index.hero-photo" alt="" loading="lazy">
 </header>
 
 <!-- Six coloured tiles in Scooter's order (27 Nov 2026): About, Core Values, Give and Take,
@@ -174,8 +175,8 @@
     <div class="wpc-tile__panel" id="tile-about">
       <div class="wpc-tile__inner">
         <!-- His words, 1 Dec 2026, word for word; the button reads "Our history". -->
-        <p class="wpc-rise">West Peek is a community for creatives, professionals, and entrepreneurs to learn, partner, and connect. We believe good people should meet good people, and together we can accomplish our goals. To accomplish your biggest dreams, you need like-minded people who can help you along the way.</p>
-        <p class="wpc-rise"><a class="wpc-btn" href="/about">Our history</a></p>
+        <p data-edit="index.west-peek-is-a-community" class="wpc-rise">West Peek is a community for creatives, professionals, and entrepreneurs to learn, partner, and connect. We believe good people should meet good people, and together we can accomplish our goals. To accomplish your biggest dreams, you need like-minded people who can help you along the way.</p>
+        <p class="wpc-rise"><a data-edit="index.our-history" class="wpc-btn" href="/about">Our history</a></p>
       </div>
     </div>
   </section>
@@ -187,10 +188,10 @@
         <!-- His four values, his words (Scooter, 28 Nov 2026, 12:48 UTC): only the first sentence of
              each, and the third is "Progress Over Perfection". -->
         <dl class="wpc-values">
-          <div class="wpc-rise"><dt>Integrity First</dt><dd>We operate with honesty, transparency, and accountability.</dd></div>
-          <div class="wpc-rise"><dt>Authentic Connection</dt><dd>We prioritize genuine human relationships over transactional networking.</dd></div>
-          <div class="wpc-rise"><dt>Progress Over Perfection</dt><dd>We believe in taking initiative, embracing experimentation, and learning through doing.</dd></div>
-          <div class="wpc-rise"><dt>Community Over Competition</dt><dd>We believe there is enough opportunity for everyone.</dd></div>
+          <div class="wpc-rise"><dt data-edit="index.integrity-first">Integrity First</dt><dd data-edit="index.we-operate-with-honesty-transparency">We operate with honesty, transparency, and accountability.</dd></div>
+          <div class="wpc-rise"><dt data-edit="index.authentic-connection">Authentic Connection</dt><dd data-edit="index.we-prioritize-genuine-human-relationships">We prioritize genuine human relationships over transactional networking.</dd></div>
+          <div class="wpc-rise"><dt data-edit="index.progress-over-perfection">Progress Over Perfection</dt><dd data-edit="index.we-believe-in-taking-initiative">We believe in taking initiative, embracing experimentation, and learning through doing.</dd></div>
+          <div class="wpc-rise"><dt data-edit="index.community-over-competition">Community Over Competition</dt><dd data-edit="index.we-believe-there-is-enough">We believe there is enough opportunity for everyone.</dd></div>
         </dl>
       </div>
     </div>
@@ -200,13 +201,13 @@
     <h2 class="wpc-tile__head"><button type="button" class="wpc-tile__btn" aria-expanded="true" aria-controls="tile-give"><span>Give &amp; <span class="wpc-keep">Take<span class="wpc-dot" aria-hidden="true">.</span></span></span></button></h2>
     <div class="wpc-tile__panel" id="tile-give">
       <div class="wpc-tile__inner">
-        <p class="wpc-tile__lede wpc-rise">Ask for what you need. Give what you can.</p>
+        <p data-edit="index.ask-for-what-you-need" class="wpc-tile__lede wpc-rise">Ask for what you need. Give what you can.</p>
         <!-- His words, 1 Dec 2026, word for word, on this tile and on /give-and-take. -->
-        <p class="wpc-rise">Tell us one thing you could use help with. Then read what others have asked for and tell us if you can help. Help can look like giving honest feedback, making the right introduction, or sharing your experience on a call. We post every ask anonymously, and we only make an introduction when you both say yes.</p>
+        <p data-edit="index.tell-us-one-thing-you" class="wpc-rise">Tell us one thing you could use help with. Then read what others have asked for and tell us if you can help. Help can look like giving honest feedback, making the right introduction, or sharing your experience on a call. We post every ask anonymously, and we only make an introduction when you both say yes.</p>
         <!-- Closed for the first launch (Scooter, 28 Nov 2026). GIVE_TAKE_OPEN in
              functions/_lib/give-take.mjs decides which block the build keeps. -->
         <!--GT:closed-->
-        <p class="wpc-soon wpc-rise">Opening soon</p>
+        <p data-edit="index.opening-soon" class="wpc-soon wpc-rise">Opening soon</p>
         <!--/GT:closed-->
         <!--GT:open-->
         <form class="wpc-form wpc-rise" data-westpeek-form data-bot-check="turnstile" action="/api/lead" method="POST"
@@ -250,11 +251,11 @@
     <div class="wpc-tile__panel" id="tile-podcasts">
       <div class="wpc-tile__inner wpc-tile__split">
         <div class="wpc-rise">
-          <p>Each episode is an introduction: someone worth knowing, and the world they open up.</p>
-          <p><a class="wpc-btn" href="/episodes">View Episodes</a></p>
+          <p data-edit="index.each-episode-is-an-introduction">Each episode is an introduction: someone worth knowing, and the world they open up.</p>
+          <p><a data-edit="index.view-episodes" class="wpc-btn" href="/episodes">View Episodes</a></p>
         </div>
         <div class="wpc-rise">
-          <h3 class="wpc-tile__sub">Latest episodes</h3>
+          <h3 data-edit="index.latest-episodes" class="wpc-tile__sub">Latest episodes</h3>
           <ol class="wpc-tile__list" id="tile-episodes" aria-live="polite"><li class="wpc-tile__note">Loading the latest episodes&hellip;</li></ol>
         </div>
       </div>
@@ -265,13 +266,13 @@
     <h2 class="wpc-tile__head"><button type="button" class="wpc-tile__btn" aria-expanded="true" aria-controls="tile-pitch"><span>Pitch <span class="wpc-keep">Competitions<span class="wpc-dot" aria-hidden="true">.</span></span></span></button></h2>
     <div class="wpc-tile__panel" id="tile-pitch">
       <div class="wpc-tile__inner">
-        <p class="wpc-rise">We host pitch competitions in partnership with Sengo, so you can get access to non-dilutive capital. This is a great way to practice your pitch &mdash; pitch in front of real investors to get real feedback, and in front of a live audience, which can lead to more opportunities and more awareness.</p>
-        <p class="wpc-rise"><strong>Prize: a $1,000 cash prize, along with a $500 Audience Choice Award.</strong></p>
-        <p class="wpc-rise"><a class="wpc-btn" href="https://airtable.com/appNF0gmjUJ0o9NWT/shrJJV3FCNRYDcV5i" target="_blank" rel="noopener">Apply now</a></p>
+        <p data-edit="index.we-host-pitch-competitions-in" class="wpc-rise">We host pitch competitions in partnership with Sengo, so you can get access to non-dilutive capital. This is a great way to practice your pitch &mdash; pitch in front of real investors to get real feedback, and in front of a live audience, which can lead to more opportunities and more awareness.</p>
+        <p class="wpc-rise"><strong data-edit="index.prize-a-1-000-cash">Prize: a $1,000 cash prize, along with a $500 Audience Choice Award.</strong></p>
+        <p class="wpc-rise"><a data-edit="index.apply-now" class="wpc-btn" href="https://airtable.com/appNF0gmjUJ0o9NWT/shrJJV3FCNRYDcV5i" target="_blank" rel="noopener">Apply now</a></p>
         <!-- The newest winners from assets/data/winners.json, newest first by month (community.js,
              pitchTile). A new winner is one row in that file; the tile and /pitch both grow. -->
         <div class="wpc-rise">
-          <h3 class="wpc-tile__sub">Latest winners</h3>
+          <h3 data-edit="index.latest-winners" class="wpc-tile__sub">Latest winners</h3>
           <ul class="wpc-winners" id="tile-winners" aria-live="polite"><li class="wpc-tile__note">Loading the latest winners&hellip;</li></ul>
         </div>
       </div>
@@ -284,8 +285,8 @@
       <div class="wpc-tile__inner">
         <!-- Scooter, 1 Dec 2026: "Workshops: 'Coming soon' for now." The description stays; the
              button and the calendar list come back when there is a workshop to show. -->
-        <p class="wpc-rise">Every West Peek workshop is built so you leave with tactical advice, not just inspiration. We invite subject-matter experts into curated &ldquo;rooms&rdquo; where you can ask real questions and work through the actual roadblocks specific to what you're building.</p>
-        <p class="wpc-soon wpc-rise">Coming soon</p>
+        <p data-edit="index.every-west-peek-workshop-is" class="wpc-rise">Every West Peek workshop is built so you leave with tactical advice, not just inspiration. We invite subject-matter experts into curated &ldquo;rooms&rdquo; where you can ask real questions and work through the actual roadblocks specific to what you're building.</p>
+        <p data-edit="index.coming-soon" class="wpc-soon wpc-rise">Coming soon</p>
       </div>
     </div>
   </section>
