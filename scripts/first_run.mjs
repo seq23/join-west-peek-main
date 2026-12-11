@@ -106,6 +106,9 @@ function makeWorld(site, pathname) {
   class FormData { constructor() {} }
   const ctx = {
     document, CustomEvent, FormData, dataLayer, URLSearchParams, URL, Promise, console,
+    // A browser's timers and abort controller: forms.js times a send out (SEND_WAIT_MS, #50) and calls clearTimeout on
+    // every answer. Without them the stand-in threw on every success and the check failed live sites (11 Dec 2026).
+    setTimeout, clearTimeout, AbortController,
     location: { pathname, hostname: "first-run.invalid", search: "?email=a%40b.c", hash: "#x" },
     gtag: function () { dataLayer.push(Array.from(arguments)); },
   };
