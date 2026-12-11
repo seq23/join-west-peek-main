@@ -326,6 +326,7 @@ html { overflow-x: hidden; }
 .wpc-footer a:hover { color: var(--wp-text); }
 .wpc-footer__links { margin-bottom: .75rem; }
 .wpc-footer__links a { margin: 0 .5rem; }
+.wpc-footer__test { margin-top: .5rem; font-size: .7rem; }
 
 /* ---------------------------------------------------------------- Homepage (Scooter, 27 Nov 2026)
    The wordmark fixed, ONE rotating line under it, then six coloured tiles in his order. Tile
