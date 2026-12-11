@@ -9,12 +9,17 @@
 //                 and answers 503 count_unreadable when the count cannot be read or written
 //   cron          the end-to-end probe at 8 AM Central: westpeek.ventures daily, the other two
 //                 sites on Mondays (see wrangler.toml and probeSitesFor)
+//   cron :25      the hourly lead watch (functions/_lib/lead-watch.mjs): sheet_failed, handler_crashed,
+//                 any 5xx on POST /api/lead, and accepted leads with no contacts row after 30 minutes,
+//                 emailed to her alert inbox (WATCH_ALERT_TO) the same hour. /report keeps its ledger.
+//   cron :55      watchAlive: the :25 watch has not finished a run in 2 hours (also run at 8 AM)
 //
 // Reachable from the three Pages projects by the service binding FORMS_MAILER; no route and no
 // workers.dev URL. Every call must also carry FORMS_MAILER_SECRET (x-forms-mailer-secret).
 import {
   applyOutcome, alarmEmail, fixedEmail, alarmAvoids, incidentsFor, parseAddressList, signProbe, PROBE_HEADER, PROBE_TO
 } from '../../../functions/_lib/lead-delivery.mjs';
+import { recordLead, recordProbe, runLeadWatch, watchAlive, WATCH_CRON, ALIVE_CRON } from '../../../functions/_lib/lead-watch.mjs';
 
 export const FROM = { email: 'forms@joinwestpeek.com', name: 'West Peek forms' };
 export const PROBE_SITES = ['westpeek.ventures', 'joinwestpeek.com', 'westpeekproductions.com'];
@@ -173,10 +178,32 @@ export async function sendAlarm(env, mail, avoid, fetchImpl = fetch) {
   return { sent, results };
 }
 
+/**
+ * One watch email (alert or "watch could not check") to her alert inbox: Cloudflare email first, then
+ * Resend. Throws when neither delivered, so the watch records NAMED STOP [ALERT_NOT_SENT].
+ */
+export async function sendWatchMail(env, mail, fetchImpl = fetch) {
+  const errors = [];
+  for (const ch of ['cloudflare', 'resend']) {
+    try {
+      if (ch === 'cloudflare') await sendCloudflare(env, mail);
+      else await sendResend(env, mail, fetchImpl);
+      return ch;
+    } catch (err) { errors.push(`${ch}: ${String(err && err.message ? err.message : err).slice(0, 160)}`); }
+  }
+  throw new Error(errors.join(' | '));
+}
+
 export async function handleReport(env, outcome, fetchImpl = fetch, now = Date.now()) {
   if (!env.ALARMS) {
     console.error('OUTPUT report NAMED_STOP=ALARMS_KV_MISSING');
     return { ok: false, error: 'ALARMS_KV_MISSING' };
+  }
+  // The hourly watch's ledger first: a KV refusal here is logged and never stops the alarm below.
+  let ledger;
+  try { ledger = await recordLead(env.ALARMS, outcome, now); } catch (err) {
+    ledger = 'not_written';
+    console.error(`OUTPUT report ledger NAMED_STOP=LEDGER_NOT_WRITTEN ${String(err && err.message ? err.message : err).slice(0, 200)}`);
   }
   const { alarms, fixed } = await applyOutcome(env.ALARMS, outcome, now);
   const sent = [];
@@ -184,7 +211,7 @@ export async function handleReport(env, outcome, fetchImpl = fetch, now = Date.n
   for (const f of fixed) sent.push({ code: f.code, fixed: true, ...(await sendAlarm(env, fixedEmail(f), null, fetchImpl)) });
   // judged: every incident code this Worker read in the outcome, so a site running newer code can
   // see which codes this deployed copy does not know and alarm for them itself (drift guard).
-  return { ok: true, judged: incidentsFor(outcome), alarms: alarms.map((a) => a.code), fixed: fixed.map((f) => f.code), sent };
+  return { ok: true, judged: incidentsFor(outcome), alarms: alarms.map((a) => a.code), fixed: fixed.map((f) => f.code), sent, ledger };
 }
 
 /**
@@ -208,6 +235,7 @@ export async function runProbe(env, fetchImpl = fetch, sites = PROBE_SITES) {
   const results = [];
   for (const host of sites) {
     let r = { host, ok: false };
+    const sentAt = Date.now();
     try {
       const res = await fetchImpl(`https://${host}/api/lead`, {
         method: 'POST',
@@ -216,6 +244,8 @@ export async function runProbe(env, fetchImpl = fetch, sites = PROBE_SITES) {
       });
       const body = await res.json().catch(() => null);
       const cf = body?.channels?.cloudflare;
+      // The hourly watch counts every 200 on /api/lead against its ledger; this one is ours.
+      if (env.ALARMS) await recordProbe(env.ALARMS, host, res.status, sentAt).catch((e) => console.error(`OUTPUT probe ledger NAMED_STOP=LEDGER_NOT_WRITTEN ${String(e && e.message ? e.message : e).slice(0, 160)}`));
       r = { host, status: res.status, ok: Boolean(res.ok && body && body.ok && body.probe && (cf === 'ok' || cf === 'unverified') && body.channels?.resend === 'ok'), channels: body?.channels, error: body?.error, ...(body?.unverified ? { unverified: body.unverified } : {}) };
     } catch (err) {
       r = { host, ok: false, error: String(err && err.message ? err.message : err).slice(0, 200) };
@@ -255,6 +285,14 @@ export function probeSitesFor(date) {
 
 const worker = {
   async scheduled(event, env, ctx) {
+    const send = (m) => sendWatchMail(env, m);
+    if (event.cron === WATCH_CRON) {
+      ctx.waitUntil(runLeadWatch(env, { nowMs: event.scheduledTime, send }).then((r) => console.log(`lead watch: ${JSON.stringify(r)}`)));
+      return;
+    }
+    // Every other cron also checks that the :25 watch is still running.
+    ctx.waitUntil(watchAlive(env, { nowMs: event.scheduledTime, send }).catch((e) => console.error(`NAMED STOP [WATCH_ALIVE_UNREADABLE] ${String(e && e.message ? e.message : e).slice(0, 200)}`)));
+    if (event.cron === ALIVE_CRON) return;
     const at = new Date(event.scheduledTime);
     const sites = probeSitesFor(at);
     if (!sites.length) { console.log(`OUTPUT probe skipped: not 8 AM Chicago (${at.toISOString()})`); return; }

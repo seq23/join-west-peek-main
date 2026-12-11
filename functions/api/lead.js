@@ -72,6 +72,7 @@ import { codeStoreReady, checkCode, claimCode, releaseCode } from '../_lib/email
 import { FORM_LEAD_TYPE, SAMPLE_SLUG, validSlug, normalizeForm, readAnswers, answersMail } from '../_lib/site-forms.mjs';
 import { fetchForm, postFormResponse, postGiveTake, submissionId as newSubmissionId } from '../_lib/network-os.mjs';
 import { invalidateMemberCountCache } from './member-count.js';
+import { contactEmailHash } from '../_lib/lead-watch.mjs';
 
 const MAX_FIELD = 5000;
 const REQUIRED = ['email'];
@@ -338,6 +339,35 @@ function bytesToBase64(bytes) {
 }
 
 /**
+ * The body the Network OS site-form door receives for one submission: every field except the traps.
+ * Shared with scripts/backfill_lead_contacts.mjs, which rebuilds lost submissions from their emails.
+ */
+export function networkSheetPayload(fields, site, submissionId) {
+  const form = clean(fields.lead_type) || clean(fields.lead_source) || 'unknown';
+  const payload = { submission_id: submissionId, host: site, form };
+  for (const [key, value] of Object.entries(fields)) {
+    if (HONEYPOT_FIELDS.includes(key) || key === TURNSTILE_FIELD) continue;
+    payload[key] = clean(value);
+  }
+  return payload;
+}
+
+/**
+ * The raw field list of a lead email (every site but productions): one `key: value` line per field,
+ * traps left out, then `submitted_at`. scripts/backfill_lead_contacts.mjs reads it back.
+ */
+export function leadMailLines(fields, deck, now = new Date()) {
+  return Object.entries(fields)
+    .filter(([k]) => !HONEYPOT_FIELDS.includes(k) && k !== TURNSTILE_FIELD)
+    .map(([k, v]) => (k === FILE_FIELD && v ? `${k}: ${clean(v)}${DECK_ATTACHED_SUFFIX}` : `${k}: ${clean(v)}`))
+    .concat(deck === 'not_attached' ? [DECK_NOT_ATTACHED_LINE] : [])
+    .concat([`submitted_at: ${now.toISOString()}`])
+    .join('\n');
+}
+export const DECK_NOT_ATTACHED_LINE = 'deck_file: a file was sent but NOT attached (the bot check could not run), so the sender was asked to email it';
+export const DECK_ATTACHED_SUFFIX = ' (attached to this email)';
+
+/**
  * Post one submission to the Network OS intake door.
  *
  * Returns a short status string rather than throwing, because no outcome here
@@ -365,11 +395,7 @@ async function addToNetworkSheet(fields, env, request, site) {
 
   // One id per submission, so a retry of this call cannot create a second row.
   const submissionId = `sub_${Date.now()}_${crypto.randomUUID()}`;
-  const payload = { submission_id: submissionId, host: site, form };
-  for (const [key, value] of Object.entries(fields)) {
-    if (HONEYPOT_FIELDS.includes(key) || key === TURNSTILE_FIELD) continue;
-    payload[key] = clean(value);
-  }
+  const payload = networkSheetPayload(fields, site, submissionId);
 
   try {
     const res = await fetch(url, {
@@ -475,6 +501,7 @@ async function asPageIfNoScript(request, response) {
 }
 
 async function handlePost({ request, env, waitUntil }) {
+  const startedAt = Date.now();
   const later = typeof waitUntil === 'function' ? waitUntil : () => {};
   // The signed probe (workers/forms-mailer runProbe; daily on ventures, Mondays elsewhere). A header that is present but wrong,
   // stale, or unverifiable is refused outright: it never falls through to a normal submission.
@@ -542,7 +569,9 @@ async function handlePost({ request, env, waitUntil }) {
   if (!isProbe) {
     if (!sameOrigin(request, host)) {
       console.error('lead dropped', JSON.stringify({ reason: 'origin', form: formName, host }));
-      return json({ ok: true, sheet: 'skipped' }, 200);
+      // 202, not 200: the hourly watch matches every 200 to an accepted lead in its ledger
+      // (functions/_lib/lead-watch.mjs, "lost to the watch"). The browser code reads response.ok.
+      return json({ ok: true, sheet: 'skipped' }, 202);
     }
     if (turnstileState(env, host) !== 'ok') {
       console.error('lead refused NAMED_STOP=TURNSTILE_KEYS_MISSING', JSON.stringify({ form: formName, host }));
@@ -678,7 +707,7 @@ async function handlePost({ request, env, waitUntil }) {
   let nosMail = null;
   let nosId = null;
   if (gtKind || isSiteForm) {
-    const test = isTestInquiry(fields, request.url);
+    const test = isTestInquiry(fields, request.url, env);
     const sid = newSubmissionId();
     const at = confirmedAt || Date.now();
     const payload = gtKind
@@ -729,20 +758,15 @@ async function handlePost({ request, env, waitUntil }) {
 
   // Only the traps are stripped from the notification. company_website is real
   // founder-supplied data the fund wants, so it stays in the email body.
-  const lines = Object.entries(fields)
-    .filter(([k]) => !HONEYPOT_FIELDS.includes(k) && k !== TURNSTILE_FIELD)
-    .map(([k, v]) => (k === FILE_FIELD && v ? `${k}: ${clean(v)} (attached to this email)` : `${k}: ${clean(v)}`))
-    .concat(deck === 'not_attached' ? ['deck_file: a file was sent but NOT attached (the bot check could not run), so the sender was asked to email it'] : [])
-    .concat([`submitted_at: ${new Date().toISOString()}`])
-    .join('\n');
+  const lines = leadMailLines(fields, deck);
   // A productions inquiry is read on Scooter's phone (Scooter, 15 Nov 2026): his own layout, no
   // empty or tracking lines, a link to Inquiries. Every other site keeps its raw field list.
-  const inquiry = siteForHost(host) === 'productions' ? productionsInquiryMail(fields, request.url) : null;
+  const inquiry = siteForHost(host) === 'productions' ? productionsInquiryMail(fields, request.url, new Date(), env) : null;
   const mail = {
     to,
     replyTo: email,
     // One line, always: no visitor text can add a header. A TEST submission says so up front.
-    subject: `${isProbe ? '[probe] ' : ''}${!inquiry && !isProbe && isTestInquiry(fields, request.url) ? 'TEST: ' : ''}${inquiry ? inquiry.subject : nosMail ? nosMail.subject : isCommunityViabilityAssessment
+    subject: `${isProbe ? '[probe] ' : ''}${!inquiry && !isProbe && isTestInquiry(fields, request.url, env) ? 'TEST: ' : ''}${inquiry ? inquiry.subject : nosMail ? nosMail.subject : isCommunityViabilityAssessment
       ? `New Community Viability Assessment — ${clean(fields.organization) || email}`
       : `New enquiry from ${site}`}`.replace(/[\r\n]+/g, ' '),
     text: inquiry ? inquiry.text : nosMail ? `${nosMail.text}\n\nSubmitted from: ${request.url}` : `${lines}\n\nSubmitted from: ${request.url}`,
@@ -771,9 +795,15 @@ async function handlePost({ request, env, waitUntil }) {
   const alarmChannels = {};
   for (const [ch, v] of Object.entries(delivery.channels)) alarmChannels[ch] = !bothUnconfigured && v === 'not_configured' ? 'failed' : v;
   // Reported once the sheet write has finished, so a lost save alarms like a lost email.
-  later(sheetWrite.then((sheet) => reportOutcome(env, {
+  // email_hash and test feed the hourly watch's ledger (functions/_lib/lead-watch.mjs): the hash lets
+  // it ask Network OS whether this lead owns a contacts row, without the address leaving this site.
+  // The status this submission is answered with (below): the hourly watch matches Cloudflare's 200s
+  // to ledger rows that say 200. A kept Give & Take or form answer is 200 even when no email went out.
+  const answered = !delivered && !nosMail ? (bothUnconfigured ? 503 : 502) : 200;
+  later(sheetWrite.then(async (sheet) => reportOutcome(env, {
     host, form: formName, delivered, delivered_by: delivery.deliveredBy, channels: alarmChannels,
-    bot_check: botCheck, quota, error, detail: delivery.detail, sheet
+    bot_check: botCheck, quota, error, detail: delivery.detail, sheet,
+    email_hash: await contactEmailHash(email), test: isTestInquiry(fields, request.url, env), started_at: startedAt, answered
   })));
   const sheetSoFar = () => within(sheetWrite, SHEET_WAIT_MS, 'pending');
 
@@ -799,10 +829,6 @@ async function handlePost({ request, env, waitUntil }) {
 const escapeHtml = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 
 /**
- * A submission is a TEST when it came through a preview deployment (pages.dev, localhost) or its
- * name, organization or email says test (a reserved .test / example domain, or the word "test").
- */
-/**
  * A TEST submission we made ourselves: marked TEST (isTestInquiry) AND sent from an address in
  * LEAD_TEST_TO (a +tag allowed). Its email goes to LEAD_TEST_TO only. A keyword alone never reroutes
  * a real person's lead: the address has to be ours.
@@ -811,15 +837,25 @@ export function isOurTest(fields, env, requestUrl) {
   const ours = parseAddressList(env && env.LEAD_TEST_TO).map((a) => a.toLowerCase());
   if (!ours.length) return false;
   const email = clean(fields.email).toLowerCase().replace(/\+[^@]*@/, '@');
-  return ours.includes(email) && isTestInquiry(fields, requestUrl);
+  return ours.includes(email) && isTestInquiry(fields, requestUrl, env);
 }
 
-export function isTestInquiry(fields, requestUrl) {
+/**
+ * A submission is a TEST when it came through a preview deployment (pages.dev, localhost), its email
+ * is at a reserved domain no person can own (.test, example.com/.org/.net, RFC 2606), its name or
+ * organization is marked with the word TEST in capitals, or it comes from our own test inbox
+ * (env.LEAD_TEST_TO) with a +test tag (the email-only newsletter form has no name to mark). Never a
+ * word in lower or mixed case: a real founder named "Celeste Testa", "Test Kitchen LLC" or
+ * "jane.test@gmail.com" is a real lead, and a TEST lead is never alerted by the hourly watch.
+ */
+export function isTestInquiry(fields, requestUrl, env = {}) {
   const host = new URL(requestUrl).hostname.toLowerCase();
   if (isPreviewHost(host)) return true;
   const email = clean(fields.email).toLowerCase();
   if (/\.test$/.test(email) || /@(?:[^@]+\.)?example\.(?:com|org|net)$/.test(email)) return true;
-  return [fields.name, fields.organization, email.split('@')[0]].some((v) => /(^|[^a-z])test([^a-z]|$)/i.test(clean(v)));
+  const tagged = email.match(/^([^@+]+)\+test(?:[-_.][^@]*)?@(.+)$/);
+  if (tagged && parseAddressList(env && env.LEAD_TEST_TO).includes(`${tagged[1]}@${tagged[2]}`)) return true;
+  return [fields.name, fields.organization].some((v) => /(^|[^A-Za-z])TEST([^A-Za-z]|$)/.test(clean(v)));
 }
 
 /** "Saturday, November 15, 2026 at 3:42 PM EST": the moment it arrived, in Eastern time. */
@@ -865,7 +901,7 @@ export function inquiryDashboardOrigin(requestUrl) {
   return preview ? u.origin : LIVE_DASHBOARD_ORIGIN;
 }
 
-export function productionsInquiryMail(fields, requestUrl, now = new Date()) {
+export function productionsInquiryMail(fields, requestUrl, now = new Date(), env = {}) {
   const v = (k) => clean(fields[k]);
   const name = v('name');
   const org = v('organization') || v('company');
@@ -874,7 +910,7 @@ export function productionsInquiryMail(fields, requestUrl, now = new Date()) {
   const needs = [choice, v('initiative') || v('message')].filter(Boolean).join(' — ');
   const heard = [v('heard_about'), v('heard_about_detail')].filter(Boolean).join(' · ');
   const dashboard = `${inquiryDashboardOrigin(requestUrl)}/dashboard/inquiries`;
-  const test = isTestInquiry(fields, requestUrl);
+  const test = isTestInquiry(fields, requestUrl, env);
   const events = eventDatesFrom(fields);
   const rows = [
     ['Name', name], ['Email', email], ['Organization', org], ['Title', v('job_title')], ['Service', v('service')],
