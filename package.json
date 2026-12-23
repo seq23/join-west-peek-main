@@ -46,6 +46,6 @@
   "devDependencies": {
     "@playwright/test": "1.62.1",
     "search-loop": "github:seq23/search-loop#v1.23.0",
-    "wrangler": "4.151.0"
+    "wrangler": "4.177.0"
   }
 }
