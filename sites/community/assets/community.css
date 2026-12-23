@@ -85,7 +85,7 @@ html { overflow-x: hidden; }
    2026) it needs no filter — the invert(1) that made it legible on black
    would erase it here. */
 .wpc-nav__logo img { width: 28px; height: 28px; object-fit: contain; display: block; }
-.wpc-nav__toggle { display: none; flex-direction: column; gap: 4px; background: none; border: 1px solid var(--wp-line); border-radius: 4px; padding: .55rem .6rem; cursor: pointer; color: var(--wp-text); }
+.wpc-nav__toggle { display: none; flex-direction: column; gap: 4px; background: none; border: 1px solid var(--wp-line); border-radius: 4px; padding: .55rem .6rem; cursor: pointer; color: var(--wp-text); min-width: 44px; min-height: 44px; align-items: center; justify-content: center; }
 .wpc-nav__toggle:focus-visible { outline: 2px solid var(--wp-orange); outline-offset: 2px; }
 .wpc-nav__toggle span { display: block; width: 18px; height: 2px; background: currentColor; border-radius: 2px; transition: transform .25s, opacity .25s; }
 .wpc-nav[data-open] .wpc-nav__toggle span:nth-child(1) { transform: translateY(6px) rotate(45deg); }
@@ -290,8 +290,9 @@ html { overflow-x: hidden; }
 .wpc-form label { display: block; font-size: .8rem; color: var(--wp-text-dim); margin: 1rem 0 .3rem; }
 .wpc-form input, .wpc-form select, .wpc-form textarea {
   width: 100%; box-sizing: border-box; background: var(--wp-panel); border: 1px solid var(--wp-line);
-  border-radius: 6px; padding: .7rem .85rem; color: var(--wp-text); font: inherit; font-size: .92rem;
+  border-radius: 6px; padding: .7rem .85rem; color: var(--wp-text); font: inherit; font-size: 1rem; /* 16px: below it iOS Safari zooms the page on focus */
 }
+.wpc-form input:not([type="checkbox"]):not([type="radio"]), .wpc-form select { min-height: 44px; }
 .wpc-form input:focus-visible, .wpc-form select:focus-visible, .wpc-form textarea:focus-visible { outline: 2px solid var(--wp-orange); outline-offset: 1px; }
 .wpc-form button[type="submit"] { margin-top: 1.5rem; }
 /* A helper line under a label (the Update's "Your city"), and a yes/no radio
@@ -325,7 +326,7 @@ html { overflow-x: hidden; }
 .wpc-footer a { color: var(--wp-text-dim); }
 .wpc-footer a:hover { color: var(--wp-text); }
 .wpc-footer__links { margin-bottom: .75rem; }
-.wpc-footer__links a { margin: 0 .5rem; }
+.wpc-footer__links a { display: inline-block; margin: 0 .25rem; padding: .8rem .35rem; /* 44px-tall tap target */ }
 
 /* ---------------------------------------------------------------- Homepage (Scooter, 27 Nov 2026)
    The wordmark fixed, ONE rotating line under it, then six coloured tiles in his order. Tile
