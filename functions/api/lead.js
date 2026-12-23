@@ -443,6 +443,23 @@ async function countSubmission(env, request, lane) {
   }
 }
 
+/**
+ * True only when the mailer's /screen answers { ok: true, action: 'hold' } within SCREEN_WAIT_MS.
+ * Every other outcome is false: deliver.
+ */
+const SCREEN_WAIT_MS = 10000;
+async function screenHolds(env, { host, form, lane, fields }) {
+  if (!mailerReady(env)) return false;
+  try {
+    const res = await within(callMailer(env, '/screen', { host, form, lane, fields, skipKeys: HONEYPOT_FIELDS }), SCREEN_WAIT_MS, null);
+    if (!res || !res.ok) return false;
+    const body = await res.json().catch(() => null);
+    return Boolean(body && body.ok === true && body.action === 'hold');
+  } catch {
+    return false;
+  }
+}
+
 function json(body, status) {
   return new Response(JSON.stringify(body), {
     status,
@@ -685,6 +702,17 @@ async function handlePost({ request, env, waitUntil }) {
       later(reportOutcome(env, { host, form: formName, delivered: false, delivered_by: null, channels: {}, bot_check: botCheck, quota, error: 'count_unreadable' }));
       return json({ ok: false, error: 'try_again', message: 'We could not send that just now. Please try again in a few minutes.' }, 503);
     }
+  }
+
+  // The spam read (23 Dec 2026): after the bot checks and the caps (so a flood cannot run up model
+  // calls), before any email or sheet write. A model reads the entry; clear spam is HELD in the
+  // mailer's KV (never emailed, never in the sheet, never deleted) and the sender gets the same 202 a
+  // dropped replay gets, so a bot learns nothing. Anything else, and EVERY failure of the screen
+  // (no mailer, an old mailer, no model, a timeout, bad JSON, a hold that could not be written),
+  // delivers as before: a real person is never lost to this check. A signed probe is never read.
+  if (!isProbe && (await screenHolds(env, { host, form: formName, lane, fields }))) {
+    console.error('lead held', JSON.stringify({ reason: 'spam_read', lane, form: formName, host }));
+    return json({ ok: true, sheet: 'skipped' }, 202);
   }
 
   const leadSource = clean(fields.lead_source);

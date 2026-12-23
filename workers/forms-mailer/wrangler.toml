@@ -26,6 +26,12 @@ NETWORK_OS_ORIGIN = "https://network.joinwestpeek.com"
 name = "EMAIL"
 allowed_sender_addresses = ["forms@joinwestpeek.com"]
 
+# Workers AI reads each form entry for bulk spam (functions/_lib/lead-screen.mjs). Customer content
+# is not used to train models and is not kept (Cloudflare Workers AI data usage). Free daily neurons
+# cover the volume; when they run out the call fails and the entry is delivered.
+[ai]
+binding = "AI"
+
 # Incident records (first seen, count, delivered, last alarm) for the hourly dedupe.
 [[kv_namespaces]]
 binding = "ALARMS"
