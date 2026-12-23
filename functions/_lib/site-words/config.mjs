@@ -41,11 +41,7 @@ export const SITE_PAGES = Object.freeze({
     { path: '/about', file: 'about.html', name: 'About' },
     { path: '/what-we-do', file: 'what-we-do.html', name: 'What we do' },
     { path: '/work', file: 'work.html', name: 'Our work' },
-    { path: '/get-in-touch', file: 'get-in-touch.html', name: 'Get in touch' },
-    { path: '/event-production-cost', file: 'event-production-cost.html', name: 'Guide: event production cost' },
-    { path: '/how-to-choose-a-virtual-event-platform', file: 'how-to-choose-a-virtual-event-platform.html', name: 'Guide: choosing a virtual event platform' },
-    { path: '/in-house-vs-agency-event-production', file: 'in-house-vs-agency-event-production.html', name: 'Guide: in-house vs agency' },
-    { path: '/virtual-event-planning-checklist', file: 'virtual-event-planning-checklist.html', name: 'Guide: virtual event planning checklist' }
+    { path: '/get-in-touch', file: 'get-in-touch.html', name: 'Get in touch' }
   ])
 });
 /** Never listed and never keyed (validate_site_words.mjs fails a mark on any of them). */

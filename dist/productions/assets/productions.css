@@ -474,3 +474,31 @@ table.data tr:last-child td { border-bottom: 0; }
   .wpp-js [data-reveal] { opacity: 1; transform: none; transition: none; }
   .wpp-btn, .wpp-btn:hover { transition: none; transform: none; }
 }
+
+/* Planning guides (Dec 2026): meta line, at-a-glance box, stacked tables under 480px, hub lists. */
+.guide-meta { color: var(--muted); font-size: 14px; margin: 14px 0 0; }
+.glance { background: var(--ink-2); border: 1px solid var(--line); border-radius: var(--radius); padding: 18px 22px; margin: 24px 0; }
+.glance h2 { font-size: 15px; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); margin: 0 0 10px; }
+.glance dl { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; margin: 0; }
+.glance dt { font-weight: 700; color: var(--white); margin: 0 0 4px; }
+.glance dd { margin: 0; color: var(--copy); }
+.dl-link { display: inline-block; margin: 6px 0 0; font-weight: 700; }
+.guide-group { margin: 36px 0 0; }
+.guide-list { list-style: none; margin: 12px 0 0; padding: 0; border-top: 1px solid var(--line); }
+.guide-list li { border-bottom: 1px solid var(--line); }
+.guide-list a { display: block; padding: 16px 2px; text-decoration: none; color: var(--white); font-weight: 700; }
+.guide-list a span { display: block; font-weight: 400; color: var(--copy); margin-top: 4px; }
+.guide-list a:hover { color: var(--orange); }
+@media (max-width: 700px) { .glance dl { grid-template-columns: 1fr; gap: 12px; } }
+@media (max-width: 480px) {
+  .table-scroll--stack { border: 0; overflow: visible; }
+  table.data--stack, table.data--stack tbody, table.data--stack tr, table.data--stack td { display: block; width: 100%; }
+  table.data--stack thead { position: absolute; left: -9999px; }
+  table.data--stack tr { border: 1px solid var(--line); border-radius: var(--radius); margin: 0 0 12px; overflow: hidden; }
+  table.data--stack td { border-bottom: 1px solid var(--line); padding: 10px 14px; }
+  table.data--stack td:last-child { border-bottom: 0; }
+  table.data--stack td::before { content: attr(data-label); display: block; font-size: 13px; font-weight: 700; color: var(--muted); margin-bottom: 2px; }
+}
+@media (max-width: 400px) { .wpp-nav a { font-size: 12.5px; padding: 10px 4px; } .wpp-nav .wpp-nav__cta { padding: 10px 9px; } }
+.page-head h1.guide-h1 { font-size: clamp(30px, 4.6vw, 52px); line-height: 1.08; }
+@media (max-width: 360px) { .wpp-nav { flex-wrap: wrap; row-gap: 2px; justify-content: center; } .wpp-nav a { font-size: 13px; padding: 9px 7px; } .wpp-nav .wpp-nav__cta { padding: 9px 12px; } }

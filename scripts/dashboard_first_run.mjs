@@ -39,7 +39,7 @@ const sessionOf = (res) => (res.cookies.find((c) => /^wpp_s=[^;]+/.test(c) && !/
 
 // 1. Public pages.
 const PLACEHOLDER = /lorem ipsum|\bTODO\b|coming soon|undefined<|\[object Object\]/i;
-for (const p of ['/', '/work', '/what-we-do', '/about', '/get-in-touch', '/event-production-cost']) {
+for (const p of ['/', '/work', '/what-we-do', '/about', '/get-in-touch', '/guides/event-production-cost']) {
   const r = await get(p);
   if (r.status !== 200) fail(`page ${p}`, `answered ${r.status}`);
   if (PLACEHOLDER.test(r.text)) fail(`page ${p}`, `carries placeholder text (${r.text.match(PLACEHOLDER)[0]})`);
