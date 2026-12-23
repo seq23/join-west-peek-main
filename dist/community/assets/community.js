@@ -1017,12 +1017,18 @@
 
   var winnerGrid = document.getElementById('winner-grid');
   if (winnerGrid) {
+    // The grid fills after the page loads, so the browser applies /pitch#winners ("See past
+    // winners") while the page is still too short to scroll. Scroll again once the rows are in.
+    var showWinners = function () {
+      if (window.location.hash === '#winners') document.getElementById('winners').scrollIntoView({ block: 'start' });
+    };
     loadWinners().then(function (winners) {
       if (!winners.length) {
         var empty = document.createElement('div');
         empty.className = 'wpc-placeholder--empty';
         empty.textContent = 'Past winners will appear here once the first pitch competition records a result.';
         winnerGrid.replaceWith(empty);
+        showWinners();
         return;
       }
       wireCardGrid(winnerGrid, winners, {
@@ -1035,6 +1041,10 @@
           detail.appendChild(p);
         }
       });
+      showWinners();
+    }).catch(function () {
+      winnerGrid.textContent = 'The winners could not be loaded just now. Try again in a minute.';
+      showWinners();
     });
   }
 
