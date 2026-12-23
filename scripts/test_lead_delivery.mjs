@@ -13,6 +13,8 @@ import { signProbe } from '../functions/_lib/lead-delivery.mjs';
 import worker from '../workers/forms-mailer/src/index.js';
 import { contactEmailHash } from '../functions/_lib/lead-watch.mjs';
 import { readFileSync, readdirSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { removeHeldByEmail, HELD_TTL_SECONDS } from '../functions/_lib/lead-screen.mjs';
 import { fakeD1 } from './lib/fake_d1.mjs';
 import { GIVE_TAKE_OPEN as GT_OPEN } from '../functions/_lib/give-take.mjs';
 import { MIGRATIONS as GT_MIGRATIONS, resetCodeSchemaMemo, resetCodePurgeMemo, issueCode, purgeCodes } from '../functions/_lib/email-code.mjs';
@@ -1185,7 +1187,7 @@ try {
     check('spam read: unchecked spam is not reported as an accepted lead (the hourly watch would call it lost)', aReports.length === 0);
     const rowA = heldA.length === 1 ? JSON.parse(a.kv.map.get(heldA[0])) : {};
     check('spam read: it is kept on the held list with its fields, host and lane', rowA.fields && rowA.fields.message === 'I wanted to know your price' && rowA.host === 'westpeek.ventures' && rowA.lane === 'unchecked', JSON.stringify(rowA));
-    check('spam read: the held row never expires', heldA.length === 1 && a.kv.opts.get(heldA[0]) === undefined);
+    check('spam read: the held row expires in 365 days', heldA.length === 1 && HELD_TTL_SECONDS === 31536000 && a.kv.opts.get(heldA[0]) && a.kv.opts.get(heldA[0]).expirationTtl === 365 * 24 * 60 * 60, JSON.stringify(a.kv.opts.get(heldA[0])));
     const msgA = a.workerEnv.AI.calls[0] ? a.workerEnv.AI.calls[0].args.messages[1].content : '';
     check('spam read: the model sees the typed fields, not the bot-check token', msgA.includes('Thomasarors') && !/cf-turnstile|bot_token|0x4AAAA/.test(msgA) && !msgA.includes('pass'), msgA.slice(0, 200));
 
@@ -1254,6 +1256,36 @@ try {
     const fl = world({ ai: aiOf() }); const flStatus = [];
     for (let i = 0; i < 5; i += 1) flStatus.push((await submit(fl, { host: 'westpeek.ventures', token: null, ip: '198.51.100.99', body: SPAM })).status);
     check('spam read: held spam still counts toward the daily caps, so the model is not called past them', flStatus.join() === '202,202,202,429,429' && fl.workerEnv.AI.calls.length === 3, `${flStatus} ${fl.workerEnv.AI.calls.length}`);
+
+    // 7. "Delete my info": a person who asks to be removed has their held rows found and deleted.
+    const dk = memKV();
+    const seed = { 'held:2026-12-23T01:00:00.000Z:aa000001': { fields: { email: 'thomas@bot.example.test', name: 'T' } },
+      'held:2026-12-23T02:00:00.000Z:aa000002': { fields: { email: ' THOMAS@Bot.Example.test ' } },
+      'held:2026-12-23T03:00:00.000Z:aa000003': { fields: { email: 'x@y.test', message: 'write me at thomas@bot.example.test please' } },
+      'held:2026-12-23T04:00:00.000Z:aa000004': { fields: { email: 'othomas@bot.example.test' } },
+      'held:2026-12-23T05:00:00.000Z:aa000005': { fields: { email: 'thomas@bot.example.test.au' } },
+      'held:2026-12-23T06:00:00.000Z:aa000006': { fields: { email: 'someone@else.test' } } };
+    for (const [k, v] of Object.entries(seed)) await dk.put(k, JSON.stringify(v));
+    await dk.put('held:2026-12-23T07:00:00.000Z:aa000007', 'not json at all');
+    await dk.put('watch:lead:keep-me', JSON.stringify({ fields: { email: 'thomas@bot.example.test' } }));
+    const storeOf = (kv) => ({ list: async (p) => [...kv.map.keys()].filter((k) => k.startsWith(p)).sort(), get: async (k) => kv.map.get(k), delete: async (k) => { kv.map.delete(k); } });
+    const look = await removeHeldByEmail(storeOf(dk), 'thomas@bot.example.test', { dryRun: true });
+    check('delete my info: a look finds the address in an email field (any case, padded) and inside a message, and deletes nothing', look.matched.length === 3 && look.removed.length === 0 && dk.map.size === 8, JSON.stringify(look));
+    const del = await removeHeldByEmail(storeOf(dk), 'Thomas@Bot.Example.test');
+    const left = [...dk.map.keys()];
+    check('delete my info: the three rows with that address are removed', del.removed.length === 3 && !left.includes('held:2026-12-23T01:00:00.000Z:aa000001') && !left.includes('held:2026-12-23T02:00:00.000Z:aa000002') && !left.includes('held:2026-12-23T03:00:00.000Z:aa000003'), JSON.stringify(del));
+    check('delete my info: a different address that only contains it (othomas@, .au) and other people stay', left.includes('held:2026-12-23T04:00:00.000Z:aa000004') && left.includes('held:2026-12-23T05:00:00.000Z:aa000005') && left.includes('held:2026-12-23T06:00:00.000Z:aa000006'), left.join());
+    check('delete my info: only held: rows are touched, and an unreadable row is counted and kept, never skipped quietly', left.includes('watch:lead:keep-me') && left.includes('held:2026-12-23T07:00:00.000Z:aa000007') && del.unreadable === 1 && del.scanned === 7, JSON.stringify(del));
+    const failList = await removeHeldByEmail({ list: async () => { throw new Error('KV list 500'); }, get: async () => null, delete: async () => {} }, 'thomas@bot.example.test').then(() => 'ok', (e) => `threw ${e.message}`);
+    check('delete my info: a failed list throws, so "nothing found" is never reported on a failed read', failList === 'threw KV list 500', failList);
+    const failDel = await removeHeldByEmail({ list: async () => ['held:1'], get: async () => JSON.stringify({ fields: { email: 'thomas@bot.example.test' } }), delete: async () => { throw new Error('KV delete 500'); } }, 'thomas@bot.example.test').then(() => 'ok', (e) => `threw ${e.message}`);
+    check('delete my info: a delete that fails throws, never reports removed', failDel === 'threw KV delete 500', failDel);
+    const notEmail = await removeHeldByEmail(storeOf(dk), 'a').then(() => 'ok', (e) => 'threw');
+    const emptyEmail = await removeHeldByEmail(storeOf(dk), '').then(() => 'ok', (e) => 'threw');
+    check('delete my info: a part of an address, or none, deletes nothing (it cannot clear the list)', notEmail === 'threw' && emptyEmail === 'threw' && dk.map.size === 5,`${notEmail} ${emptyEmail} ${dk.map.size}`);
+    const cli = (...a) => spawnSync(process.execPath, ['scripts/ops/held_remove.mjs', ...a], { encoding: 'utf8', timeout: 20000 });
+    const cliNone = cli(); const cliMismatch = cli('--email', 'thomas@bot.example.test', '--confirm', 'other@bot.example.test');
+    check('delete my info: the script refuses no address, and a --confirm that is not the same address, before touching KV', cliNone.status === 1 && cliMismatch.status === 1 && /same as --email/.test(cliMismatch.stderr), `${cliNone.status} ${cliMismatch.status} ${cliMismatch.stderr}`);
   }
 } finally {
   console.error = quiet;
