@@ -141,6 +141,8 @@ if (target === "community") {
         .replaceAll("{{NUMBER}}", esc(ep.number))
         .replaceAll("{{GUEST}}", esc(ep.guest))
         .replace('<p class="wpc-episode__title">{{TITLE}}</p>', ep.title ? `<p class="wpc-episode__title">${esc(ep.title)}</p>` : "")
+        // A feed-pending guest's title is only their company, so search results get the description.
+        .replace("{{DESCRIPTION}}", esc((ep.liveFromFeed && ep.synopsis ? ep.synopsis.replace(/^Coming soon: /, "") : ep.title) || `${ep.guest} on Good People Should Meet Good People`))
         .replaceAll("{{TITLE}}", esc(ep.title || `${ep.guest} on Good People Should Meet Good People`))
         .replaceAll("{{FEED_GUID}}", esc(ep.feedGuid || ""))
         .replace("{{PHOTO}}", photoTag(ep, "wpc-episode__img"))

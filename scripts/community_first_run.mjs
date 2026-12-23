@@ -29,6 +29,7 @@
  *    its code, kept in Network OS, and the code cannot be used twice. Unlinked: `end_to_end=not_linked`.
  * Prints `FIRST_RUN OK … end_to_end=<state>` when every step passed; exits 1 on any failure.
  */
+import { winnersLanding } from "./lib/winners_landing.mjs";
 import { GIVE_TAKE_OPEN } from "../functions/_lib/give-take.mjs";
 
 const urlsIn = (v) => String(v || "").match(/https?:\/\/[^\s,·]+/g) || [];
@@ -102,6 +103,7 @@ for (const [who, file] of [["Nekia Boone", "tudys-kitchen"], ["Jai Fletcher", "p
 ok("the Pitch tile has a Latest winners list", /id="tile-winners"/.test(home.text));
 const pitchPage = await get("/pitch");
 ok('"See past winners" beside Apply opens the winners on /pitch', /href="\/pitch#winners"[^>]*>See past winners</.test(home.text) && pitchPage.status === 200 && / id="winners"/.test(pitchPage.text), pitchPage.status);
+for (const r of await winnersLanding(base)) ok(`"See past winners" lands on the winners at ${r.width}px`, r.ok, r.detail);
 const ilaRec = (await get("/assets/data/episodes.json"));
 let ilaHead = null;
 try { ilaHead = JSON.parse(ilaRec.text).find((e) => e.slug === "ila-corcoran")?.headshot; } catch {}

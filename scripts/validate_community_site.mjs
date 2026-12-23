@@ -14,6 +14,7 @@
 
 import fs from "node:fs";
 import path from "node:path";
+import { winnersLanding } from "./lib/winners_landing.mjs";
 import { GIVE_TAKE_OPEN } from "../functions/_lib/give-take.mjs";
 
 const root = process.cwd();
@@ -495,6 +496,8 @@ async function checkComingCards() {
     if (!words.startsWith(opening) || !html.includes(marked)) errors.push(`episode ${n}: his description must show on dist/episodes/${slug}/, with its "Coming soon:" opening marked for removal`);
     check();
     if (cardBlurb(rec || {}) !== words) errors.push(`episode ${n}: the coming-soon card must show his description`);
+    check();
+    if (!html.includes(`<meta name="description" content="${guest}`)) errors.push(`dist/episodes/${slug}/: the search description must be his description, not just the company name`);
   }
   const live = await load([item("Meet David Tarver: a new episode"), item("Inside Nou Ni"), item("Kimberly Gant again")]);
   for (const n of [7, 8]) {
@@ -513,6 +516,24 @@ async function checkComingCards() {
   if (!/>Apply now<\/a> <a[^>]*href="\/pitch#winners"[^>]*>See past winners<\/a>/.test(home) || !/<section[^>]* id="winners"/.test(pitch)) errors.push('the Pitch tile needs "See past winners" next to Apply, pointing at the winners on /pitch');
 }
 await checkComingCards();
+
+// "See past winners" lands on the winners, clicked in a real browser on the built site.
+async function checkWinnersLanding() {
+  const dist = path.join(root, "dist", "community");
+  const serve = (route) => {
+    const url = new URL(route.request().url());
+    if (url.hostname !== "site.invalid") return route.abort();
+    if (url.pathname.startsWith("/api/")) return route.fulfill({ json: { ok: false, items: [] } });
+    const file = [url.pathname, `${url.pathname}.html`, path.join(url.pathname, "index.html")]
+      .map((p) => path.join(dist, decodeURIComponent(p))).find((p) => fs.existsSync(p) && fs.statSync(p).isFile());
+    return file ? route.fulfill({ path: file }) : route.fulfill({ status: 404, body: "" });
+  };
+  for (const r of await winnersLanding("https://site.invalid", serve)) {
+    check();
+    if (!r.ok) errors.push(`"See past winners" at ${r.width}px does not land on the winners: ${r.detail}`);
+  }
+}
+await checkWinnersLanding();
 
 // The top bar carries the same "west peek." wordmark next to the logo on every page (Scooter,
 // 28 Nov 2026: "matching the one in the hero (bold, near-black, olive period)").
