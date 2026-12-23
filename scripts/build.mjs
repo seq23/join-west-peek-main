@@ -122,8 +122,12 @@ if (target === "community") {
     const videoBlock = (ep) => ep.youtube
       ? `      <div class="wpc-card__player"><iframe src="https://www.youtube-nocookie.com/embed/${esc(ep.youtube)}" title="${esc(ep.guest)} on Good People Should Meet Good People" loading="lazy" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" allowfullscreen></iframe></div>`
       : `      <div class="wpc-card__soon" data-soon-for="${esc(ep.slug)}"${releaseAttr(ep)} data-soon-label>${esc(soonLabel(ep))}</div>`;
+    // A coming-soon description opens "Coming soon: " (his words); the opening is marked so
+    // community.js removes it once the feed has published the episode.
+    const synopsisHtml = (ep) => ep.youtube ? esc(ep.synopsis)
+      : esc(ep.synopsis).replace(/^Coming soon: /, `<span data-soon-for="${esc(ep.slug)}">Coming soon: </span>`);
     const synopsisBlock = (ep) => ep.synopsis
-      ? `<p>${esc(ep.synopsis)}</p>`
+      ? `<p>${synopsisHtml(ep)}</p>`
       : ep.youtube ? `<p class="wpc-placeholder-line">Synopsis to come; watch the episode above.</p>` : "";
     const numberLine = (ep) => `Episode ${ep.number}${ep.youtube ? "" : `<span data-soon-for="${esc(ep.slug)}"> &middot; <span${releaseAttr(ep)} data-soon-label>${esc(soonLabel(ep))}</span></span>`}`;
     const otherEpisodeCard = (ep) =>

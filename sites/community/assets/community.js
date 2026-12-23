@@ -324,6 +324,13 @@
     return episodesPromise;
   }
 
+  // The text under a card's name: the episode's one line, or, on a card still waiting for the feed, the
+  // description Scooter wrote for it (23 Dec 2026). Its "Coming soon: " opening goes once published.
+  function cardBlurb(ep) {
+    var text = ep.line || (ep.liveFromFeed && ep.synopsis) || '';
+    return ep.published ? text.replace(/^Coming soon: /, '') : text;
+  }
+
   // "Coming Monday, Nov 30" is written by the build while the date is ahead. Once it has passed and
   // there is still no video, the visitor sees "Coming soon": never a date in the past.
   function soonText(ep) {
@@ -601,10 +608,10 @@
         name.textContent = ep.guest;
         body.appendChild(num);
         body.appendChild(name);
-        if (ep.line) {
+        if (cardBlurb(ep)) {
           var line = document.createElement('p');
           line.className = 'wpc-card__line';
-          line.textContent = ep.line;
+          line.textContent = cardBlurb(ep);
           body.appendChild(line);
         }
         if (ep.published) {

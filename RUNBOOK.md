@@ -171,7 +171,8 @@ where is declared in `shared/forms-register.json` and enforced by rule FORM-10.
   Guard: `npm run validate:community-site`.
 - **Coming-soon podcast cards and past winners** (Scooter, 23 Dec 2026). A guest announced before the
   episode is out is a row in `episodes.json` with `youtube: null` and `liveFromFeed: true` (7 Nadia
-  Crevecoeur, 8 David Tarver). When the Spotify feed publishes an episode whose TITLE carries the guest's
+  Crevecoeur, 8 David Tarver). Its `synopsis` is his card description, word for word, shown on the
+  `/episodes` card and the guest's page; the "Coming soon: " opening drops by itself once published. When the Spotify feed publishes an episode whose TITLE carries the guest's
   name (or one of the row's `feedNames`), the card stops saying "Coming soon" and links to Spotify, with
   no deploy. A title with neither shows as its own feed item beside the card: add its `feedGuid` to the
   row. The Pitch tile's "See past winners" link goes to `/pitch#winners`, which lists every row of

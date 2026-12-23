@@ -131,6 +131,11 @@ for (const e of sorted.slice(0, 2)) {
   const photo = await get("/" + e.headshot);
   ok(`${e.guest}: coming-soon card with a photo that loads`, !e.youtube && e.liveFromFeed === true && photo.status === 200, photo.status);
 }
+for (const e of sorted.slice(0, 2)) {
+  const p = await get(`/episodes/${e.slug}/`);
+  const words = String(e.synopsis || "").replace(/^Coming soon: /, "");
+  ok(`${e.guest}: the coming-soon page shows his description`, words.startsWith(e.guest) && text(p.text).includes(words), p.status);
+}
 ok("every released episode has its one line", sorted.filter((e) => e.youtube).every((e) => typeof e.line === "string" && e.line.length >= 20));
 
 ok("Ila's video TO_ReslR9hc, Meka's mAlul3Tfal4", sorted[3]?.youtube === "TO_ReslR9hc" && sorted[4]?.youtube === "mAlul3Tfal4");

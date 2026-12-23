@@ -479,6 +479,7 @@ async function checkComingCards() {
   const eps = JSON.parse(fs.readFileSync(path.join(root, "sites", "community", "assets", "data", "episodes.json"), "utf8"));
   const load = (items) => new Function("fetch", js.slice(from, to) + "\nreturn loadEpisodes();")(async (url) => ({ ok: true, json: async () => (url.includes("feed") ? { items } : structuredClone(eps)) }));
   const item = (title) => ({ guid: `g-${title}`, title, link: `https://podcasters.spotify.com/${encodeURIComponent(title)}` });
+  const cardBlurb = new Function(js.slice(from, to) + "\nreturn cardBlurb;")();
   const empty = await load([]);
   for (const [n, guest, slug] of [[7, "Nadia Crevecoeur", "nadia-crevecoeur"], [8, "David Tarver", "david-tarver"]]) {
     check();
@@ -488,12 +489,21 @@ async function checkComingCards() {
     const page = path.join(root, "dist", "community", "episodes", slug, "index.html");
     const html = fs.existsSync(page) ? fs.readFileSync(page, "utf8") : "";
     if (!/Coming soon/.test(html) || /to come/i.test(html)) errors.push(`dist/episodes/${slug}/ must say "Coming soon" and carry no "to come" filler`);
+    check();
+    const opening = `Coming soon: ${guest}`, words = String(rec?.synopsis || "");
+    const marked = `<p><span data-soon-for="${slug}">Coming soon: </span>${words.replace(/^Coming soon: /, "")}</p>`;
+    if (!words.startsWith(opening) || !html.includes(marked)) errors.push(`episode ${n}: his description must show on dist/episodes/${slug}/, with its "Coming soon:" opening marked for removal`);
+    check();
+    if (cardBlurb(rec || {}) !== words) errors.push(`episode ${n}: the coming-soon card must show his description`);
   }
   const live = await load([item("Meet David Tarver: a new episode"), item("Inside Nou Ni"), item("Kimberly Gant again")]);
   for (const n of [7, 8]) {
     check();
     const rec = live.records.find((e) => e.number === n);
     if (!rec.published || !rec.listen) errors.push(`episode ${n}: once the feed publishes it, the card must link to Spotify instead of "Coming soon"`);
+    check();
+    const after = cardBlurb(rec);
+    if (!after.startsWith(rec.guest) || /coming soon/i.test(after)) errors.push(`episode ${n}: a published card must drop the "Coming soon:" opening and keep the description`);
   }
   check();
   if (live.feedOnly.length) errors.push(`a published card's feed item also shows a second time: ${live.feedOnly.map((i) => i.title).join(", ")}`);
