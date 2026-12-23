@@ -22,6 +22,7 @@ import { accessToken, connectionRow, disconnect, docusignHost, markConnection, w
 import { daysSince, isoDay, num, toTime } from './core.mjs';
 import { CASH_RULES, catalogFromGrid, webInquiryRows } from './deal.mjs';
 import { SERVICE_BY_ID } from '../services.mjs';
+import { serializeCell } from './sheetCell.mjs';
 import { sendViaCloudflare, sendViaResend } from '../../api/lead.js';
 
 export const FUNNEL_STAGES = [
@@ -703,7 +704,7 @@ async function writeRow(env, db, { kind, rowId, changes, base, label, session },
       const col = parsed.idx[key];
       if (col === undefined) { if (key === 'status' || key === 'stage') return fail(`no_${key}_column`); continue; }
       if (sameCell(key, live[key], value)) continue;
-      data.push({ range: `${q(origin.tab)}!${colLetter(col)}${live._row}`, values: [[value]] });
+      data.push({ range: `${q(origin.tab)}!${colLetter(col)}${live._row}`, values: [[serializeCell(value)]] });
       written[key] = value;
     }
     if (!data.length) return fail(Object.keys(changes).some((k) => parsed.idx[k] !== undefined) ? 'nothing_to_change' : 'no_columns');
@@ -817,7 +818,7 @@ export async function addDealFromInquiry(env, { journey, session, carry = {}, re
     }
     for (const [k, v] of Object.entries(values)) if (parsed.idx[k] !== undefined) line[parsed.idx[k]] = v;
     const range = `${q(layout.tab)}!A${parsed.headerRow + 1}`;
-    await gfetch(env, `${SHEETS}/${layout.id}/values/${encodeURIComponent(range)}:append?valueInputOption=USER_ENTERED&insertDataOption=INSERT_ROWS`, { method: 'POST', body: JSON.stringify({ values: [line] }) });
+    await gfetch(env, `${SHEETS}/${layout.id}/values/${encodeURIComponent(range)}:append?valueInputOption=USER_ENTERED&insertDataOption=INSERT_ROWS`, { method: 'POST', body: JSON.stringify({ values: [line.map(serializeCell)] }) });
     const after = parseGrid('deals', await readTab(env, layout.id, layout.tab)).rows.find((r) => orgKey(r.org) === journey.key);
     if (!after) return fail('not_confirmed');
     if (resync) await syncAll(env, now).catch(() => null);
