@@ -50,7 +50,18 @@ where is declared in `shared/forms-register.json` and enforced by rule FORM-10.
     Over → 429 `rate_limited`, nothing sent. IPs are stored only as a short SHA-256 hash, keys expire
     after 2 days. **A count that cannot be read** (KV down, no mailer) → an unchecked lead is refused
     503 `try_again` with a retry message; a checked lead is still delivered and `count_unreadable` alarms;
-  - the reply-to is ONE validated address (no lists, display names or line breaks) → else 400 `invalid_email`.
+  - the reply-to is ONE validated address (no lists, display names or line breaks) → else 400 `invalid_email`;
+  - **the spam read** (23 Dec 2026; bulk "I wanted to know your price" entries were passing the unchecked
+    lane under the caps): after the caps and before any email or sheet write, the mailer's `POST /screen`
+    has Workers AI (`@cf/meta/llama-3.3-70b-instruct-fp8-fast`: Cloudflare does not train on or keep
+    customer content) read the typed fields for meaning. Clear spam (verdict `spam`, confidence 0.9+) is
+    **held** in KV `ALARMS` (`held:<time>:<id>`, no expiry, never deleted, never emailed, never in the
+    sheet) and the sender gets 202 `sheet:"skipped"` (202, so the hourly watch does not count it lost).
+    Everything else is delivered, and so is every failure: no AI binding, an old mailer without
+    `/screen`, a timeout, a model error, an unreadable answer, a hold that cannot be written. A signed
+    probe is never read. No word list, no language filter. Read the held list with
+    `node scripts/ops/held_list.mjs [--since YYYY-MM-DD]`; a real person wrongly held is answered by hand
+    from their address. The model call sits on the mailer, so `npm run mailer:deploy` ships it.
   The hidden `website` honeypot stays. Every form carries `data-bot-check="turnstile"`; `forms.js`
   renders the widget with `execution: "execute"` and mints a token only on submit (a token minted at
   page load is never verified, which is what Cloudflare's "siteverify isn't being called" alert

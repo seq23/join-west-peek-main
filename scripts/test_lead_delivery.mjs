@@ -1232,6 +1232,10 @@ try {
     const kvPutsBefore = Date.now();
     const rsl = await submit(slow, { host: 'westpeek.ventures', token: null, body: SPAM });
     check('spam read fails open: the mailer never answers: delivered after the wait', rsl.status === 200 && mailCount(slow) === 1 && Date.now() - kvPutsBefore < 15000, JSON.stringify(rsl));
+    const junk = world({ ai: aiOf() }); const junkFetch = junk.pagesEnv.FORMS_MAILER.fetch;
+    junk.pagesEnv.FORMS_MAILER.fetch = (u, init) => (new URL(u).pathname === '/screen' ? Promise.resolve(Response.json({ ok: true })) : junkFetch(u, init));
+    const rj = await submit(junk, { host: 'westpeek.ventures', token: null, body: SPAM });
+    check('spam read fails open: a mailer answer that is not a clear hold (no action) delivers', rj.status === 200 && mailCount(junk) === 1, JSON.stringify(rj));
     const noHold = memKV(); const realPut = noHold.put;
     noHold.put = async (k, v, o) => { if (k.startsWith('held:')) throw new Error('KV PUT failed: 429 Too Many Requests'); return realPut(k, v, o); };
     const nh = world({ ai: aiOf(), kv: noHold });
