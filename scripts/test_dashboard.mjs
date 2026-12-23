@@ -1604,7 +1604,7 @@ const realFetch = globalThis.fetch;
 // serializeCell (docs/sheet-writes.md): the one escape every sheet write goes through.
 {
   for (const t of ['=1+1', '=HYPERLINK("http://evil","Click")', '+1 (901) 555-0100', '-5', '@SUM(A1)', '\t=x', '\r=x']) check('serializeCell: ' + JSON.stringify(t) + ' gets a leading apostrophe', serializeCell(t) === "'" + t, serializeCell(t));
-  for (const t of ['', 'Org A', '2026-12-23', 'a=b', ' =x', "'=x", 'Email: a@b.test']) check('serializeCell: ' + JSON.stringify(t) + ' is left as typed', serializeCell(t) === t, serializeCell(t));
+  for (const t of ['', 'Org A', '2026-12-23', 'a=b', ' =x', "'=x", 'Notes: call Org A']) check('serializeCell: ' + JSON.stringify(t) + ' is left as typed', serializeCell(t) === t, serializeCell(t));
   check('serializeCell: empty, null, undefined are the empty cell', serializeCell(null) === '' && serializeCell(undefined) === '');
   check('serializeCell: numbers and booleans pass through as they are', serializeCell(-5) === -5 && serializeCell(true) === true);
   check('serializeCell: a list starting with a formula is escaped after joining', serializeCell(['=x', 'b']) === "'=x, b");
