@@ -557,3 +557,8 @@ html { overflow-x: hidden; }
 .wpc-form__closed p { margin: 0 0 .8rem; line-height: 1.55; }
 .wpc-form-page[data-form-state="not_found"] p, .wpc-form-page[data-form-state="unavailable"] p { line-height: 1.6; max-width: 56ch; }
 .wpc-form button[disabled] { opacity: .55; cursor: not-allowed; }
+
+/* "See past winners" beside Apply (Scooter, 23 Dec 2026): a text link with a thumb-sized tap area; it
+   wraps under the button on a narrow phone. The anchor on /pitch clears the sticky top bar. */
+.wpc-body a.wpc-tile__past { display: inline-block; margin-left: 1rem; padding: .75rem 0; font-weight: 700; text-decoration: underline; }
+#winners { scroll-margin-top: 90px; }

@@ -169,6 +169,13 @@ where is declared in `shared/forms-register.json` and enforced by rule FORM-10.
   wordmark card, `assets/img/og-west-peek-wordmark.png` (1200x630; the old dark card is deleted). Every page's
   top bar carries the same "west peek." wordmark next to the logo (`.wpc-nav__mark`). `/podcast` and `/history` 301 to `/episodes` and `/about` (`sites/community/_redirects`).
   Guard: `npm run validate:community-site`.
+- **Coming-soon podcast cards and past winners** (Scooter, 23 Dec 2026). A guest announced before the
+  episode is out is a row in `episodes.json` with `youtube: null` and `liveFromFeed: true` (7 Nadia
+  Crevecoeur, 8 David Tarver). When the Spotify feed publishes an episode whose TITLE carries the guest's
+  name (or one of the row's `feedNames`), the card stops saying "Coming soon" and links to Spotify, with
+  no deploy. A title with neither shows as its own feed item beside the card: add its `feedGuid` to the
+  row. The Pitch tile's "See past winners" link goes to `/pitch#winners`, which lists every row of
+  `winners.json`. First-run: `npm run first-run -- --url <preview>`.
 - **The hero is live** (Scooter, 27 Nov 2026, corrected screenshot): the wordmark stays
   fixed and ONE line under it types, backspaces and rotates through the four phrases in the line's
   `data-phrases` (`heroTyping`), in his order. The first phrase is the line's real text (`#hero-line`):
