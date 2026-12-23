@@ -13,6 +13,8 @@ import { signProbe } from '../functions/_lib/lead-delivery.mjs';
 import worker from '../workers/forms-mailer/src/index.js';
 import { contactEmailHash } from '../functions/_lib/lead-watch.mjs';
 import { readFileSync, readdirSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { removeHeldByEmail, HELD_TTL_SECONDS } from '../functions/_lib/lead-screen.mjs';
 import { fakeD1 } from './lib/fake_d1.mjs';
 import { GIVE_TAKE_OPEN as GT_OPEN } from '../functions/_lib/give-take.mjs';
 import { MIGRATIONS as GT_MIGRATIONS, resetCodeSchemaMemo, resetCodePurgeMemo, issueCode, purgeCodes } from '../functions/_lib/email-code.mjs';
@@ -63,7 +65,7 @@ let nextIp = 1;
 const SITES = ['joinwestpeek.com', 'westpeek.ventures', 'westpeekproductions.com'];
 
 /** A world: Cloudflare email up or down, Resend up or down, one shared KV and one clock. */
-function world({ cloudflare = 'up', resend = 'up', kv = memKV(), unverified = [], pages = {}, siteverify = 'up', sheetDoor = 'up', mailer = 'current' } = {}) {
+function world({ cloudflare = 'up', resend = 'up', kv = memKV(), unverified = [], pages = {}, siteverify = 'up', sheetDoor = 'up', mailer = 'current', ai = null } = {}) {
   const sent = { cloudflare: [], resend: [] };
   const verify = [];
   const sheet = [];
@@ -76,6 +78,8 @@ function world({ cloudflare = 'up', resend = 'up', kv = memKV(), unverified = []
     RESEND_API_KEY: 're_test',
     EMAIL_FROM: 'West Peek <hello@joinwestpeek.com>',
     ALARMS: kv,
+    SCREEN_TIMEOUT_MS: '150',
+    ...(ai ? { AI: ai } : {}),
     EMAIL: {
       send: async (msg) => {
         if (cloudflare !== 'up') throw new Error('internal error sending email');
@@ -1155,6 +1159,133 @@ try {
     const p = world();
     await submit(p, { host: 'westpeekproductions.com', body: { email: 'client@example.test', name: 'A Client', lead_type: 'productions_inquiry', message: 'hi' } });
     check('watch ledger: productions is not watched (no entry)', ledgerOf(p).length === 0, JSON.stringify(ledgerOf(p)));
+  }
+
+  // ======================================================================================
+  // The spam read (23 Dec 2026): functions/_lib/lead-screen.mjs behind the mailer's /screen. The
+  // model is a stub that answers by a marker in the entry; what a real model says about the real
+  // spam is the replay table in the PR. Everything here is about what the CODE does with an answer.
+  // ======================================================================================
+  {
+    const SPAM = { email: 'thomas@bot.example.test', name: 'Thomasarors', company: 'google', city: 'Warsaw', message: 'I wanted to know your price', lead_type: 'founder_apply' };
+    const REAL = { email: 'founder@example.test', name: 'A Founder', company: 'Harbor Labs', city: 'Memphis', message: 'We are a seed-stage company and would like to pitch.', lead_type: 'founder_apply' };
+    const verdictFor = (args) => (args.messages[1].content.includes('your price')
+      ? { response: { verdict: 'spam', confidence: 0.97, reason: 'template' } }
+      : { response: { verdict: 'real', confidence: 0.95, reason: 'a founder' } });
+    const aiOf = (answer = verdictFor) => { const calls = []; return { calls, run: async (model, args) => { calls.push({ model, args }); return typeof answer === 'function' ? answer(args) : answer; } }; };
+    const heldIn = (w) => [...w.kv.map.keys()].filter((k) => k.startsWith('held:'));
+    const mailCount = (w) => allLeads(w).length;
+    const reportsOf = (w) => { const seen = []; const real = w.pagesEnv.FORMS_MAILER.fetch; w.pagesEnv.FORMS_MAILER.fetch = (u, init) => { if (new URL(u).pathname === '/report') seen.push(1); return real(u, init); }; return seen; };
+
+    // 1. Spam with no bot-check result (the lane the real spam used) is held: not emailed, not in the sheet, kept.
+    const a = world({ ai: aiOf() }); const aReports = reportsOf(a);
+    const ra = await submit(a, { host: 'westpeek.ventures', token: null, body: SPAM });
+    const heldA = heldIn(a);
+    check('spam read: unchecked spam is answered 202 ok, like a dropped replay', ra.status === 202 && ra.body.ok === true, JSON.stringify(ra));
+    check('spam read: unchecked spam sends no email on either channel', mailCount(a) === 0 && a.sent.cloudflare.length === 0 && a.sent.resend.length === 0);
+    check('spam read: unchecked spam writes no sheet row', a.sheet.length === 0, JSON.stringify(a.sheet));
+    check('spam read: unchecked spam is not reported as an accepted lead (the hourly watch would call it lost)', aReports.length === 0);
+    const rowA = heldA.length === 1 ? JSON.parse(a.kv.map.get(heldA[0])) : {};
+    check('spam read: it is kept on the held list with its fields, host and lane', rowA.fields && rowA.fields.message === 'I wanted to know your price' && rowA.host === 'westpeek.ventures' && rowA.lane === 'unchecked', JSON.stringify(rowA));
+    check('spam read: the held row expires in 365 days', heldA.length === 1 && HELD_TTL_SECONDS === 31536000 && a.kv.opts.get(heldA[0]) && a.kv.opts.get(heldA[0]).expirationTtl === 365 * 24 * 60 * 60, JSON.stringify(a.kv.opts.get(heldA[0])));
+    const msgA = a.workerEnv.AI.calls[0] ? a.workerEnv.AI.calls[0].args.messages[1].content : '';
+    check('spam read: the model sees the typed fields, not the bot-check token', msgA.includes('Thomasarors') && !/cf-turnstile|bot_token|0x4AAAA/.test(msgA) && !msgA.includes('pass'), msgA.slice(0, 200));
+
+    // 2. Spam that passed Turnstile is held as well.
+    const b = world({ ai: aiOf() });
+    const rb = await submit(b, { host: 'joinwestpeek.com', token: 'pass', body: SPAM });
+    check('spam read: spam that passed Turnstile is held too', rb.status === 202 && mailCount(b) === 0 && heldIn(b).length === 1 && JSON.parse(b.kv.map.get(heldIn(b)[0])).lane === 'checked', JSON.stringify(rb));
+
+    // 3. A real person is delivered, on both lanes, with the model asked once.
+    const c = world({ ai: aiOf() });
+    const rc = await submit(c, { host: 'westpeek.ventures', token: null, body: REAL });
+    const rc2 = await submit(c, { host: 'westpeek.ventures', token: 'pass', body: REAL });
+    check('spam read: a real person with no bot-check result is delivered', rc.status === 200 && rc.body.ok === true && rc.body.lane === 'unchecked' && mailCount(c) === 2, JSON.stringify(rc));
+    check('spam read: a real person who passed Turnstile is delivered and reaches the sheet', rc2.status === 200 && rc2.body.lane === 'checked' && c.sheet.length === 2 && heldIn(c).length === 0, JSON.stringify(rc2));
+
+    // 4. Every failure of the screen delivers.
+    const failures = {
+      'the model throws': aiOf(() => { throw new Error('AiError: 3040: capacity temporarily exceeded'); }),
+      'the model never answers': aiOf(() => new Promise(() => {})),
+      'the model answers prose': aiOf({ response: 'I think this is spam.' }),
+      'the model answers an unknown verdict': aiOf({ response: { verdict: 'maybe', confidence: 1, reason: '' } }),
+      'the model is unsure': aiOf({ response: { verdict: 'unsure', confidence: 0.99, reason: 'odd' } }),
+      'the model says spam below the bar': aiOf({ response: { verdict: 'spam', confidence: 0.6, reason: 'maybe' } }),
+      'the model answers nothing': aiOf(() => null)
+    };
+    for (const [what, ai] of Object.entries(failures)) {
+      const w = world({ ai });
+      const r = await submit(w, { host: 'westpeek.ventures', token: null, body: SPAM });
+      check(`spam read fails open: ${what}: the entry is delivered`, r.status === 200 && mailCount(w) === 1 && w.sheet.length === 1 && heldIn(w).length === 0, JSON.stringify(r));
+    }
+    const noAi = world();
+    const rn = await submit(noAi, { host: 'westpeek.ventures', token: null, body: SPAM });
+    check('spam read fails open: no AI binding on the mailer: delivered', rn.status === 200 && mailCount(noAi) === 1, JSON.stringify(rn));
+    const oldMailer = world({ ai: aiOf() }); const oldFetch = oldMailer.pagesEnv.FORMS_MAILER.fetch;
+    oldMailer.pagesEnv.FORMS_MAILER.fetch = (u, init) => (new URL(u).pathname === '/screen' ? Promise.resolve(Response.json({ ok: false, error: 'not found' }, { status: 404 })) : oldFetch(u, init));
+    const ro = await submit(oldMailer, { host: 'westpeek.ventures', token: null, body: SPAM });
+    check('spam read fails open: a mailer with no /screen route (not yet deployed): delivered', ro.status === 200 && mailCount(oldMailer) === 1, JSON.stringify(ro));
+    const crashed = world({ ai: aiOf() }); const crashFetch = crashed.pagesEnv.FORMS_MAILER.fetch;
+    crashed.pagesEnv.FORMS_MAILER.fetch = (u, init) => { if (new URL(u).pathname === '/screen') throw new Error('service binding down'); return crashFetch(u, init); };
+    const rcr = await submit(crashed, { host: 'westpeek.ventures', token: null, body: SPAM });
+    check('spam read fails open: the mailer call itself fails: delivered', rcr.status === 200 && mailCount(crashed) === 1, JSON.stringify(rcr));
+    const slow = world({ ai: aiOf() }); const slowFetch = slow.pagesEnv.FORMS_MAILER.fetch;
+    slow.pagesEnv.FORMS_MAILER.fetch = (u, init) => (new URL(u).pathname === '/screen' ? new Promise(() => {}) : slowFetch(u, init));
+    const kvPutsBefore = Date.now();
+    const rsl = await submit(slow, { host: 'westpeek.ventures', token: null, body: SPAM });
+    check('spam read fails open: the mailer never answers: delivered after the wait', rsl.status === 200 && mailCount(slow) === 1 && Date.now() - kvPutsBefore < 15000, JSON.stringify(rsl));
+    const junk = world({ ai: aiOf() }); const junkFetch = junk.pagesEnv.FORMS_MAILER.fetch;
+    junk.pagesEnv.FORMS_MAILER.fetch = (u, init) => (new URL(u).pathname === '/screen' ? Promise.resolve(Response.json({ ok: true })) : junkFetch(u, init));
+    const rj = await submit(junk, { host: 'westpeek.ventures', token: null, body: SPAM });
+    check('spam read fails open: a mailer answer that is not a clear hold (no action) delivers', rj.status === 200 && mailCount(junk) === 1, JSON.stringify(rj));
+    const noHold = memKV(); const realPut = noHold.put;
+    noHold.put = async (k, v, o) => { if (k.startsWith('held:')) throw new Error('KV PUT failed: 429 Too Many Requests'); return realPut(k, v, o); };
+    const nh = world({ ai: aiOf(), kv: noHold });
+    const rnh = await submit(nh, { host: 'westpeek.ventures', token: null, body: SPAM });
+    check('spam read fails open: a hold that cannot be written is delivered, never dropped', rnh.status === 200 && mailCount(nh) === 1 && heldIn(nh).length === 0, JSON.stringify(rnh));
+
+    // 5. A model that answers spam as a JSON string (the other shape Workers AI uses) still holds.
+    const s = world({ ai: aiOf({ response: '{"verdict":"spam","confidence":0.95,"reason":"template"}' }) });
+    const rs = await submit(s, { host: 'westpeek.ventures', token: null, body: SPAM });
+    check('spam read: a verdict returned as a JSON string is read and held', rs.status === 202 && heldIn(s).length === 1 && mailCount(s) === 0, JSON.stringify(rs));
+
+    // 6. A signed probe is never read; a flood cannot run up model calls past the daily caps.
+    const pr = world({ ai: aiOf() });
+    const rp = await submit(pr, { host: 'westpeek.ventures', headers: { 'x-wp-forms-probe': await signProbe('probe-secret', 'westpeek.ventures') }, body: { email: 'os@joinwestpeek.com', lead_type: 'probe', message: 'I wanted to know your price' } });
+    check('spam read: a signed probe is delivered and never read by the model', rp.status === 200 && pr.workerEnv.AI.calls.length === 0, JSON.stringify(rp));
+    const fl = world({ ai: aiOf() }); const flStatus = [];
+    for (let i = 0; i < 5; i += 1) flStatus.push((await submit(fl, { host: 'westpeek.ventures', token: null, ip: '198.51.100.99', body: SPAM })).status);
+    check('spam read: held spam still counts toward the daily caps, so the model is not called past them', flStatus.join() === '202,202,202,429,429' && fl.workerEnv.AI.calls.length === 3, `${flStatus} ${fl.workerEnv.AI.calls.length}`);
+
+    // 7. "Delete my info": a person who asks to be removed has their held rows found and deleted.
+    const dk = memKV();
+    const seed = { 'held:2026-12-23T01:00:00.000Z:aa000001': { fields: { email: 'thomas@bot.example.test', name: 'T' } },
+      'held:2026-12-23T02:00:00.000Z:aa000002': { fields: { email: ' THOMAS@Bot.Example.test ' } },
+      'held:2026-12-23T03:00:00.000Z:aa000003': { fields: { email: 'x@y.test', message: 'write me at thomas@bot.example.test please' } },
+      'held:2026-12-23T04:00:00.000Z:aa000004': { fields: { email: 'othomas@bot.example.test' } },
+      'held:2026-12-23T05:00:00.000Z:aa000005': { fields: { email: 'thomas@bot.example.test.au' } },
+      'held:2026-12-23T06:00:00.000Z:aa000006': { fields: { email: 'someone@else.test' } } };
+    for (const [k, v] of Object.entries(seed)) await dk.put(k, JSON.stringify(v));
+    await dk.put('held:2026-12-23T07:00:00.000Z:aa000007', 'not json at all');
+    await dk.put('watch:lead:keep-me', JSON.stringify({ fields: { email: 'thomas@bot.example.test' } }));
+    const storeOf = (kv) => ({ list: async (p) => [...kv.map.keys()].filter((k) => k.startsWith(p)).sort(), get: async (k) => kv.map.get(k), delete: async (k) => { kv.map.delete(k); } });
+    const look = await removeHeldByEmail(storeOf(dk), 'thomas@bot.example.test', { dryRun: true });
+    check('delete my info: a look finds the address in an email field (any case, padded) and inside a message, and deletes nothing', look.matched.length === 3 && look.removed.length === 0 && dk.map.size === 8, JSON.stringify(look));
+    const del = await removeHeldByEmail(storeOf(dk), 'Thomas@Bot.Example.test');
+    const left = [...dk.map.keys()];
+    check('delete my info: the three rows with that address are removed', del.removed.length === 3 && !left.includes('held:2026-12-23T01:00:00.000Z:aa000001') && !left.includes('held:2026-12-23T02:00:00.000Z:aa000002') && !left.includes('held:2026-12-23T03:00:00.000Z:aa000003'), JSON.stringify(del));
+    check('delete my info: a different address that only contains it (othomas@, .au) and other people stay', left.includes('held:2026-12-23T04:00:00.000Z:aa000004') && left.includes('held:2026-12-23T05:00:00.000Z:aa000005') && left.includes('held:2026-12-23T06:00:00.000Z:aa000006'), left.join());
+    check('delete my info: only held: rows are touched, and an unreadable row is counted and kept, never skipped quietly', left.includes('watch:lead:keep-me') && left.includes('held:2026-12-23T07:00:00.000Z:aa000007') && del.unreadable === 1 && del.scanned === 7, JSON.stringify(del));
+    const failList = await removeHeldByEmail({ list: async () => { throw new Error('KV list 500'); }, get: async () => null, delete: async () => {} }, 'thomas@bot.example.test').then(() => 'ok', (e) => `threw ${e.message}`);
+    check('delete my info: a failed list throws, so "nothing found" is never reported on a failed read', failList === 'threw KV list 500', failList);
+    const failDel = await removeHeldByEmail({ list: async () => ['held:1'], get: async () => JSON.stringify({ fields: { email: 'thomas@bot.example.test' } }), delete: async () => { throw new Error('KV delete 500'); } }, 'thomas@bot.example.test').then(() => 'ok', (e) => `threw ${e.message}`);
+    check('delete my info: a delete that fails throws, never reports removed', failDel === 'threw KV delete 500', failDel);
+    const notEmail = await removeHeldByEmail(storeOf(dk), 'a').then(() => 'ok', (e) => 'threw');
+    const emptyEmail = await removeHeldByEmail(storeOf(dk), '').then(() => 'ok', (e) => 'threw');
+    check('delete my info: a part of an address, or none, deletes nothing (it cannot clear the list)', notEmail === 'threw' && emptyEmail === 'threw' && dk.map.size === 5,`${notEmail} ${emptyEmail} ${dk.map.size}`);
+    const cli = (...a) => spawnSync(process.execPath, ['scripts/ops/held_remove.mjs', ...a], { encoding: 'utf8', timeout: 20000 });
+    const cliNone = cli(); const cliMismatch = cli('--email', 'thomas@bot.example.test', '--confirm', 'other@bot.example.test');
+    check('delete my info: the script refuses no address, and a --confirm that is not the same address, before touching KV', cliNone.status === 1 && cliMismatch.status === 1 && /same as --email/.test(cliMismatch.stderr), `${cliNone.status} ${cliMismatch.status} ${cliMismatch.stderr}`);
   }
 } finally {
   console.error = quiet;
