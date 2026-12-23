@@ -1,0 +1,59 @@
+name: Forms e2e
+
+# The westpeek.ventures forms in four real browsers (iPhone Safari, Android Chrome, desktop Chrome,
+# Firefox) against the real /api/lead handler with the outside world stubbed
+# (scripts/e2e/server.mjs). Runs on every PR and main push that touches a form, its script, the
+# handler, the mailer or the matrix itself. Nothing is emailed or written anywhere real.
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'sites/ventures/**'
+      - 'shared/assets/js/forms.js'
+      - 'functions/api/lead.js'
+      - 'functions/_lib/**'
+      - 'workers/forms-mailer/**'
+      - 'scripts/e2e/**'
+      - 'scripts/build.mjs'
+      - 'package.json'
+      - 'package-lock.json'
+      - '.github/workflows/forms-e2e.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'sites/ventures/**'
+      - 'shared/assets/js/forms.js'
+      - 'functions/api/lead.js'
+      - 'functions/_lib/**'
+      - 'workers/forms-mailer/**'
+      - 'scripts/e2e/**'
+      - '.github/workflows/forms-e2e.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  forms-matrix:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install dependencies
+        run: npm ci --no-audit --no-fund --ignore-scripts
+      - name: Install the four browsers
+        run: npx playwright install --with-deps chromium firefox webkit
+      - name: Forms matrix (3 forms + double tap, autofill, blocked widget, slow, offline, long-open, no-JS, sheet down, email down)
+        run: npm run -s e2e:forms
+      - name: Matrix table
+        if: always()
+        run: node scripts/e2e/table.mjs >> "$GITHUB_STEP_SUMMARY"
+      - name: Screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: forms-e2e
+          path: test-results/e2e
+          retention-days: 14

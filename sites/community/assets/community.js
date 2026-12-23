@@ -4,6 +4,40 @@
  * get the same interaction as a mouse click.
  */
 (function () {
+  // ---------------------------------------------------------------- One open at a time on a phone
+  // Scooter, 1 Dec 2026: "On mobile, opening one menu or section has to close the one that's open."
+  // On a phone-sized screen (760px and down) or any screen with no hover (a tablet), the top menu,
+  // the homepage tiles and the /about history rows are one group: opening one closes whichever
+  // other is open. The section being opened is held still on screen while the one above it folds
+  // away, so the page never jumps under a finger. A desktop with a mouse keeps several open.
+  var phoneQuery = window.matchMedia ? window.matchMedia('(max-width: 760px), (hover: none)') : null;
+  var openGroup = [];
+  function oneAtATime() { return !!(phoneQuery && phoneQuery.matches); }
+  function joinGroup(isOpen, close) {
+    var member = { isOpen: isOpen, close: close };
+    openGroup.push(member);
+    return function opening(anchor) {
+      if (!oneAtATime()) return;
+      var start = anchor ? docTop(anchor) : null;
+      openGroup.forEach(function (m) { if (m !== member && m.isOpen()) m.close(); });
+      if (start === null) return;
+      // The section above folds over ~0.4s (a CSS transition), so follow the opened one frame by
+      // frame for that long and scroll by exactly what it moved. Layout position (offsetTop), not the
+      // on-screen box, so the opening "pop" (a transform) never makes the page shake.
+      var until = Date.now() + 650;
+      (function follow() {
+        var moved = docTop(anchor) - start;
+        if (Math.abs(moved) > 0.5) { window.scrollBy(0, moved); start += moved; }
+        if (Date.now() < until) window.requestAnimationFrame(follow);
+      })();
+    };
+  }
+  function docTop(el) {
+    var y = 0;
+    for (var n = el; n; n = n.offsetParent) y += n.offsetTop;
+    return y;
+  }
+
   var nav = document.querySelector('.wpc-nav');
   if (nav) {
     var toggle = nav.querySelector('.wpc-nav__toggle');
@@ -12,8 +46,11 @@
       if (open) nav.setAttribute('data-open', ''); else nav.removeAttribute('data-open');
       toggle.setAttribute('aria-expanded', open ? 'true' : 'false');
     }
+    var navOpening = joinGroup(function () { return nav.hasAttribute('data-open'); }, function () { setOpen(false); });
     if (toggle) toggle.addEventListener('click', function () {
-      setOpen(!nav.hasAttribute('data-open'));
+      var open = !nav.hasAttribute('data-open');
+      if (open) navOpening(null);
+      setOpen(open);
     });
     nav.addEventListener('click', function (e) {
       if (e.target.closest && e.target.closest('a')) setOpen(false);
@@ -181,6 +218,12 @@
         if (open) tile.setAttribute('data-open', ''); else tile.removeAttribute('data-open');
       }
       function isOpen() { return btn.getAttribute('aria-expanded') === 'true'; }
+      var opening = joinGroup(isOpen, function () {
+        clearTimeout(openTimer);
+        clearTimeout(closeTimer);
+        pinned = false;
+        set(false);
+      });
       set(false);
       tile.setAttribute('data-js', '');
       tile.addEventListener('pointerenter', function (e) {
@@ -202,17 +245,37 @@
         clearTimeout(closeTimer);
         if (isOpen() && !pinned && tile.matches(':hover')) { pinned = true; return; } // hover opened it; the click keeps it
         pinned = !isOpen();
+        if (pinned) opening(btn);
         set(pinned);
       });
       tile.addEventListener('focusin', function () { clearTimeout(closeTimer); });
     });
-    // A link to a tile (/#give-and-take) opens it.
-    var hash = (window.location.hash || '').slice(1);
-    var target = hash && document.getElementById(hash);
-    if (target && target.classList.contains('wpc-tile')) {
+    // A link to a tile (/#give-and-take, or the FAQ's "Read our history" to /#about) opens it, on
+    // arrival, on hashchange, and even on a repeat tap when the address bar already ends in #about.
+    function openTileById(id) {
+      var target = id && document.getElementById(id);
+      if (!target || !target.classList.contains('wpc-tile')) return false;
       var b = target.querySelector('.wpc-tile__btn');
-      if (b) b.click();
+      if (b && b.getAttribute('aria-expanded') !== 'true') b.click();
+      target.scrollIntoView({ block: 'start' });
+      return true;
     }
+    function openFromHash() {
+      openTileById((window.location.hash || '').slice(1));
+    }
+    openFromHash();
+    window.addEventListener('hashchange', openFromHash);
+    document.addEventListener('click', function (e) {
+      var a = e.target && e.target.closest ? e.target.closest('a[href^="#"], a[href^="/#"]') : null;
+      if (!a) return;
+      var id = (a.getAttribute('href') || '').replace(/^\/?#/, '');
+      var target = id && document.getElementById(id);
+      if (!target || !target.classList.contains('wpc-tile')) return;
+      if (window.location.hash === '#' + id) {
+        e.preventDefault();
+        openTileById(id);
+      }
+    });
   }
   wireTiles();
 
@@ -358,8 +421,13 @@
       renderDetail.expand(detail, record);
       card.appendChild(detail);
 
+      var cardOpening = joinGroup(
+        function () { return card.getAttribute('aria-expanded') === 'true'; },
+        function () { card.setAttribute('aria-expanded', 'false'); }
+      );
       card.addEventListener('click', function () {
         var open = card.getAttribute('aria-expanded') === 'true';
+        if (!open) cardOpening(card);
         card.setAttribute('aria-expanded', open ? 'false' : 'true');
       });
 
@@ -478,7 +546,8 @@
   }
 
   var heroPhoto = document.getElementById('hero-photo');
-  if (heroPhoto) {
+  // A photo put in through the site words editor arrives already set (data-loaded); it wins.
+  if (heroPhoto && !heroPhoto.hasAttribute('data-loaded')) {
     fetch('assets/data/hero.json').then(function (r) { return r.json(); }).then(function (hero) {
       if (!hero || !hero.photo) return; // stays hidden - no empty placeholder ships
       heroPhoto.src = hero.photo;
@@ -549,6 +618,12 @@
         name.textContent = ep.guest;
         body.appendChild(num);
         body.appendChild(name);
+        if (ep.line) {
+          var line = document.createElement('p');
+          line.className = 'wpc-card__line';
+          line.textContent = ep.line;
+          body.appendChild(line);
+        }
         card.appendChild(body);
 
         episodeGrid.appendChild(card);
@@ -585,7 +660,7 @@
       var rows = data.feedOnly.map(function (it) {
         return { href: it.link, external: true, title: it.title, sub: 'New' + (it.date ? ' · ' + shortDate(it.date) : '') + ' · Listen on Spotify' };
       }).concat(data.records.map(function (ep) {
-        return { href: '/episodes/' + ep.slug + '/', title: 'Episode ' + ep.number + ': ' + ep.guest, sub: ep.youtube ? 'Out now' : soonText(ep), soon: !ep.youtube };
+        return { href: '/episodes/' + ep.slug + '/', title: 'Episode ' + ep.number + ': ' + ep.guest, sub: ep.youtube ? (ep.line || 'Watch the episode') : soonText(ep), soon: !ep.youtube };
       })).slice(0, 3);
       tileEpisodes.textContent = '';
       rows.forEach(function (row) {
@@ -655,21 +730,83 @@
     }).catch(function () { showNone(); });
   }
 
-  // ---------------------------------------------------------------- Give and Take email code
-  // "Email me a code" sends a 6-digit code to the address typed (/api/give-take/code); the form then
-  // needs that code to send (Scooter, 28 Nov 2026: "Verified email: yes, by a 6-digit email code").
+  // ---------------------------------------------------------------- Homepage sign-up (1 Dec 2026)
+  // "if someone picks student, ask for their college or university": the college box shows, and is
+  // required, only while Student is picked. Without JavaScript it stays visible and optional.
+  Array.prototype.forEach.call(document.querySelectorAll('select[data-student-toggle]'), function (select) {
+    var field = document.getElementById(select.getAttribute('data-student-toggle'));
+    var input = field && field.querySelector('input');
+    if (!field || !input) return;
+    function sync() {
+      var student = select.value === 'Student';
+      field.hidden = !student;
+      input.required = student;
+      if (!student) input.value = '';
+    }
+    select.addEventListener('change', sync);
+    sync();
+  });
+
+  // "The Join button should read 'Join the other X community members' with a live count that goes up
+  // every time someone joins. Use the real number." /api/member-count is Network OS's own count of the
+  // network list (60-second cache). Until it answers, or if it cannot, the button reads "Join West
+  // Peek": never a made-up number.
+  // On a BRANCH preview with no count (the preview not yet linked to Network OS), a marked
+  // "Preview only" line under the button says why it reads "Join West Peek", so the preview never
+  // looks like the ask was missed. The live site and the project's own alias never show it.
+  var countHost = window.location.hostname;
+  var countPreview = /^localhost$|^127\.0\.0\.1$/.test(countHost) || (/\.pages\.dev$/.test(countHost) && countHost.split('.').length >= 4);
+  function countPreviewNote(btn) {
+    if (!countPreview || btn.getAttribute('data-count-note')) return;
+    btn.setAttribute('data-count-note', 'shown');
+    var p = document.createElement('p');
+    p.className = 'small wpc-placeholder-line wpc-count-note';
+    if (btn.classList.contains('wpc-signup__join')) p.className += ' wpc-signup__wide';
+    p.textContent = 'Preview only: this button reads "Join the other X community members" with the real count from Network OS once this preview is linked to it. The live site never shows this note.';
+    btn.parentNode.insertBefore(p, btn.nextSibling);
+  }
+  Array.prototype.forEach.call(document.querySelectorAll('[data-member-count]'), function (btn) {
+    fetch('/api/member-count', { headers: { accept: 'application/json' } }).then(function (r) {
+      return r.ok ? r.json() : null;
+    }).then(function (d) {
+      var n = d && d.ok ? d.count : null;
+      if (typeof n !== 'number' || !isFinite(n) || n < 1 || Math.floor(n) !== n) { countPreviewNote(btn); return; }
+      btn.textContent = 'Join the other ' + n.toLocaleString('en-US') + ' community members';
+      btn.setAttribute('data-count', String(n));
+    }).catch(function () { countPreviewNote(btn); });
+  });
+
+  // ---------------------------------------------------------------- the 6-digit email code
+  // "Email me a code" sends a 6-digit code to the address typed (/api/email-code); the form then
+  // needs that code to send (Scooter, 28 Nov 2026: "Verified email: yes, by a 6-digit email code. Use
+  // it for Give and Take and the newsletter box"). Give and Take forms always ask for it; a form made
+  // in Network OS asks only while its newsletter box is ticked (the box starts unticked).
   var CODE_WORDS = {
     invalid_email: 'Type your email address above first, then press the button.',
     code_rate_limited: 'We have sent this address several codes in the last hour. Use the newest one, or try again later.',
     code_not_emailed: 'We could not email a code just now. Try again in a minute.',
-    give_take_closed: 'Give and Take is opening soon. Nothing was sent.',
-    give_take_unavailable: 'We could not send a code just now. Try again in a minute.'
+    give_take_closed: 'Give & Take is opening soon. Nothing was sent.',
+    code_unavailable: 'We could not send a code just now. Try again in a minute.',
+    bot_check_failed: 'We could not check this browser just now. Reload the page and press the button again.',
+    bot_check_unavailable: 'We could not send a code just now. Try again in a minute.',
+    bot_check_not_configured: 'We could not send a code just now. Email os@joinwestpeek.com and we will help.'
   };
-  Array.prototype.forEach.call(document.querySelectorAll('[data-gt-code-send]'), function (btn) {
-    var box = btn.closest('[data-gt-code]');
+  Array.prototype.forEach.call(document.querySelectorAll('[data-email-code-send]'), function (btn) {
+    var box = btn.closest('[data-email-code]');
     var form = btn.closest('form');
-    var say = box && box.querySelector('[data-gt-code-status]');
+    var say = box && box.querySelector('[data-email-code-status]');
     var input = box && box.querySelector('input[name="email_code"]');
+    var type = form && form.querySelector('input[name="lead_type"]');
+    var purpose = type && /^give_and_take_/.test(type.value) ? 'give_take' : 'form';
+    var news = form && form.querySelector('[data-newsletter-box]');
+    if (news && box) {
+      var sync = function () {
+        box.hidden = !news.checked;
+        if (input) { input.required = news.checked; if (!news.checked) input.value = ''; }
+      };
+      news.addEventListener('change', sync);
+      sync();
+    }
     btn.addEventListener('click', function () {
       var emailField = form && form.querySelector('input[name="email"]');
       var email = emailField ? emailField.value.trim() : '';
@@ -680,7 +817,10 @@
       }
       btn.disabled = true;
       if (say) say.textContent = 'Sending your code…';
-      fetch('/api/give-take/code', { method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json' }, body: JSON.stringify({ email: email }) })
+      // The same bot check as the form itself (forms.js gives this form's widget a fresh token).
+      var token = form && typeof form.westpeekBotToken === 'function' ? form.westpeekBotToken() : Promise.resolve('');
+      token
+        .then(function (t) { return fetch('/api/email-code', { method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json' }, body: JSON.stringify({ email: email, purpose: purpose, 'cf-turnstile-response': t || '' }) }); })
         .then(function (r) { return r.json().catch(function () { return null; }).then(function (b) { return { ok: r.ok, b: b }; }); })
         .then(function (res) {
           if (res.ok && res.b && res.b.ok) {
@@ -853,6 +993,15 @@
           dt.textContent = f.q;
           var dd = document.createElement('dd');
           dd.textContent = f.a;
+          // One link may follow the answer, his words for its label (Who runs West Peek?: "Read our history").
+          if (f.link && f.link.label && /^\/[^/]/.test(String(f.link.href || ''))) {
+            var a = document.createElement('a');
+            a.href = f.link.href;
+            a.textContent = f.link.label;
+            dd.appendChild(document.createTextNode(' '));
+            dd.appendChild(a);
+            dd.appendChild(document.createTextNode('.'));
+          }
           row.appendChild(dt);
           row.appendChild(dd);
           dl.appendChild(row);
@@ -923,10 +1072,15 @@
         btn.appendChild(chevron);
 
         var cue = null;
+        var opening = joinGroup(function () { return item.hasAttribute('data-open'); }, function () {
+          item.removeAttribute('data-open');
+          btn.setAttribute('aria-expanded', 'false');
+        });
         btn.addEventListener('click', function () {
           var open = item.hasAttribute('data-open');
           if (open) { item.removeAttribute('data-open'); btn.setAttribute('aria-expanded', 'false'); }
           else {
+            opening(btn);
             item.setAttribute('data-open', '');
             btn.setAttribute('aria-expanded', 'true');
             // The carousel was display:none until now; measure it once it is visible.

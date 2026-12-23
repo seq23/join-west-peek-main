@@ -3,16 +3,16 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>Give and Take | West Peek Community</title>
-  <meta name="description" content="Give and Take: ask the West Peek community for one thing you need, or offer to help with someone else’s ask.">
+  <title data-edit="give-and-take.title">Give &amp; Take | West Peek Community</title>
+  <meta data-edit="give-and-take.description" name="description" content="Give &amp; Take: ask the West Peek community for one thing you need, or offer to help with someone else’s ask.">
   <link rel="canonical" href="https://joinwestpeek.com/give-and-take"/>
-  <meta property="og:title" content="Give and Take | West Peek Community">
-  <meta property="og:description" content="Give and Take: ask the West Peek community for one thing you need, or offer to help with someone else’s ask.">
-  <meta property="og:image" content="https://joinwestpeek.com/assets/img/og-good-people.jpg">
+  <meta data-edit="give-and-take.title" property="og:title" content="Give &amp; Take | West Peek Community">
+  <meta data-edit="give-and-take.description" property="og:description" content="Give &amp; Take: ask the West Peek community for one thing you need, or offer to help with someone else’s ask.">
+  <meta property="og:image" content="https://joinwestpeek.com/assets/img/og-west-peek-wordmark.png">
   <meta property="og:url" content="https://joinwestpeek.com/give-and-take">
   <meta property="og:type" content="website">
   <meta name="twitter:card" content="summary_large_image">
-  <meta name="twitter:image" content="https://joinwestpeek.com/assets/img/og-good-people.jpg">
+  <meta name="twitter:image" content="https://joinwestpeek.com/assets/img/og-west-peek-wordmark.png">
   <link rel="stylesheet" href="/assets/community.css">
 </head>
 <body class="wpc-body">
@@ -25,20 +25,21 @@
       <a href="/update">Update</a>
       <a href="/pitch">Pitch</a>
       <a href="/workshops">Workshops</a>
-      <a href="/give-and-take" aria-current="page">Give and Take</a>    </div>
+      <a href="/give-and-take" aria-current="page">Give &amp; Take</a>    </div>
   </div>
 </nav>
 
 <div class="wpc-page-head">
-  <p class="wpc-breadcrumb"><a href="/">West Peek</a> / Give and Take</p>
-  <h1>Give and Take</h1>
-  <p class="wpc-tile__lede">Ask for what you need. Give what you can.</p>
-  <p>Tell us one thing you could use help with. We read every ask, post it anonymously, and introduce you to someone who can help, only if you both say yes.</p>
+  <p class="wpc-breadcrumb"><a data-edit="give-and-take.west-peek" href="/">West Peek</a> / Give &amp; Take</p>
+  <h1 data-edit="give-and-take.give-take">Give &amp; Take</h1>
+  <p data-edit="give-and-take.ask-for-what-you-need" class="wpc-tile__lede">Ask for what you need. Give what you can.</p>
+  <!-- His words, 1 Dec 2026, word for word, here and on the homepage tile. -->
+  <p data-edit="give-and-take.tell-us-one-thing-you">Tell us one thing you could use help with. Then read what others have asked for and tell us if you can help. Help can look like giving honest feedback, making the right introduction, or sharing your experience on a call. We post every ask anonymously, and we only make an introduction when you both say yes.</p>
   <!-- Closed for the first launch (Scooter, 28 Nov 2026: "show 'Opening soon' and no form").
        GIVE_TAKE_OPEN in functions/_lib/give-take.mjs decides which block the build keeps; the ask
        box, the board and the offer form below stay built for the day it opens. -->
   <!--GT:closed-->
-  <p class="wpc-soon">Opening soon</p>
+  <p data-edit="give-and-take.opening-soon" class="wpc-soon">Opening soon</p>
   <!--/GT:closed-->
 </div>
 
@@ -55,7 +56,7 @@
       <input type="hidden" name="site" value="community">
       <input type="hidden" name="lead_type" value="give_and_take_ask">
       <!-- Bot trap. Genuinely hidden: no label, display:none, not focusable. -->
-      <input type="text" name="website" autocomplete="off" tabindex="-1" aria-hidden="true" style="display:none">
+      <input type="text" name="_gotcha" autocomplete="off" tabindex="-1" aria-hidden="true" style="display:none">
       <label for="gt-ask-text">What do you need help with?</label>
       <textarea id="gt-ask-text" name="ask" maxlength="1000" required placeholder="One thing, in your own words."></textarea>
       <p class="small">Business asks only. Up to 1,000 characters.</p>
@@ -65,11 +66,11 @@
       <input id="gt-ask-name" name="name" autocomplete="name" maxlength="120" required>
       <label for="gt-ask-email">Your email</label>
       <input id="gt-ask-email" name="email" type="email" autocomplete="email" maxlength="200" required>
-      <div class="wpc-code" data-gt-code>
-        <button type="button" class="wpc-btn wpc-btn--ghost" data-gt-code-send>Email me a code</button>
+      <div class="wpc-code" data-email-code>
+        <button type="button" class="wpc-btn wpc-btn--ghost" data-email-code-send>Email me a code</button>
         <label for="gt-ask-code">6-digit code from that email</label>
         <input id="gt-ask-code" name="email_code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required>
-        <p class="small" data-gt-code-status role="status" aria-live="polite">We email you a code to confirm the address is yours. No password.</p>
+        <p class="small" data-email-code-status role="status" aria-live="polite">We email you a code to confirm the address is yours. No password.</p>
       </div>
       <label class="wpc-check" for="gt-ask-news"><input type="checkbox" id="gt-ask-news" name="newsletter" value="yes"> Send me West Peek news and event invites (optional).</label>
       <p class="small">Only we see your name and email. Nothing goes on the board until we approve it. Posting an ask does not add you to any list.</p>
@@ -95,7 +96,7 @@
         <input type="hidden" name="site" value="community">
         <input type="hidden" name="lead_type" value="give_and_take_offer">
         <input type="hidden" name="ask_id" id="gt-offer-ask" value="">
-        <input type="text" name="website" autocomplete="off" tabindex="-1" aria-hidden="true" style="display:none">
+        <input type="text" name="_gotcha" autocomplete="off" tabindex="-1" aria-hidden="true" style="display:none">
         <label for="gt-offer-text">How can you help?</label>
         <textarea id="gt-offer-text" name="offer" maxlength="2000" required placeholder="What you could offer, in a few lines."></textarea>
         <label for="gt-offer-kind">Kind of help you can give (optional)</label>
@@ -104,11 +105,11 @@
         <input id="gt-offer-name" name="name" autocomplete="name" maxlength="120" required>
         <label for="gt-offer-email">Your email</label>
         <input id="gt-offer-email" name="email" type="email" autocomplete="email" maxlength="200" required>
-        <div class="wpc-code" data-gt-code>
-          <button type="button" class="wpc-btn wpc-btn--ghost" data-gt-code-send>Email me a code</button>
+        <div class="wpc-code" data-email-code>
+          <button type="button" class="wpc-btn wpc-btn--ghost" data-email-code-send>Email me a code</button>
           <label for="gt-offer-code">6-digit code from that email</label>
           <input id="gt-offer-code" name="email_code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required>
-          <p class="small" data-gt-code-status role="status" aria-live="polite">We email you a code to confirm the address is yours. No password.</p>
+          <p class="small" data-email-code-status role="status" aria-live="polite">We email you a code to confirm the address is yours. No password.</p>
         </div>
         <label class="wpc-check" for="gt-offer-news"><input type="checkbox" id="gt-offer-news" name="newsletter" value="yes"> Send me West Peek news and event invites (optional).</label>
         <label class="wpc-check" for="gt-offer-consent"><input type="checkbox" id="gt-offer-consent" name="share_consent" value="yes" required> If the person who asked accepts my offer, West Peek may share my name and email with them in an email introduction.</label>

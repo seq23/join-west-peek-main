@@ -31,11 +31,13 @@
       // itself, Scooter 28 Nov 2026) and the nav's "Give and Take" (the board link is not shown
       // while Give and Take is closed) carry the same two events.
       'join': 'cta_join_community',
-      'give and take': 'cta_give_and_take',
+      // Scooter, 1 Dec 2026: "Give & Take" with the ampersand (read as "give take"), the Pitch tile's
+      // "Apply now", and Workshops "Coming soon" (its tile has no button, so the menu link counts).
+      'give take': 'cta_give_and_take',
       'view episodes': 'cta_view_episodes',
       'submit update': 'cta_submit_update',
-      'see pitch competition': 'cta_pitch_competition',
-      'see next workshops': 'cta_workshops',
+      'apply now': 'cta_pitch_competition',
+      'workshops': 'cta_workshops',
       'see who you can help': 'cta_give_and_take'
     },
     ventures: {

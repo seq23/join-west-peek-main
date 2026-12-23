@@ -26,14 +26,27 @@ jobs:
           # 22: the dashboard tests run a real SQLite (node:sqlite) in place of D1.
           node-version: '22'
 
+      - name: Install dependencies (search-loop's model plan check)
+        run: npm ci --no-audit --no-fund --ignore-scripts
+
+      - name: Model plan (every model id and provider call is on the plan or listed in model-plan.allow.json)
+        run: npm run -s model-plan:check
+
       - name: Validate Cloudflare Function syntax
         run: node --check functions/api/lead.js
 
       - name: Lead delivery (two channels, alarm, probe)
         run: node scripts/test_lead_delivery.mjs
+      - name: Hourly lead watch (forms-mailer cron, ledger, alerts once, named stops)
+        run: node scripts/test_lead_watch.mjs
+      - name: Lead backfill (mail parse round trip, buckets, replay failures)
+        run: node scripts/test_backfill_lead_contacts.mjs
 
       - name: Give and Take setup against a fake Cloudflare API (paged project list, idempotent)
         run: node scripts/test_give_take_setup.mjs
+
+      - name: Network OS preview link refuses production and never turns on the contacts write
+        run: node scripts/test_network_os_link.mjs
 
       # Scooter, 13 Nov 2026: no dashboard page or data without the password; finance for
       # Scooter only (the owners list is Scooter alone); sending off; no private figures in this repo.
@@ -57,6 +70,20 @@ jobs:
       # page cannot regress independently of its source.
       - name: Validate forms transmit
         run: npm run validate:forms
+
+      # Site words + photos editor (9 Dec 2026): every mark text-only and outside locked areas, and no
+      # published change orphaned by a page edit (reads the keys each live site has published; an
+      # unreadable answer is a NAMED STOP, never a pass).
+      - name: Site words marks and published keys
+        run: node scripts/validate_site_words.mjs --published
+
+      # The editor, hostile, in the real Workers runtime (wrangler pages dev: HTMLRewriter, local D1 and
+      # R2): codes, sessions, CSRF, escaping, photo checks, publish/undo; then Scooter's journey in a
+      # real browser at 390 and 1280 px.
+      - name: Install the browser for the editor journey
+        run: npx playwright install --with-deps chromium
+      - name: Site words editor (hostile + browser journey)
+        run: node scripts/test_site_words.mjs --e2e
 
       # Finding 1 and finding 2 both went undetected because nothing in this
       # repo ever read page copy or link attributes. Six of the seven ventures

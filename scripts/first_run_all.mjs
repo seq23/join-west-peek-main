@@ -30,7 +30,8 @@ const run = (f, args) => {
   return r.status === 0 && /FIRST_RUN OK/.test(r.stdout || "");
 };
 const failed = [];
-const productions = bases.filter((b) => /productions/i.test(new URL(b).hostname));
+// A local run (localhost) is the Productions site too: the dashboard treats it as a preview (core.mjs isPreviewHost).
+const productions = bases.filter((b) => /productions/i.test(new URL(b).hostname) || ["localhost", "127.0.0.1"].includes(new URL(b).hostname));
 for (const b of productions) if (!run("dashboard_first_run.mjs", ["--url", b])) failed.push(`dashboard ${b}`);
 const community = bases.filter((b) => /community|join-west-peek|joinwestpeek|localhost|127\.0\.0\.1/i.test(new URL(b).hostname));
 for (const b of community) if (!run("community_first_run.mjs", ["--url", b])) failed.push(`community ${b}`);

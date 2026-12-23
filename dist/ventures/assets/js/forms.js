@@ -236,11 +236,26 @@
    * (23 Nov 2026: 784 tokens solved in a week against 4 verified), and it can expire before a
    * long form is sent.
    */
+  /**
+   * The bot check asked the person to tick its box (Cloudflare shows it only when it cannot tell on
+   * its own). The form says so instead of "Sending…"; the box sits just below. Unticked, the form
+   * still sends after CHALLENGE_WAIT_MS, on the capped unchecked lane (her 15 Nov 2026 ruling).
+   */
+  var CHALLENGE_TEXT = 'One more step: tick “Verify you are human” below and it sends.';
+  function challengeOver(form) {
+    if (form.getAttribute('data-bot-check-state') !== 'interactive') return;
+    form.setAttribute('data-bot-check-state', 'answered');
+    var el = status(form);
+    if (el && el.getAttribute('data-state') === 'pending') setPending(form, 'Sending…');
+  }
+
   function wireBotCheck(form) {
-    var state = { widget: null, api: null, waiting: null, interactive: null };
+    var state = { widget: null, api: null, waiting: null, interactive: null, ready: null };
     if (form.getAttribute('data-bot-check') !== 'turnstile' || typeof fetch !== 'function') return state;
     var action = form.getAttribute('action') || DEFAULT_ACTION;
-    fetch(action, { headers: { Accept: 'application/json' } })
+    // Settles (never rejects) once the widget is drawn or known to be absent; a submit pressed
+    // before then waits on it instead of sending with no check.
+    state.ready = fetch(action, { headers: { Accept: 'application/json' } })
       .then(function (r) { return r.json(); })
       .then(function (body) {
         if (!body || !body.turnstile_site_key) return null;
@@ -253,11 +268,18 @@
             sitekey: body.turnstile_site_key,
             appearance: 'interaction-only',
             execution: 'execute',
-            callback: function (token) { if (state.waiting) state.waiting(token || ''); },
-            'error-callback': function () { if (state.waiting) state.waiting(''); },
-            'timeout-callback': function () { if (state.waiting) state.waiting(''); },
-            // A person is being shown the checkbox: give them time to answer it.
-            'before-interactive-callback': function () { if (state.interactive) state.interactive(); }
+            callback: function (token) { challengeOver(form); if (state.waiting) state.waiting(token || ''); },
+            'error-callback': function () { challengeOver(form); if (state.waiting) state.waiting(''); },
+            'timeout-callback': function () { challengeOver(form); if (state.waiting) state.waiting(''); },
+            // A person is being shown the checkbox: say so (not "Sending…"), bring it into view and
+            // give them time to answer it.
+            'before-interactive-callback': function () {
+              form.setAttribute('data-bot-check-state', 'interactive');
+              var el = status(form);
+              if (el && el.getAttribute('data-state') === 'pending') setPending(form, CHALLENGE_TEXT);
+              if (typeof holder.scrollIntoView === 'function') holder.scrollIntoView({ block: 'nearest' });
+              if (state.interactive) state.interactive();
+            }
           });
         });
       })
@@ -271,9 +293,31 @@
    * unchecked lane, without the attachment.
    */
   var TOKEN_WAIT_MS = 15000;
+  var SEND_WAIT_MS = 45000;
   var CHALLENGE_WAIT_MS = 120000;
   function tokenFor(botCheck) {
-    if (!botCheck.api || botCheck.widget === null) return Promise.resolve('');
+    if (botCheck.api && botCheck.widget !== null) return askWidget(botCheck);
+    if (!botCheck.ready) return Promise.resolve('');
+    // Pressed before the widget finished loading (a fast or autofilled form, a slow phone): wait for
+    // it within the same budget, so the visitor is checked and a deck is attached, rather than
+    // posting with no token to the capped unchecked lane that drops the deck.
+    return new Promise(function (resolve) {
+      var settled = false;
+      var timer = setTimeout(function () {
+        if (settled) return;
+        settled = true;
+        resolve('');
+      }, TOKEN_WAIT_MS);
+      botCheck.ready.then(function () {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        resolve(botCheck.api && botCheck.widget !== null ? askWidget(botCheck) : '');
+      });
+    });
+  }
+
+  function askWidget(botCheck) {
     return new Promise(function (resolve) {
       var done = false;
       function finish(token) {
@@ -319,6 +363,13 @@
     if (code === 'code_expired' || code === 'code_not_sent') return 'That code has expired or was already used, so nothing was sent yet. Press "Email me a new code".';
     if (code === 'code_locked') return 'Too many wrong tries for that code, so nothing was sent. Press "Email me a new code".';
     if (code === 'give_take_closed') return 'Give and Take is opening soon, so nothing was sent or kept.';
+    // Forms made in Network OS (28 Nov 2026).
+    if (code === 'missing_answer') return 'Answer every question not marked optional, so nothing was sent yet.';
+    if (code === 'invalid_answer') return 'One answer does not fit its question (pick from the list given), so nothing was sent yet.';
+    if (code === 'answer_too_long') return 'One answer is too long, so nothing was sent yet. Shorten it and send again.';
+    if (code === 'form_closed') return 'This form has closed, so nothing was sent.';
+    if (code === 'form_not_found') return 'This form is no longer published, so nothing was sent.';
+    if (code === 'code_unavailable') return 'We could not confirm your email just now, so nothing was sent. Untick the news box to send without it, or try again in a few minutes.';
     return 'We could not send that just now.';
   }
 
@@ -328,6 +379,10 @@
     if (typeof form.querySelectorAll === 'function') wireUrlFields(form);
 
     var botCheck = wireBotCheck(form);
+    // The "Email me a code" button (sites/community/assets/community.js) needs its own token from
+    // this form's widget: /api/email-code sends a code only on a Turnstile pass. A token works once,
+    // so the submit below mints a fresh one.
+    form.westpeekBotToken = function () { return tokenFor(botCheck); };
     var button = form.querySelector('button[type="submit"], input[type="submit"]');
     var busy = false;
 
@@ -351,19 +406,32 @@
         }
       }
 
+      // A phone on a weak signal can hang a request for minutes. After SEND_WAIT_MS the visitor is
+      // told plainly that we cannot confirm it arrived, and given the address, instead of "Sending…"
+      // forever.
       function send(token) {
         var data = new FormData(form);
         if (token) data.set('cf-turnstile-response', token);
-        return fetch(form.getAttribute('action') || DEFAULT_ACTION, {
-          method: 'POST',
-          body: data,
-          headers: { Accept: 'application/json' }
-        });
+        var controller = typeof AbortController === 'function' ? new AbortController() : null;
+        var timer = controller ? setTimeout(function () { controller.abort(); }, SEND_WAIT_MS) : null;
+        var options = { method: 'POST', body: data, headers: { Accept: 'application/json' } };
+        if (controller) options.signal = controller.signal;
+        return fetch(form.getAttribute('action') || DEFAULT_ACTION, options).then(
+          function (response) { clearTimeout(timer); return response; },
+          function (err) { clearTimeout(timer); throw (controller && controller.signal.aborted) ? new Error('timeout') : err; }
+        );
       }
 
-      // With a widget, wait for its token first; without one, send at once.
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        setError(form, 'You seem to be offline, so nothing was sent.');
+        release();
+        return;
+      }
+
+      // With a bot check (widget drawn or still loading), wait for its token first; without one,
+      // send at once.
       var request;
-      if (botCheck.api && botCheck.widget !== null) request = tokenFor(botCheck).then(send);
+      if (botCheck.ready) request = tokenFor(botCheck).then(send);
       else {
         try { request = send(''); } catch (err) { request = Promise.reject(err); }
       }
@@ -386,8 +454,9 @@
               }
             });
         })
-        .catch(function () {
-          setError(form, 'We could not reach the server.');
+        .catch(function (err) {
+          if (err && err.message === 'timeout') setError(form, 'We did not hear back in time, so we cannot confirm it was sent.');
+          else setError(form, 'We could not reach the server.');
         })
         .then(release, release);
     });

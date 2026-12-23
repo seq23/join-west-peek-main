@@ -67,7 +67,12 @@ import {
   PROBE_HEADER, PROBE_TO, verifyProbe, incidentsFor, alarmEmail, ALARM_INTERVAL_MS, parseAddressList
 } from '../_lib/lead-delivery.mjs';
 import { recordWebInquiry } from '../_lib/pd/deal.mjs';
-import { kindOf, giveTakeOpen, giveTakeProblem, giveTakeReady, approvedAsk, offerRefusal, saveAsk, saveOffer, forget, reviewLinks, giveTakeMail, checkCode, spendCode, wantsNewsletter, NEWSLETTER_FORM } from '../_lib/give-take.mjs';
+import { kindOf, giveTakeOpen, giveTakeProblem, giveTakeMail, giveTakePayload, wantsNewsletter } from '../_lib/give-take.mjs';
+import { codeStoreReady, checkCode, claimCode, releaseCode } from '../_lib/email-code.mjs';
+import { FORM_LEAD_TYPE, SAMPLE_SLUG, validSlug, normalizeForm, readAnswers, answersMail } from '../_lib/site-forms.mjs';
+import { fetchForm, postFormResponse, postGiveTake, submissionId as newSubmissionId } from '../_lib/network-os.mjs';
+import { invalidateMemberCountCache } from './member-count.js';
+import { contactEmailHash } from '../_lib/lead-watch.mjs';
 
 const MAX_FIELD = 5000;
 const REQUIRED = ['email'];
@@ -80,26 +85,34 @@ const MAX_FILE_BYTES = 10 * 1024 * 1024;
  * Fields that exist ONLY to catch bots. Every one of these must be genuinely
  * hidden in every form that carries it - no label, display:none, tabindex="-1".
  *
- * This list used to read ['company_website', '_gotcha'], which was exactly
- * backwards. `company_website` is the VISIBLE "Website (optional)" input on
- * pitch.html, and the actually-hidden trap in that same form is named
- * `website` - a name this handler never looked at. So the trap caught nothing,
- * and every founder who answered the visible website question honestly was
- * dropped on the floor and told "Received. We'll reply soon."
+ * The trap used to be named `website`. Browsers and password managers fill a
+ * field by its name, so a person whose autofill knows their website had the
+ * hidden trap filled for them and was dropped as a bot while being told
+ * "Received" (Porch & Party lost real requests exactly this way, Dec 2026). A
+ * trap is now named so nothing autofills it, and even a filled trap never
+ * decides on its own: a passed Turnstile check overrides it (that is a person),
+ * and without one the visitor is told plainly that nothing was sent and where
+ * to write instead - never a fake success.
  *
  * scripts/validate_forms.mjs parses this array and asserts that every form in
- * the repo hides exactly these names and exposes no others, so the two halves
- * cannot drift apart again.
+ * the repo hides exactly these names, exposes no others, and that no name here
+ * is one autofill recognises (FORM-5).
  */
-const HONEYPOT_FIELDS = ['website', '_gotcha'];
+const HONEYPOT_FIELDS = ['_gotcha'];
 
 /** Cloudflare Turnstile: the token field the widget adds, and where it is verified. */
 const TURNSTILE_FIELD = 'cf-turnstile-response';
 const TURNSTILE_VERIFY_URL = 'https://challenges.cloudflare.com/turnstile/v0/siteverify';
 const TURNSTILE_TIMEOUT_MS = 4000;
 
-/** How long the sheet write may take before the visitor stops waiting for it. */
-const INTAKE_TIMEOUT_MS = 5000;
+/**
+ * The sheet write. The Network OS door reads the whole contacts tab, and at 5 s a third of its calls
+ * were cut off (30 days to 9 Dec 2026: 44 of 138 ended 499), each one emailed but never saved and
+ * never alarmed. The write now gets INTAKE_TIMEOUT_MS and runs on after the reply (waitUntil); the
+ * visitor waits at most SHEET_WAIT_MS for it, and its result is reported to the alarm either way.
+ */
+const INTAKE_TIMEOUT_MS = 25000;
+const SHEET_WAIT_MS = 8000;
 
 /**
  * Which property a request arrived on. Productions is tested FIRST so a
@@ -159,11 +172,16 @@ export function siteForHost(hostname) {
 }
 
 /**
- * Forms whose people are never added to the network list, whatever the host. Give and Take (Scooter,
- * 27 Nov 2026): "Submitting a Give and Take ask should not add anyone to the network list. Someone
- * posting an ask has not signed up for updates." Registered `own_store` in shared/forms-register.json.
+ * Forms whose people are never written straight onto the contacts tab, whatever the host. They go to
+ * Network OS's review queue instead (registered `intake_queue` in shared/forms-register.json):
+ *   - Give and Take (Scooter, 27 Nov 2026): "Submitting a Give and Take ask should not add anyone to
+ *     the network list. Someone posting an ask has not signed up for updates."
+ *   - every form made in Network OS, `site_form` (Scooter, 28 Nov 2026): "Answers land in the Network
+ *     OS review queue, next to the people and introductions already there."
+ * A ticked newsletter box travels with the record (`newsletter: "yes"`, the email confirmed by code),
+ * and Network OS carries that consent onto the contact when the reviewer adds the person.
  */
-export const NEVER_SHEET_FORMS = ['give_and_take_ask', 'give_and_take_offer'];
+export const NEVER_SHEET_FORMS = ['give_and_take_ask', 'give_and_take_offer', FORM_LEAD_TYPE];
 
 export function writesToSheet(hostname, form) {
   if (form && NEVER_SHEET_FORMS.includes(String(form).trim())) return false;
@@ -171,21 +189,31 @@ export function writesToSheet(hostname, form) {
 }
 
 /**
- * Whether this response may carry a Give and Take ask's review links (so `npm run first-run` can
- * approve its own TEST ask). BOTH must hold, because a hostname alone cannot tell a preview from
- * production: west-peek-community.pages.dev and every <hash>.west-peek-community.pages.dev of a
- * production deployment serve the live site with the live store.
- *   1. the deployment's own environment carries GIVE_TAKE_PREVIEW_LINKS="on", which
- *      `give-take:setup --env preview` sets on the PREVIEW environment only (and the production run
- *      removes if it is ever found there);
+ * Whether /api/email-code may hand the 6-digit code back in its answer (so `npm run first-run` can
+ * finish a TEST submission without reading a mailbox). BOTH must hold, because a hostname alone
+ * cannot tell a preview from production: west-peek-community.pages.dev and every
+ * <hash>.west-peek-community.pages.dev of a production deployment serve the live site.
+ *   1. the deployment's own environment carries GIVE_TAKE_PREVIEW_LINKS="on" (the name is kept from
+ *      PR #44), which `give-take:setup --env preview` sets on the PREVIEW environment only (and the
+ *      production run removes if it is ever found there);
  *   2. the host is localhost or a branch preview, never a project's bare pages.dev alias.
  */
 const PROJECT_ALIASES = ['west-peek-community.pages.dev', 'join-west-peek-main.pages.dev'];
-export function mayReturnReviewLinks(env, hostname) {
+export function mayReturnTestCode(env, hostname) {
   if (String(env?.GIVE_TAKE_PREVIEW_LINKS || '').trim() !== 'on') return false;
   const host = String(hostname || '').toLowerCase();
   if (host === 'localhost' || host === '127.0.0.1') return true;
   return host.endsWith('.pages.dev') && !PROJECT_ALIASES.includes(host) && host.split('.').length >= 4;
+}
+
+/**
+ * Served from `wrangler pages dev` on this machine. It runs whichever site's dist/ it was given, so the
+ * community-only routes (Network OS forms, Give and Take) answer there too, for first-run and
+ * screenshots. A deployed site is never localhost.
+ */
+export function isLocalHost(hostname) {
+  const host = String(hostname || '').toLowerCase();
+  return host === 'localhost' || host === '127.0.0.1';
 }
 
 /** A preview deployment or a local run: the only places Cloudflare's published test keys are accepted. */
@@ -311,6 +339,35 @@ function bytesToBase64(bytes) {
 }
 
 /**
+ * The body the Network OS site-form door receives for one submission: every field except the traps.
+ * Shared with scripts/backfill_lead_contacts.mjs, which rebuilds lost submissions from their emails.
+ */
+export function networkSheetPayload(fields, site, submissionId) {
+  const form = clean(fields.lead_type) || clean(fields.lead_source) || 'unknown';
+  const payload = { submission_id: submissionId, host: site, form };
+  for (const [key, value] of Object.entries(fields)) {
+    if (HONEYPOT_FIELDS.includes(key) || key === TURNSTILE_FIELD) continue;
+    payload[key] = clean(value);
+  }
+  return payload;
+}
+
+/**
+ * The raw field list of a lead email (every site but productions): one `key: value` line per field,
+ * traps left out, then `submitted_at`. scripts/backfill_lead_contacts.mjs reads it back.
+ */
+export function leadMailLines(fields, deck, now = new Date()) {
+  return Object.entries(fields)
+    .filter(([k]) => !HONEYPOT_FIELDS.includes(k) && k !== TURNSTILE_FIELD)
+    .map(([k, v]) => (k === FILE_FIELD && v ? `${k}: ${clean(v)}${DECK_ATTACHED_SUFFIX}` : `${k}: ${clean(v)}`))
+    .concat(deck === 'not_attached' ? [DECK_NOT_ATTACHED_LINE] : [])
+    .concat([`submitted_at: ${now.toISOString()}`])
+    .join('\n');
+}
+export const DECK_NOT_ATTACHED_LINE = 'deck_file: a file was sent but NOT attached (the bot check could not run), so the sender was asked to email it';
+export const DECK_ATTACHED_SUFFIX = ' (attached to this email)';
+
+/**
  * Post one submission to the Network OS intake door.
  *
  * Returns a short status string rather than throwing, because no outcome here
@@ -338,11 +395,7 @@ async function addToNetworkSheet(fields, env, request, site) {
 
   // One id per submission, so a retry of this call cannot create a second row.
   const submissionId = `sub_${Date.now()}_${crypto.randomUUID()}`;
-  const payload = { submission_id: submissionId, host: site, form };
-  for (const [key, value] of Object.entries(fields)) {
-    if (HONEYPOT_FIELDS.includes(key) || key === TURNSTILE_FIELD) continue;
-    payload[key] = clean(value);
-  }
+  const payload = networkSheetPayload(fields, site, submissionId);
 
   try {
     const res = await fetch(url, {
@@ -397,7 +450,58 @@ function json(body, status) {
   });
 }
 
-export async function onRequestPost({ request, env, waitUntil }) {
+/** `promise`, or `fallback` after `ms`; the timer never outlives the race. */
+function within(promise, ms, fallback) {
+  let timer;
+  return Promise.race([promise, new Promise((r) => { timer = setTimeout(() => r(fallback), ms); })]).finally(() => clearTimeout(timer));
+}
+
+/**
+ * An exception anywhere below used to end as Cloudflare's own 500 page with no alarm: the visitor
+ * saw a failure, nobody else knew. Now it is a JSON refusal the form turns into its email fallback,
+ * and an alarm (handler_crashed).
+ */
+export async function onRequestPost(context) {
+  try {
+    return asPageIfNoScript(context.request, await handlePost(context));
+  } catch (err) {
+    const { request, env, waitUntil } = context;
+    let host = '';
+    try { host = new URL(request.url).hostname; } catch { /* no url */ }
+    const detail = String(err && err.stack ? err.stack : err).slice(0, 300);
+    console.error('lead crashed', JSON.stringify({ host, detail }));
+    const report = reportOutcome(env || {}, { host, form: 'unknown', delivered: false, delivered_by: null, channels: {}, error: 'handler_crashed', detail });
+    if (typeof waitUntil === 'function') waitUntil(report);
+    return asPageIfNoScript(request, json({ ok: false, error: 'server_error' }, 500));
+  }
+}
+
+/**
+ * A form sent before forms.js ran (a slow phone network, a blocked script) is a plain browser POST:
+ * it asks for a page, not JSON, and used to be shown the raw {"ok":...} answer. It now gets a short
+ * page that says plainly whether it arrived, and where to write if not. Same status code.
+ */
+export const FALLBACK_EMAIL = { ventures: 'info@westpeek.ventures', community: 'os@joinwestpeek.com', productions: 'os@joinwestpeek.com' };
+async function asPageIfNoScript(request, response) {
+  const accept = (request && request.headers && request.headers.get('accept')) || '';
+  if (accept.includes('application/json') || !accept.includes('text/html')) return response;
+  const body = await response.clone().json().catch(() => null);
+  if (!body) return response;
+  let host = '';
+  try { host = new URL(request.url).hostname; } catch { /* no url */ }
+  const address = FALLBACK_EMAIL[siteForHost(host)] || FALLBACK_EMAIL.ventures;
+  const ok = response.ok && body.ok === true;
+  const esc = (v) => String(v).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+  const title = ok ? 'Received' : 'Not sent';
+  const text = ok
+    ? 'Received. We read every submission and reply to the ones we can help.'
+    : `Nothing was sent. Please go back and try again, or email <a href="mailto:${esc(address)}">${esc(address)}</a> and we will pick it up from there.`;
+  const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>${title}</title></head><body style="font-family:system-ui,sans-serif;max-width:32rem;margin:3rem auto;padding:0 1.25rem;line-height:1.5"><h1>${title}</h1><p data-lead-result="${ok ? 'ok' : 'error'}">${text}</p><p><a href="/">Back to the site</a></p></body></html>`;
+  return new Response(html, { status: response.status, headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' } });
+}
+
+async function handlePost({ request, env, waitUntil }) {
+  const startedAt = Date.now();
   const later = typeof waitUntil === 'function' ? waitUntil : () => {};
   // The signed probe (workers/forms-mailer runProbe; daily on ventures, Mondays elsewhere). A header that is present but wrong,
   // stale, or unverifiable is refused outright: it never falls through to a normal submission.
@@ -418,7 +522,12 @@ export async function onRequestPost({ request, env, waitUntil }) {
     } else {
       const form = await request.formData();
       for (const [k, v] of form.entries()) {
-        if (typeof v === 'string') { fields[k] = v; continue; }
+        if (typeof v === 'string') {
+          // A checkboxes question sends one value per ticked box; keep them all (site-forms.mjs).
+          if (k.startsWith('q_') && k in fields) fields[k] = [].concat(fields[k], v);
+          else fields[k] = v;
+          continue;
+        }
         // The file is kept UNREAD here. Its bytes are read only once the bot check has passed.
         if (k === FILE_FIELD && !upload) upload = v;
         fields[k] = '';
@@ -428,23 +537,17 @@ export async function onRequestPost({ request, env, waitUntil }) {
     return json({ ok: false, error: 'unreadable_body' }, 400);
   }
 
-  // A bot filling a genuinely hidden field is the cheapest possible filter.
-  // Answer 200 so it does not learn anything, and drop the message. Only names
-  // in HONEYPOT_FIELDS may trigger this: a field a human can see and was asked
-  // to fill in must never be able to discard their submission.
   const host = new URL(request.url).hostname;
   const formName = clean(fields.lead_type) || clean(fields.lead_source) || 'unknown';
-  if (HONEYPOT_FIELDS.some((key) => clean(fields[key]))) {
-    console.error('lead dropped', JSON.stringify({ reason: 'honeypot', form: formName, host }));
-    return json({ ok: true, sheet: 'skipped' }, 200);
-  }
+  // A filled trap is judged after the bot check below, never alone (HONEYPOT_FIELDS above).
+  const trapFilled = HONEYPOT_FIELDS.some((key) => clean(fields[key]));
 
   // Give and Take is closed for the first launch (Scooter, 28 Nov 2026: "Nothing should collect
   // names, emails or asks yet, and nothing should be added to any list"). A closed ask or offer is
   // refused here, before the bot check, any count, email, sheet or store write: nothing is kept.
   if (!isProbe && kindOf(fields) && !giveTakeOpen(env)) {
     console.error('lead refused', JSON.stringify({ reason: 'give_take_closed', form: formName, host }));
-    return json({ ok: false, error: 'give_take_closed', message: 'Give and Take is opening soon. Nothing was sent or kept.' }, 410);
+    return json({ ok: false, error: 'give_take_closed', message: 'Give & Take is opening soon. Nothing was sent or kept.' }, 410);
   }
 
   // Bot checks, every site, before any email, sheet write or file read (jwp-lead-lock, 23 Nov 2026;
@@ -466,7 +569,9 @@ export async function onRequestPost({ request, env, waitUntil }) {
   if (!isProbe) {
     if (!sameOrigin(request, host)) {
       console.error('lead dropped', JSON.stringify({ reason: 'origin', form: formName, host }));
-      return json({ ok: true, sheet: 'skipped' }, 200);
+      // 202, not 200: the hourly watch matches every 200 to an accepted lead in its ledger
+      // (functions/_lib/lead-watch.mjs, "lost to the watch"). The browser code reads response.ok.
+      return json({ ok: true, sheet: 'skipped' }, 202);
     }
     if (turnstileState(env, host) !== 'ok') {
       console.error('lead refused NAMED_STOP=TURNSTILE_KEYS_MISSING', JSON.stringify({ form: formName, host }));
@@ -480,6 +585,16 @@ export async function onRequestPost({ request, env, waitUntil }) {
     }
     lane = botCheck === 'ok' ? 'checked' : 'unchecked';
   }
+  if (trapFilled) {
+    if (botCheck === 'ok' || isProbe) {
+      // Turnstile passed: a person whose browser filled the trap. Delivered as normal.
+      console.error('lead trap overridden', JSON.stringify({ reason: 'trap_filled_check_passed', form: formName, host }));
+    } else {
+      // Counted (this log line and the 422 in the zone's analytics), never the answers.
+      console.error('lead refused', JSON.stringify({ reason: 'trap_filled', bot_check: botCheck, form: formName, host }));
+      return json({ ok: false, error: 'not_sent' }, 422);
+    }
+  }
 
   // The Get in touch form asks first and last name apart (Scooter, 15 Nov 2026); everything
   // downstream (his email, the dashboard, the test flag) reads one name.
@@ -492,43 +607,56 @@ export async function onRequestPost({ request, env, waitUntil }) {
   }
   if (!looksLikeEmail(email)) return json({ ok: false, error: 'invalid_email' }, 400);
 
-  // Give and Take (joinwestpeek.com only; functions/_lib/give-take.mjs). Checked before any count,
-  // email or sheet write: an incomplete ask, an offer on an ask that is not on the board (a forged,
-  // waiting, declined or taken-down id), or a deployment with no Give and Take store is refused here,
-  // so nothing half-happens.
+  // Give and Take and the forms made in Network OS (joinwestpeek.com only). Checked before any count,
+  // email or Network OS write, so nothing half-happens: an incomplete ask, a form that is not
+  // published (or closed), an answer that does not fit the form as Network OS has it now, or a
+  // missing or wrong email code is refused here.
   const gtKind = isProbe ? null : kindOf(fields);
-  let gtAsk = null;
-  let gtCodeId = null;
+  const isSiteForm = !isProbe && clean(fields.lead_type) === FORM_LEAD_TYPE;
+  let siteForm = null;
+  let formAnswers = null;
+  if ((gtKind || isSiteForm) && siteForHost(host) !== 'community' && !isLocalHost(host)) return json({ ok: false, error: 'not_found' }, 404);
   if (gtKind) {
-    if (siteForHost(host) !== 'community') return json({ ok: false, error: 'not_found' }, 404);
     const problem = giveTakeProblem(gtKind, fields);
     if (problem) return json({ ok: false, error: problem }, 400);
-    if (!giveTakeReady(env)) {
-      console.error('lead refused NAMED_STOP=GIVE_TAKE_NOT_SET_UP', JSON.stringify({ form: formName, host }));
-      return json({ ok: false, error: 'give_take_unavailable', message: 'We could not take that just now. Please try again in a few minutes.' }, 503);
+  }
+  if (isSiteForm) {
+    const slug = clean(fields.form_slug).toLowerCase();
+    if (!validSlug(slug)) return json({ ok: false, error: 'form_not_found' }, 404);
+    if (slug === SAMPLE_SLUG) return json({ ok: false, error: 'sample_form', message: 'This is a preview sample. Nothing was sent.' }, 400);
+    const got = await fetchForm(env, slug);
+    if (got.state === 'not_found') return json({ ok: false, error: 'form_not_found' }, 404);
+    const norm = got.state === 'ok' ? normalizeForm(got.data.form) : null;
+    if (!norm || !norm.form) {
+      console.error(`lead refused${got.state === 'not_configured' ? ' NAMED_STOP=NETWORK_OS_INTAKE_NOT_CONFIGURED' : ''}`, JSON.stringify({ reason: 'form_read', state: got.state, record: norm?.error, form: slug, host }));
+      return json({ ok: false, error: 'forms_unavailable', message: 'We could not take that just now. Please try again in a few minutes.' }, 503);
     }
-    if (gtKind === 'offer') {
-      let refusal = null;
-      try {
-        gtAsk = await approvedAsk(env, clean(fields.ask_id));
-        if (gtAsk) refusal = await offerRefusal(env, gtAsk, fields);
-      } catch (err) {
-        console.error('lead refused', JSON.stringify({ reason: 'give_take_read', form: formName, host, error: String(err).slice(0, 200) }));
-        return json({ ok: false, error: 'give_take_unavailable', message: 'We could not take that just now. Please try again in a few minutes.' }, 503);
-      }
-      if (!gtAsk) return json({ ok: false, error: 'ask_not_found' }, 400);
-      if (refusal) return json({ ok: false, error: refusal }, 409);
+    siteForm = norm.form;
+    const read = readAnswers(siteForm, fields);
+    if (read.error === 'form_closed') return json({ ok: false, error: 'form_closed', message: 'This form is closed. Nothing was sent.' }, 410);
+    if (read.error) return json({ ok: false, error: read.error, question: read.id }, 400);
+    formAnswers = read.answers;
+  }
+  // The 6-digit email code (Scooter, 28 Nov 2026: "Verified email: yes, by a 6-digit email code.
+  // Use it for Give and Take and the newsletter box"). Every Give and Take ask and offer, and every
+  // form answer with the newsletter box ticked, needs the newest code sent to that address by
+  // /api/email-code. Spent only once the record is kept in Network OS.
+  let codeId = null;
+  let codeClaimedAt = null;
+  let confirmedAt = null;
+  if (gtKind || (isSiteForm && wantsNewsletter(fields))) {
+    if (!codeStoreReady(env)) {
+      console.error('lead refused NAMED_STOP=EMAIL_CODE_STORE_NOT_SET_UP', JSON.stringify({ form: formName, host }));
+      return json({ ok: false, error: 'code_unavailable', message: gtKind ? 'We could not take that just now. Please try again in a few minutes.' : 'We could not confirm your email just now. Untick the news box to send without it, or try again in a few minutes.' }, 503);
     }
-    // The 6-digit email code (Scooter, 28 Nov 2026: "Verified email: yes, by a 6-digit email code.
-    // Use it for Give and Take and the newsletter box"). Sent by /api/give-take/code to the address
-    // typed; without the right one nothing is saved, emailed or listed. Spent once the save succeeds.
     let verdict;
     try { verdict = await checkCode(env, email, fields.email_code); } catch (err) {
-      console.error('lead refused', JSON.stringify({ reason: 'give_take_code_read', form: formName, host, error: String(err).slice(0, 200) }));
-      return json({ ok: false, error: 'give_take_unavailable', message: 'We could not take that just now. Please try again in a few minutes.' }, 503);
+      console.error('lead refused', JSON.stringify({ reason: 'email_code_read', form: formName, host, error: String(err).slice(0, 200) }));
+      return json({ ok: false, error: 'code_unavailable', message: 'We could not take that just now. Please try again in a few minutes.' }, 503);
     }
     if (!verdict.ok) return json({ ok: false, error: verdict.error }, 400);
-    gtCodeId = verdict.id;
+    codeId = verdict.id;
+    confirmedAt = Date.now();
   }
 
   // The deck: checked lane only. An unchecked caller's file is never read; the email says one was
@@ -561,29 +689,58 @@ export async function onRequestPost({ request, env, waitUntil }) {
 
   const leadSource = clean(fields.lead_source);
   const isCommunityViabilityAssessment = leadSource === 'community_viability_assessment';
+  // Our own TEST submissions reach only her inbox, never the lead recipient (Scooter).
+  const ourTest = !isProbe && isOurTest(fields, env, request.url);
   const to = isProbe
     ? PROBE_TO
     : isCommunityViabilityAssessment
       ? clean(env.COMMUNITY_ASSESSMENT_TO) || 'scooter@westpeek.ventures'
-      : clean(env.LEAD_TO) || 'scooter@westpeek.ventures';
+      : ourTest
+        ? clean(env.LEAD_TEST_TO)
+        : clean(env.LEAD_TO) || 'scooter@westpeek.ventures';
   const site = host;
 
-  // Give and Take: saved BEFORE anything is sent, so Scooter's email carries working review links.
-  // A store that will not take it refuses the submission (nothing emailed, no sheet row).
-  let gtSaved = null;
-  let gtMail = null;
-  let gtLinks = null;
-  if (gtKind) {
-    const verifiedAt = Date.now();
-    gtSaved = gtKind === 'ask' ? await saveAsk(env, fields, verifiedAt, { verifiedAt }) : await saveOffer(env, gtAsk, fields, verifiedAt, { verifiedAt });
-    if (!gtSaved) {
-      console.error('lead refused', JSON.stringify({ reason: 'give_take_save', form: formName, host }));
-      return json({ ok: false, error: 'give_take_unavailable', message: 'We could not take that just now. Please try again in a few minutes.' }, 503);
+  // Give and Take and Network OS forms: KEPT in Network OS before anything is sent, so the review
+  // queue always has what Scooter's email announces. A door that will not take it refuses the
+  // submission (nothing emailed); Network OS's own refusals (an offer on an ask that is not on the
+  // board, the asker's own, a second offer) come back to the visitor as they are.
+  let nosMail = null;
+  let nosId = null;
+  if (gtKind || isSiteForm) {
+    const test = isTestInquiry(fields, request.url, env);
+    const sid = newSubmissionId();
+    const at = confirmedAt || Date.now();
+    const payload = gtKind
+      ? giveTakePayload(gtKind, fields, { submissionId: sid, host, confirmedAt: at, test })
+      : {
+          submission_id: sid, host, form_slug: siteForm.slug, form_updated_at: siteForm.updated_at, form_title: siteForm.title,
+          name: clean(fields.name), email: email.toLowerCase(), answers: formAnswers,
+          newsletter: wantsNewsletter(fields) ? 'yes' : 'no', email_confirmed_at: confirmedAt ? new Date(confirmedAt).toISOString() : '',
+          test, submitted_at: new Date(at).toISOString()
+        };
+    if (codeId) {
+      // Claimed before the write, so two submissions racing with one code cannot both be kept.
+      codeClaimedAt = Date.now();
+      let claimed = false;
+      try { claimed = await claimCode(env, codeId, codeClaimedAt); } catch (err) {
+        console.error('lead refused', JSON.stringify({ reason: 'email_code_claim', form: formName, host, error: String(err).slice(0, 200) }));
+        return json({ ok: false, error: 'code_unavailable', message: 'We could not take that just now. Please try again in a few minutes.' }, 503);
+      }
+      if (!claimed) return json({ ok: false, error: 'code_not_sent' }, 400);
     }
-    await spendCode(env, gtCodeId).catch((err) => console.error('give and take: code not marked used', String(err).slice(0, 200)));
-    // An ask's links review it; an offer's carry "Mark introduced" for the ask it answers.
-    gtLinks = await reviewLinks(env, new URL(request.url).origin, gtKind === 'ask' ? gtSaved.public_id : gtAsk.public_id);
-    gtMail = giveTakeMail(gtKind, { ask: gtKind === 'ask' ? gtSaved : gtAsk, offer: gtSaved, links: gtLinks, submittedAt: new Date().toISOString() });
+    const kept = gtKind ? await postGiveTake(env, payload) : await postFormResponse(env, payload);
+    if (kept.state !== 'ok' && codeId) await releaseCode(env, codeId, codeClaimedAt);
+    if (kept.state === 'refused' && ['ask_not_found', 'own_ask', 'already_offered', 'form_closed', 'form_not_found'].includes(kept.error)) {
+      return json({ ok: false, error: kept.error }, kept.error === 'form_closed' ? 410 : kept.error.endsWith('not_found') ? 404 : 409);
+    }
+    if (kept.state !== 'ok') {
+      console.error(`lead refused${kept.state === 'not_configured' ? ' NAMED_STOP=NETWORK_OS_INTAKE_NOT_CONFIGURED' : ''}`, JSON.stringify({ reason: 'network_os_keep', state: kept.state, status: kept.status, error: kept.error, form: formName, host }));
+      return json({ ok: false, error: gtKind ? 'give_take_unavailable' : 'forms_unavailable', message: 'We could not take that just now. Please try again in a few minutes.' }, 503);
+    }
+    nosId = String(kept.data.id || kept.data.response_id || '');
+    nosMail = gtKind
+      ? giveTakeMail(gtKind, payload)
+      : answersMail(siteForm, formAnswers, { name: payload.name, email: payload.email, newsletter: payload.newsletter === 'yes', submittedAt: payload.submitted_at });
   }
 
   // The sheet write starts now and is awaited at the end, so it runs alongside
@@ -591,10 +748,9 @@ export async function onRequestPost({ request, env, waitUntil }) {
   // unconfigured: the person still belongs in the network sheet, and losing
   // them because a mail key is missing would be a second failure caused by the
   // first. A probe never writes.
-  // Give and Take never reaches the network list: writesToSheet(host, form) says no for its forms.
-  // Its own newsletter box is the one way in: ticked, with the email confirmed by the code, the name
-  // and email (never the ask or offer) are added after the email to Scooter has gone (below).
-  const sheetWrite = isProbe ? Promise.resolve('skipped') : gtKind ? Promise.resolve('not_applicable') : addToNetworkSheet(fields, env, request, site);
+  // Give and Take and Network OS forms never write the contacts tab from here (NEVER_SHEET_FORMS):
+  // they are already in Network OS's review queue, newsletter consent included.
+  const sheetWrite = isProbe ? Promise.resolve('skipped') : nosMail ? Promise.resolve('not_applicable') : addToNetworkSheet(fields, env, request, site);
   // A productions inquiry also lands in Scooter's own dashboard (his private database on this same
   // Pages project), beside his form's responses (Scooter, 14 Nov 2026: "Wire the forms on my live
   // sites to feed this same flow"). Never a network sheet; it never changes what the visitor sees.
@@ -602,23 +758,18 @@ export async function onRequestPost({ request, env, waitUntil }) {
 
   // Only the traps are stripped from the notification. company_website is real
   // founder-supplied data the fund wants, so it stays in the email body.
-  const lines = Object.entries(fields)
-    .filter(([k]) => !HONEYPOT_FIELDS.includes(k) && k !== TURNSTILE_FIELD)
-    .map(([k, v]) => (k === FILE_FIELD && v ? `${k}: ${clean(v)} (attached to this email)` : `${k}: ${clean(v)}`))
-    .concat(deck === 'not_attached' ? ['deck_file: a file was sent but NOT attached (the bot check could not run), so the sender was asked to email it'] : [])
-    .concat([`submitted_at: ${new Date().toISOString()}`])
-    .join('\n');
+  const lines = leadMailLines(fields, deck);
   // A productions inquiry is read on Scooter's phone (Scooter, 15 Nov 2026): his own layout, no
   // empty or tracking lines, a link to Inquiries. Every other site keeps its raw field list.
-  const inquiry = siteForHost(host) === 'productions' ? productionsInquiryMail(fields, request.url) : null;
+  const inquiry = siteForHost(host) === 'productions' ? productionsInquiryMail(fields, request.url, new Date(), env) : null;
   const mail = {
     to,
     replyTo: email,
     // One line, always: no visitor text can add a header. A TEST submission says so up front.
-    subject: `${isProbe ? '[probe] ' : ''}${!inquiry && !isProbe && isTestInquiry(fields, request.url) ? 'TEST: ' : ''}${inquiry ? inquiry.subject : gtMail ? gtMail.subject : isCommunityViabilityAssessment
+    subject: `${isProbe ? '[probe] ' : ''}${!inquiry && !isProbe && isTestInquiry(fields, request.url, env) ? 'TEST: ' : ''}${inquiry ? inquiry.subject : nosMail ? nosMail.subject : isCommunityViabilityAssessment
       ? `New Community Viability Assessment — ${clean(fields.organization) || email}`
       : `New enquiry from ${site}`}`.replace(/[\r\n]+/g, ' '),
-    text: inquiry ? inquiry.text : gtMail ? `${gtMail.text}\n\nSubmitted from: ${request.url}` : `${lines}\n\nSubmitted from: ${request.url}`,
+    text: inquiry ? inquiry.text : nosMail ? `${nosMail.text}\n\nSubmitted from: ${request.url}` : `${lines}\n\nSubmitted from: ${request.url}`,
     ...(inquiry ? { html: inquiry.html } : {}),
     deckFile
   };
@@ -643,45 +794,68 @@ export async function onRequestPost({ request, env, waitUntil }) {
   // For the alarm, an unconfigured channel is a broken channel: the lead has one way out, not two.
   const alarmChannels = {};
   for (const [ch, v] of Object.entries(delivery.channels)) alarmChannels[ch] = !bothUnconfigured && v === 'not_configured' ? 'failed' : v;
-  later(reportOutcome(env, {
+  // Reported once the sheet write has finished, so a lost save alarms like a lost email.
+  // email_hash and test feed the hourly watch's ledger (functions/_lib/lead-watch.mjs): the hash lets
+  // it ask Network OS whether this lead owns a contacts row, without the address leaving this site.
+  // The status this submission is answered with (below): the hourly watch matches Cloudflare's 200s
+  // to ledger rows that say 200. A kept Give & Take or form answer is 200 even when no email went out.
+  const answered = !delivered && !nosMail ? (bothUnconfigured ? 503 : 502) : 200;
+  later(sheetWrite.then(async (sheet) => reportOutcome(env, {
     host, form: formName, delivered, delivered_by: delivery.deliveredBy, channels: alarmChannels,
-    bot_check: botCheck, quota, error, detail: delivery.detail
-  }));
+    bot_check: botCheck, quota, error, detail: delivery.detail, sheet,
+    email_hash: await contactEmailHash(email), test: isTestInquiry(fields, request.url, env), started_at: startedAt, answered
+  })));
+  const sheetSoFar = () => within(sheetWrite, SHEET_WAIT_MS, 'pending');
 
-  if (!delivered) {
+  // A Give and Take ask or a form answer is already KEPT in Network OS's review queue, so a failed
+  // email (alarmed above) does not lose it and the visitor is not asked to send it twice.
+  if (!delivered && !nosMail) {
     console.error('lead delivery failed on every channel', JSON.stringify({ host, form: formName, channels: delivery.channels, detail: delivery.detail }));
     await dashboardKept;
-    // Nobody was told about this ask or offer, so it is not kept to sit unseen; the visitor sends again.
-    if (gtSaved) await forget(env, gtKind, gtSaved);
-    return json({ ok: false, error, sheet: await sheetWrite, bot_check: botCheck, lane, deck, channels: delivery.channels }, bothUnconfigured ? 503 : 502);
+    return json({ ok: false, error, sheet: await sheetSoFar(), bot_check: botCheck, lane, deck, channels: delivery.channels }, bothUnconfigured ? 503 : 502);
   }
 
   // The email is delivered, so the visitor succeeded. The sheet result is
   // reported, never allowed to overturn that.
   await dashboardKept;
-  // On a preview deployment only (mayReturnReviewLinks: the preview environment's own flag, never the
-  // hostname alone), the ask's review links come back too, so `npm run first-run` can approve its own
-  // TEST ask end to end. Production never returns them, on any of its hosts: there they are in
-  // Scooter's email alone.
-  const gtOut = gtKind ? { give_take: 'saved', ...(gtLinks && mayReturnReviewLinks(env, host) ? { review: gtLinks } : {}) } : {};
-  const sheet = gtKind && wantsNewsletter(fields)
-    ? await addToNetworkSheet({ lead_type: NEWSLETTER_FORM, site: 'community', name: clean(fields.name), email, source_page: clean(fields.source_page) || '/give-and-take', newsletter: 'yes', email_confirmed: 'yes' }, env, request, site)
-    : await sheetWrite;
-  return json({ ok: true, sheet, bot_check: botCheck, lane, deck, delivered_by: delivery.deliveredBy, channels: delivery.channels, ...gtOut }, 200);
+  const nosOut = nosMail ? { kept: 'network_os', ...(gtKind ? { give_take: 'saved' } : { form: 'saved' }), ...(nosId ? { id: nosId } : {}) } : {};
+  const sheet = await sheetSoFar();
+  if (sheet === 'ok' && (formName === 'community_join' || formName === 'community_join_home')) {
+    await invalidateMemberCountCache(host);
+  }
+  return json({ ok: true, ...(ourTest ? { test_inbox: true } : {}), sheet, bot_check: botCheck, lane, deck, delivered_by: delivery.deliveredBy, channels: delivery.channels, ...nosOut }, 200);
 }
 
 const escapeHtml = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 
 /**
- * A submission is a TEST when it came through a preview deployment (pages.dev, localhost) or its
- * name, organization or email says test (a reserved .test / example domain, or the word "test").
+ * A TEST submission we made ourselves: marked TEST (isTestInquiry) AND sent from an address in
+ * LEAD_TEST_TO (a +tag allowed). Its email goes to LEAD_TEST_TO only. A keyword alone never reroutes
+ * a real person's lead: the address has to be ours.
  */
-export function isTestInquiry(fields, requestUrl) {
+export function isOurTest(fields, env, requestUrl) {
+  const ours = parseAddressList(env && env.LEAD_TEST_TO).map((a) => a.toLowerCase());
+  if (!ours.length) return false;
+  const email = clean(fields.email).toLowerCase().replace(/\+[^@]*@/, '@');
+  return ours.includes(email) && isTestInquiry(fields, requestUrl, env);
+}
+
+/**
+ * A submission is a TEST when it came through a preview deployment (pages.dev, localhost), its email
+ * is at a reserved domain no person can own (.test, example.com/.org/.net, RFC 2606), its name or
+ * organization is marked with the word TEST in capitals, or it comes from our own test inbox
+ * (env.LEAD_TEST_TO) with a +test tag (the email-only newsletter form has no name to mark). Never a
+ * word in lower or mixed case: a real founder named "Celeste Testa", "Test Kitchen LLC" or
+ * "jane.test@gmail.com" is a real lead, and a TEST lead is never alerted by the hourly watch.
+ */
+export function isTestInquiry(fields, requestUrl, env = {}) {
   const host = new URL(requestUrl).hostname.toLowerCase();
   if (isPreviewHost(host)) return true;
   const email = clean(fields.email).toLowerCase();
   if (/\.test$/.test(email) || /@(?:[^@]+\.)?example\.(?:com|org|net)$/.test(email)) return true;
-  return [fields.name, fields.organization, email.split('@')[0]].some((v) => /(^|[^a-z])test([^a-z]|$)/i.test(clean(v)));
+  const tagged = email.match(/^([^@+]+)\+test(?:[-_.][^@]*)?@(.+)$/);
+  if (tagged && parseAddressList(env && env.LEAD_TEST_TO).includes(`${tagged[1]}@${tagged[2]}`)) return true;
+  return [fields.name, fields.organization].some((v) => /(^|[^A-Za-z])TEST([^A-Za-z]|$)/.test(clean(v)));
 }
 
 /** "Saturday, November 15, 2026 at 3:42 PM EST": the moment it arrived, in Eastern time. */
@@ -713,7 +887,21 @@ export function eventDatesFrom(fields) {
   return { start, end, words: start && end && start !== end ? `${say(start)} to ${say(end)}` : say(start || end) };
 }
 
-export function productionsInquiryMail(fields, requestUrl, now = new Date()) {
+/**
+ * Where an inquiry email's "Open in the dashboard" goes (Scooter, 19 Nov 2026: "Please confirm new
+ * inquiry emails link to the live dashboard, not the preview address"). Every production host (the
+ * apex, www, the aliases, the project's own pages.dev name) links to the live dashboard; only a
+ * Pages preview of a branch, or a local run, links to itself, and those emails are marked TEST.
+ */
+export const LIVE_DASHBOARD_ORIGIN = 'https://westpeekproductions.com';
+export function inquiryDashboardOrigin(requestUrl) {
+  const u = new URL(requestUrl);
+  const host = u.hostname.toLowerCase();
+  const preview = host.endsWith('.west-peek-productions.pages.dev') || host === 'localhost' || host === '127.0.0.1';
+  return preview ? u.origin : LIVE_DASHBOARD_ORIGIN;
+}
+
+export function productionsInquiryMail(fields, requestUrl, now = new Date(), env = {}) {
   const v = (k) => clean(fields[k]);
   const name = v('name');
   const org = v('organization') || v('company');
@@ -721,8 +909,8 @@ export function productionsInquiryMail(fields, requestUrl, now = new Date()) {
   const choice = v('need_type') === 'Other' ? (v('need_other') ? `Something else: ${v('need_other')}` : 'Something else') : v('need_type');
   const needs = [choice, v('initiative') || v('message')].filter(Boolean).join(' — ');
   const heard = [v('heard_about'), v('heard_about_detail')].filter(Boolean).join(' · ');
-  const dashboard = `${new URL(requestUrl).origin}/dashboard/inquiries`;
-  const test = isTestInquiry(fields, requestUrl);
+  const dashboard = `${inquiryDashboardOrigin(requestUrl)}/dashboard/inquiries`;
+  const test = isTestInquiry(fields, requestUrl, env);
   const events = eventDatesFrom(fields);
   const rows = [
     ['Name', name], ['Email', email], ['Organization', org], ['Title', v('job_title')], ['Service', v('service')],
@@ -849,18 +1037,32 @@ export async function reportOutcome(env, outcome) {
   if (mailerReady(env)) {
     try {
       const res = await callMailer(env, '/report', outcome);
-      if (res.ok) return 'reported';
+      if (res.ok) {
+        // The Worker is deployed by hand and can run older code than this site. Every incident it
+        // did not judge (an older copy answers with no `judged` list) is alarmed from here.
+        const body = await res.json().catch(() => null);
+        const judged = Array.isArray(body && body.judged) ? body.judged : [];
+        const unknown = incidents.filter((code) => !judged.includes(code));
+        if (!unknown.length) return 'reported';
+        outcome = { ...outcome, detail: `${outcome.detail || ''} | the alarm Worker does not know: ${unknown.join(', ')}` };
+        return alarmDirect(env, outcome, unknown, 'alarm_worker_outdated');
+      }
       outcome = { ...outcome, detail: `${outcome.detail || ''} | report: ${res.status}` };
     } catch (err) {
       outcome = { ...outcome, detail: `${outcome.detail || ''} | report: ${String(err).slice(0, 120)}` };
     }
   }
   if (!incidents.length) return 'nothing_to_report';
-  const codes = [...incidents, 'mailer_unreachable'];
+  return alarmDirect(env, outcome, incidents, 'mailer_unreachable');
+}
+
+/** Alarm each code straight to FORMS_ALARM_TO through Resend (deduped per code per hour). */
+async function alarmDirect(env, outcome, incidents, why) {
+  const codes = [...incidents, why];
   let sent = 0;
   for (const code of codes) {
     if (!(await claimDirectAlarm(code))) continue;
-    const mail = alarmEmail({ code, record: { first_seen: 'unknown (the alarm Worker could not be reached, so no history)', count: 'at least 1', delivered: outcome.delivered ? 'at least 1' : 0, lost: outcome.delivered ? 0 : 'at least 1', last_detail: outcome.detail }, outcome });
+    const mail = alarmEmail({ code, record: { first_seen: why === 'mailer_unreachable' ? 'unknown (the alarm Worker could not be reached, so no history)' : 'unknown (the alarm Worker runs older code that does not know this alarm)', count: 'at least 1', delivered: outcome.delivered ? 'at least 1' : 0, lost: outcome.delivered ? 0 : 'at least 1', last_detail: outcome.detail }, outcome });
     for (const to of parseAddressList(env.FORMS_ALARM_TO)) {
       const r = await sendViaResend(env, { to, subject: mail.subject, text: mail.text });
       if (r.status === 'ok') sent += 1;
@@ -895,6 +1097,8 @@ export function onRequestGet({ request, env } = {}) {
     body.bot_check = state;
     // The site key is public by design; the page needs it to render the widget.
     if (state === 'ok') body.turnstile_site_key = clean(env.TURNSTILE_SITE_KEY);
+    // Whether our TEST submissions have their own inbox (the e2e refuses to send on production without it).
+    body.test_inbox = parseAddressList(env && env.LEAD_TEST_TO).length ? 'configured' : 'missing';
   }
   return json(body, 405);
 }

@@ -2,6 +2,10 @@
 
 This repository is governed by the user's local Repo Operator system.
 
+## Docs first
+
+Before using a library, framework, API or cloud service, read its current official docs for the version in this repo's lockfile or pins: the vendor's docs site, its `llms.txt` or `--help`; for Anthropic and Claude docs, the Claude Docs MCP when it is connected. Never write against memory of an API. Cite the doc URL in the PR body.
+
 ## Source of authority
 Read repo-local authority first. Global Repo Work OS and active tools: `~/repo-tools/reference-authorities/repo-work-os` and `~/repo-tools/manifests/ACTIVE_SCRIPTS.md`. Hallmark: `~/repo-tools/reference-authorities/hallmark`.
 

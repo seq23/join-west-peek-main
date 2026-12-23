@@ -39,8 +39,14 @@ export const INCIDENTS = {
   delivery_not_configured: 'Neither way of delivering form submissions is set up on this site. Visitors saw an error.',
   bot_check_not_configured: 'The bot check (Turnstile) has no keys on this site, so its form submissions are being REFUSED. Visitors saw an error and were shown the email fallback. Set TURNSTILE_SITE_KEY and TURNSTILE_SECRET_KEY on its Pages project.',
   bot_check_unavailable: 'The bot check (Turnstile) could not be reached. Submissions were still delivered, but unchecked: without attachments and within the daily caps.',
+  handler_crashed: 'The form handler crashed on a submission. The visitor was shown the error with the email address to write to instead; nothing was delivered or saved. The detail line has the error.',
+  sheet_failed: 'A form submission reached the inbox by email but was NOT saved to the contacts tab of the master network sheet (the Network OS intake door failed or timed out). Add that person by hand from the email.',
+  sheet_not_configured: 'This site has no Network OS intake address or secret, so form submissions reach the inbox by email but are NOT saved to the master network sheet.',
   count_unreadable: 'The daily submission count (forms-mailer KV) could not be read. Unchecked submissions are being REFUSED with a "try again" message; checked ones are still delivered.',
+  alarm_worker_outdated: 'The alarm Worker (west-peek-forms-mailer) runs older code than the site and did not recognise this alarm, so the site sent it directly. Redeploy it: npm run mailer:deploy.',
   mailer_unreachable: 'The Cloudflare email Worker could not be reached from the site, so alarms are going out through Resend directly.',
+  editor_code_failed: 'A sign-in code for the site words editor could not be emailed (both Cloudflare email and Resend failed). The person signing in was told a code is on its way, but none arrived, so they cannot get in to edit the site.',
+  editor_code_not_configured: 'The site words editor has no way to email sign-in codes on this site (neither Cloudflare email nor Resend is set up), so nobody can sign in to edit the site.',
   cloudflare_unverified: 'Cloudflare email (the main way form submissions reach you) is waiting for its address to be verified. Submissions still reach you through Resend. Open the Cloudflare verification email sent to the address under Detail and click the link; nothing else needs changing.'
 };
 
@@ -53,12 +59,17 @@ export function incidentsFor(outcome) {
   if (outcome.bot_check === 'not_configured') codes.push('bot_check_not_configured');
   if (outcome.bot_check === 'unavailable') codes.push('bot_check_unavailable');
   if (outcome.quota === 'unreadable') codes.push('count_unreadable');
+  if (outcome.sheet === 'failed') codes.push('sheet_failed');
+  if (outcome.sheet === 'not_configured') codes.push('sheet_not_configured');
   const ch = outcome.channels || {};
   if (ch.cloudflare === 'failed') codes.push('cloudflare_failed');
   if (ch.cloudflare === 'unverified') codes.push('cloudflare_unverified');
   if (ch.resend === 'failed') codes.push('resend_failed');
   if (outcome.error === 'delivery_failed') codes.push('delivery_failed');
   if (outcome.error === 'delivery_not_configured') codes.push('delivery_not_configured');
+  if (outcome.error === 'handler_crashed') codes.push('handler_crashed');
+  if (outcome.editor_code === 'failed') codes.push('editor_code_failed');
+  if (outcome.editor_code === 'not_configured') codes.push('editor_code_not_configured');
   return codes;
 }
 
@@ -67,10 +78,12 @@ export function healthyFor(outcome) {
   const codes = [];
   if (outcome.bot_check === 'ok') codes.push('bot_check_not_configured', 'bot_check_unavailable');
   if (outcome.quota === 'ok') codes.push('count_unreadable');
+  if (outcome.sheet === 'ok') codes.push('sheet_failed', 'sheet_not_configured');
   const ch = outcome.channels || {};
   if (ch.cloudflare === 'ok') codes.push('cloudflare_failed', 'cloudflare_unverified', 'mailer_unreachable');
   if (ch.resend === 'ok') codes.push('resend_failed');
-  if (outcome.delivered) codes.push('delivery_failed', 'delivery_not_configured');
+  if (outcome.delivered) codes.push('delivery_failed', 'delivery_not_configured', 'handler_crashed');
+  if (outcome.editor_code === 'ok') codes.push('editor_code_failed', 'editor_code_not_configured');
   return codes;
 }
 
@@ -129,6 +142,7 @@ function line(label, value) {
 
 export function alarmEmail({ code, record, outcome }, { test = false } = {}) {
   const tag = test ? 'TEST - ' : '';
+  if (isEditorCode(code)) return editorAlarmEmail({ code, record, outcome }, tag, test);
   const delivered = outcome.delivered
     ? `Yes. This submission still reached the inbox, through ${outcome.delivered_by === 'cloudflare' ? 'Cloudflare email' : 'Resend'}.`
     : 'NO. This submission was not delivered. The visitor saw "We could not send that just now" and the email fallback.';
@@ -150,10 +164,36 @@ export function alarmEmail({ code, record, outcome }, { test = false } = {}) {
     `You get at most one of these ${ALARM_INTERVAL_FOR[code] ? 'a day' : 'an hour'} for this problem, and a "fixed" email when a later submission works.`,
     'Runbook: RUNBOOK.md in seq23/join-west-peek-main, section "Lead delivery and alarms".'
   ].filter((s, i) => i !== 0 || s).join('\n');
-  return { subject: `${tag}[West Peek forms] ${outcome.delivered ? 'Problem' : 'LEADS LOST'}: ${code} on ${outcome.host || 'a site'}`, text };
+  return { subject: `${tag}[West Peek forms] ${outcome.editor_code ? 'Editor sign-in broken' : outcome.delivered ? 'Problem' : 'LEADS LOST'}: ${code} on ${outcome.host || 'a site'}`, text };
+}
+
+/** The site words editor's sign-in code incidents: about a code email, never a visitor's form. */
+const isEditorCode = (code) => /^editor_code_/.test(String(code));
+function editorAlarmEmail({ code, record, outcome }, tag, test) {
+  const text = [
+    test ? 'THIS IS A TEST of the editor sign-in alarm. Nothing is broken.\n' : '',
+    INCIDENTS[code] || code,
+    '',
+    line('What broke', code),
+    line('Since', record.first_seen),
+    line('Sign-in codes not emailed so far', record.count),
+    line('Site', outcome.host || 'unknown'),
+    line('Detail', record.last_detail || 'none'),
+    '',
+    'No visitor form is affected by this; only signing in to the site words editor (/edit-7k3q) is.',
+    `You get at most one of these ${ALARM_INTERVAL_FOR[code] ? 'a day' : 'an hour'} for this problem, and a "fixed" email when a later code is emailed.`,
+    'Runbook: RUNBOOK.md in seq23/join-west-peek-main, section "Lead delivery and alarms".'
+  ].filter((s, i) => i !== 0 || s).join('\n');
+  return { subject: `${tag}[West Peek forms] Editor sign-in broken: ${code} on ${outcome.host || 'a site'}`, text };
 }
 
 export function fixedEmail({ code, record, outcome }) {
+  if (isEditorCode(code)) {
+    return {
+      subject: `[West Peek forms] Fixed: ${code}`,
+      text: [`Fixed: ${code}. A sign-in code for the site words editor on ${outcome.host || 'a site'} was just emailed again.`, '', line('Broken since', record.first_seen), line('Last failure', record.last_seen), line('Sign-in codes not emailed', record.count)].join('\n')
+    };
+  }
   const text = [
     `Fixed: ${code}. A form submission on ${outcome.host || 'a site'} just worked again.`,
     '',

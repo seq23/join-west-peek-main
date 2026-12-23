@@ -14,7 +14,12 @@
  * another site's ID; Microsoft Clarity or any other tracker; and, on
  * Productions, a favicon that is not the WP mark, a link preview that is not
  * the "We make people care" card (or an image that does not load), or the old
- * preview/client-permission line. Every link checked is printed, one per line.
+ * preview/client-permission line. On joinwestpeek.com it also reads /api/member-count, the number
+ * the homepage Join button shows ("Join the other X community members", Scooter, 1 Dec 2026: "Use
+ * the real number"): on the live host it must be a real whole count (1 or more) or the run fails, so
+ * the live links never go back while the button falls back to "Join West Peek"; the count is printed.
+ * A preview host that is not linked to Network OS may answer 503 there and is reported, not failed.
+ * Every link checked is printed, one per line.
  * Prints `LIVE_LINKS OK <n> links` when all passed; exits 1 otherwise, and 2
  * (NAMED STOP no_hosts) when it was given nothing to check.
  */
@@ -67,6 +72,17 @@ export function checkPage(site, html) {
   return errs;
 }
 
+const LIVE_COMMUNITY = new Set(["joinwestpeek.com", "www.joinwestpeek.com"]);
+
+/** The Join button's count as LAND must see it. Returns { errs, note }. */
+export function checkMemberCount(host, status, body) {
+  const live = LIVE_COMMUNITY.has(String(host).toLowerCase());
+  const n = body && body.ok === true ? body.count : undefined;
+  if (status === 200 && Number.isInteger(n) && n >= 1 && n <= 10_000_000) return { errs: [], note: `Join button count ${n}` };
+  if (!live && status === 503) return { errs: [], note: "Join button count not linked on this preview (503); it reads 'Join West Peek'" };
+  return { errs: [`Join button count not real: status ${status}, ${JSON.stringify(body)}`], note: "" };
+}
+
 async function main() {
   const hosts = hostsFromArgs(process.argv.slice(2));
   let failed = 0, links = 0;
@@ -88,8 +104,17 @@ async function main() {
         const fav = await fetch(base + "/assets/img/favicon-32.png");
         if (fav.status !== 200) errs.push(`favicon → ${fav.status}`);
       }
+      let extra = "";
+      if (site === "community" && path === "/") {
+        let mc = { status: 0, body: null };
+        try { const r = await fetch(base + "/api/member-count", { headers: { accept: "application/json", "user-agent": "west-peek-live-links" } }); mc = { status: r.status, body: await r.json().catch(() => null) }; }
+        catch (e) { mc = { status: 0, body: { error: e.message } }; }
+        const got = checkMemberCount(new URL(base).host, mc.status, mc.body);
+        errs.push(...got.errs);
+        if (got.note) extra = `, ${got.note}`;
+      }
       if (errs.length) { failed++; console.log(`FAIL ${url} — ${errs.join("; ")}`); }
-      else console.log(`ok   ${url} — 200, one GA4 tag ${GA[site]}, no other tracking`);
+      else console.log(`ok   ${url} — 200, one GA4 tag ${GA[site]}, no other tracking${extra}`);
     }
   }
   if (!links) { console.log("NAMED STOP no_hosts — nothing to check"); process.exit(2); }

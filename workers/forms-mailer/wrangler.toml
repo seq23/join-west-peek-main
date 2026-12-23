@@ -7,6 +7,9 @@
 # Secrets (set from the West Peek OS vault, never committed): FORMS_MAILER_SECRET,
 # FORMS_PROBE_SECRET, RESEND_API_KEY (vault WP_FORMS_RESEND_API_KEY), FORMS_ALARM_TO (the three
 # alarm addresses; an owner address list, so it lives in the vault, not in this public repo).
+# The hourly lead watch (functions/_lib/lead-watch.mjs) adds three, set by
+# scripts/ops/set_watch_secrets.mjs from the vault: WATCH_ALERT_TO (her alert inbox), CF_ANALYTICS_TOKEN
+# (zone analytics read on westpeek.ventures and joinwestpeek.com), WP_NETWORK_OS_INTAKE_SECRET.
 name = "west-peek-forms-mailer"
 main = "src/index.js"
 compatibility_date = "2026-10-01"
@@ -15,6 +18,8 @@ preview_urls = false
 
 [vars]
 EMAIL_FROM = "West Peek <hello@joinwestpeek.com>"
+# Where the watch asks which leads own a contacts row (POST /api/intake/site-form-check).
+NETWORK_OS_ORIGIN = "https://network.joinwestpeek.com"
 
 # Email Routing on joinwestpeek.com: sends to the account's verified destination addresses.
 [[send_email]]
@@ -29,8 +34,10 @@ id = "c2d479e283de43549e1671a74d6fbfa2"
 # The probe at 8 AM Central: westpeek.ventures every day, all three sites on Mondays. Cron is UTC,
 # so it fires at 13:00 (CDT) and 14:00 (CST) every day and probeSitesFor() runs only the one that
 # is 8 AM in Chicago. No change at DST.
+# :25 every hour = the lead watch (functions/_lib/lead-watch.mjs); :55 every hour = watchAlive, the
+# check that the :25 watch is still finishing its runs. Both are UTC minutes, so DST changes nothing.
 [triggers]
-crons = ["0 13,14 * * *"]
+crons = ["0 13,14 * * *", "25 * * * *", "55 * * * *"]
 
 [observability]
 enabled = true
