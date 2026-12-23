@@ -61,6 +61,9 @@ jobs:
       - name: Build all three sites
         run: npm run build
 
+      - name: Update window, 404 names, JSON-LD names, join privacy line, 16px form text (built output)
+        run: node scripts/test_update_window.mjs
+
       # The build only proves files were copied. This proves the forms actually
       # transmit: every field named, every form wired to an endpoint, no
       # onsubmit="return false", no file input without a declared transport,

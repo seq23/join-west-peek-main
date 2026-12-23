@@ -203,7 +203,7 @@ if (target === "community") {
     ...(index.match(/<link[^>]+rel=["'](?:stylesheet|preconnect|icon|apple-touch-icon)["'][^>]*>/gi) || []),
   ].join("\n");
   const footer = (index.match(/<footer[\s\S]*?<\/footer>/i) || [""])[0];
-  const titleRaw = (index.match(/<title>([^<]*)<\/title>/i) || [, "This site"])[1];
+  const titleRaw = (index.match(/<title[^>]*>([^<]*)<\/title>/i) || [, "This site"])[1];
   const siteName = titleRaw.split(/\s+[|\u2014-]\s+/)[0].trim();
   const esc = (v) => String(v).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
   fs.writeFileSync(path.join(out, "404.html"), `<!doctype html>
@@ -268,6 +268,7 @@ const htmlFiles = (dir, acc = []) => {
 };
 
 const escAttr = (v) => String(v).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const decodeEntities = (v) => v.replace(/&(middot|amp|lt|gt|quot|rsquo|lsquo|ndash|mdash|#39);/g, (_, n) => ({ middot: "\u00b7", amp: "&", lt: "<", gt: ">", quot: '"', rsquo: "\u2019", lsquo: "\u2018", ndash: "\u2013", mdash: "\u2014", "#39": "'" }[n]));
 const textOf = (re, html) => { const m = html.match(re); return m ? m[1].trim() : ""; };
 
 /** Public URL for an output file, matching how Cloudflare Pages serves it. */
@@ -292,7 +293,8 @@ function publicUrl(abs) {
     if (/"@type"\s*:\s*"Organization"/.test(html)) continue;
     if (!/<\/head>/i.test(html)) continue;
     const url = textOf(/<link[^>]+rel=["']canonical["'][^>]+href=["']([^"']+)["']/i, html) || publicUrl(abs);
-    const name = textOf(/<title>([^<]*)<\/title>/i, html) || site.siteName;
+    // <title data-edit="..."> too, and entities decoded: JSON-LD is not HTML, so "&middot;" would show literally.
+    const name = decodeEntities(textOf(/<title[^>]*>([^<]*)<\/title>/i, html)) || site.siteName;
     const description = textOf(/<meta[^>]+name=["']description["'][^>]+content=["']([^"']*)["']/i, html);
     const graph = [
       {

@@ -441,39 +441,17 @@
   }
 
   // ---------------------------------------------------------------- The Update:
-  // countdown + gated multi-step wizard. Same window functions/update.js
-  // enforces server-side; this is what actually shows/hides on a page that
-  // did arrive with the form in it (window open, or a *.pages.dev preview),
-  // renders the countdown copy, and drives the step/progress-bar UI.
+  // gated multi-step wizard. functions/update.js decides whether the form is on the page at all
+  // (the window is the first month of each quarter, see functions/_lib/update-window.mjs) and
+  // writes the real next-open date into the closed notice. So when the form arrived, it is open
+  // (or a *.pages.dev preview): show it and drive the step/progress-bar UI. No dates live here.
   (function updateWindow() {
     var countdownEl = document.getElementById('update-countdown');
     var formWrap = document.getElementById('update-form-wrap');
     if (!countdownEl || !formWrap) return;
-
-    var OPENS_AT = Date.parse('2026-10-01T04:00:00Z');   // Oct 1 2026 00:00 ET (EDT)
-    var CLOSES_AT = Date.parse('2026-11-01T03:59:59Z');  // Oct 31 2026 23:59:59 ET (EDT)
-    var NEXT_OPENS_AT = Date.parse('2027-01-01T05:00:00Z'); // Jan 1 2027 00:00 ET (EST)
-
-    var isPreview = /\.pages\.dev$/.test(window.location.hostname);
-    var now = Date.now();
-    var isOpen = now >= OPENS_AT && now <= CLOSES_AT;
-
-    if (isPreview || isOpen) {
-      countdownEl.hidden = true;
-      formWrap.hidden = false;
-      wireUpdateSteps(formWrap);
-    } else {
-      formWrap.hidden = true;
-      countdownEl.hidden = false;
-      var target = now < OPENS_AT ? OPENS_AT : NEXT_OPENS_AT;
-      var days = Math.max(0, Math.ceil((target - now) / 86400000));
-      var textEl = document.getElementById('update-countdown-text');
-      if (textEl) {
-        textEl.textContent = days <= 0
-          ? 'The Q4 Update opens today.'
-          : 'The Q4 Update opens in ' + days + ' day' + (days === 1 ? '' : 's') + ' (October 1) and stays open through the end of the month.';
-      }
-    }
+    countdownEl.hidden = true;
+    formWrap.hidden = false;
+    wireUpdateSteps(formWrap);
   })();
 
   function wireUpdateSteps(formWrap) {
