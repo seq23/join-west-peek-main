@@ -17,6 +17,8 @@
     "portfolio:status": "node scripts/portfolio_status.mjs --write",
     "validate:community-site": "node scripts/validate_community_site.mjs",
     "validate:site-words": "node scripts/validate_site_words.mjs",
+    "validate:guides": "node scripts/validate_guides.mjs",
+    "test:guides": "node scripts/test_guides_check.mjs",
     "site-words:key": "node scripts/site_words_key.mjs",
     "site-words:setup": "node scripts/site_words_setup.mjs",
     "test:site-words": "node scripts/test_site_words.mjs",

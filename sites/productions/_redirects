@@ -26,3 +26,13 @@
 # "Get in touch" replaces "Start a project", button and page (Scooter, 15 Nov 2026).
 /start                                           /get-in-touch                        301
 /start.html                                      /get-in-touch                        301
+
+# Planning guides moved under /guides/ (virtualagency fold, Dec 2026). One hop, to the final apex URL.
+/event-production-cost                           /guides/event-production-cost                           301
+/event-production-cost.html                      /guides/event-production-cost                           301
+/how-to-choose-a-virtual-event-platform          /guides/how-to-choose-a-virtual-event-platform          301
+/how-to-choose-a-virtual-event-platform.html     /guides/how-to-choose-a-virtual-event-platform          301
+/in-house-vs-agency-event-production             /guides/in-house-vs-agency-event-production             301
+/in-house-vs-agency-event-production.html        /guides/in-house-vs-agency-event-production             301
+/virtual-event-planning-checklist                /guides/virtual-event-planning-checklist                301
+/virtual-event-planning-checklist.html           /guides/virtual-event-planning-checklist                301
