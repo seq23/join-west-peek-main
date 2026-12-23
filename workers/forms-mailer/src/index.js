@@ -19,6 +19,7 @@
 import {
   applyOutcome, alarmEmail, fixedEmail, alarmAvoids, incidentsFor, parseAddressList, signProbe, PROBE_HEADER, PROBE_TO
 } from '../../../functions/_lib/lead-delivery.mjs';
+import { screenEntry } from '../../../functions/_lib/lead-screen.mjs';
 import { recordLead, recordProbe, runLeadWatch, watchAlive, WATCH_CRON, ALIVE_CRON } from '../../../functions/_lib/lead-watch.mjs';
 
 export const FROM = { email: 'forms@joinwestpeek.com', name: 'West Peek forms' };
@@ -322,6 +323,7 @@ const worker = {
       if (!result.ok) console.error(`OUTPUT quota ${result.error}`, result.detail || '');
       return Response.json(result, { status: result.ok ? 200 : result.status || 503 });
     }
+    if (path === '/screen') return Response.json(await screenEntry(env, body || {}));
     if (path === '/report') return Response.json(await handleReport(env, body || {}));
     if (path === '/test-alarm') {
       const outcome = { host: 'westpeek.ventures', form: 'test', delivered: true, delivered_by: 'cloudflare' };

@@ -1,1 +1,5 @@
-{ "allow": [] }
+{
+  "allow": [
+    { "glob": "functions/_lib/lead-screen.mjs", "group": "B", "reason": "the form spam read: a Workers AI model (Mistral Small 3.1, zero data retention, no training) reads each lead entry before any email or sheet write, runs inside the forms-mailer Worker's AI binding, fails open to delivery; built-in product runtime, not a build or repair job" }
+  ]
+}

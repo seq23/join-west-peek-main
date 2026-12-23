@@ -63,7 +63,7 @@ let nextIp = 1;
 const SITES = ['joinwestpeek.com', 'westpeek.ventures', 'westpeekproductions.com'];
 
 /** A world: Cloudflare email up or down, Resend up or down, one shared KV and one clock. */
-function world({ cloudflare = 'up', resend = 'up', kv = memKV(), unverified = [], pages = {}, siteverify = 'up', sheetDoor = 'up', mailer = 'current' } = {}) {
+function world({ cloudflare = 'up', resend = 'up', kv = memKV(), unverified = [], pages = {}, siteverify = 'up', sheetDoor = 'up', mailer = 'current', ai = null } = {}) {
   const sent = { cloudflare: [], resend: [] };
   const verify = [];
   const sheet = [];
@@ -76,6 +76,8 @@ function world({ cloudflare = 'up', resend = 'up', kv = memKV(), unverified = []
     RESEND_API_KEY: 're_test',
     EMAIL_FROM: 'West Peek <hello@joinwestpeek.com>',
     ALARMS: kv,
+    SCREEN_TIMEOUT_MS: '150',
+    ...(ai ? { AI: ai } : {}),
     EMAIL: {
       send: async (msg) => {
         if (cloudflare !== 'up') throw new Error('internal error sending email');
@@ -1155,6 +1157,103 @@ try {
     const p = world();
     await submit(p, { host: 'westpeekproductions.com', body: { email: 'client@example.test', name: 'A Client', lead_type: 'productions_inquiry', message: 'hi' } });
     check('watch ledger: productions is not watched (no entry)', ledgerOf(p).length === 0, JSON.stringify(ledgerOf(p)));
+  }
+
+  // ======================================================================================
+  // The spam read (23 Dec 2026): functions/_lib/lead-screen.mjs behind the mailer's /screen. The
+  // model is a stub that answers by a marker in the entry; what a real model says about the real
+  // spam is the replay table in the PR. Everything here is about what the CODE does with an answer.
+  // ======================================================================================
+  {
+    const SPAM = { email: 'thomas@bot.example.test', name: 'Thomasarors', company: 'google', city: 'Warsaw', message: 'I wanted to know your price', lead_type: 'founder_apply' };
+    const REAL = { email: 'founder@example.test', name: 'A Founder', company: 'Harbor Labs', city: 'Memphis', message: 'We are a seed-stage company and would like to pitch.', lead_type: 'founder_apply' };
+    const verdictFor = (args) => (args.messages[1].content.includes('your price')
+      ? { response: { verdict: 'spam', confidence: 0.97, reason: 'template' } }
+      : { response: { verdict: 'real', confidence: 0.95, reason: 'a founder' } });
+    const aiOf = (answer = verdictFor) => { const calls = []; return { calls, run: async (model, args) => { calls.push({ model, args }); return typeof answer === 'function' ? answer(args) : answer; } }; };
+    const heldIn = (w) => [...w.kv.map.keys()].filter((k) => k.startsWith('held:'));
+    const mailCount = (w) => allLeads(w).length;
+    const reportsOf = (w) => { const seen = []; const real = w.pagesEnv.FORMS_MAILER.fetch; w.pagesEnv.FORMS_MAILER.fetch = (u, init) => { if (new URL(u).pathname === '/report') seen.push(1); return real(u, init); }; return seen; };
+
+    // 1. Spam with no bot-check result (the lane the real spam used) is held: not emailed, not in the sheet, kept.
+    const a = world({ ai: aiOf() }); const aReports = reportsOf(a);
+    const ra = await submit(a, { host: 'westpeek.ventures', token: null, body: SPAM });
+    const heldA = heldIn(a);
+    check('spam read: unchecked spam is answered 202 ok, like a dropped replay', ra.status === 202 && ra.body.ok === true, JSON.stringify(ra));
+    check('spam read: unchecked spam sends no email on either channel', mailCount(a) === 0 && a.sent.cloudflare.length === 0 && a.sent.resend.length === 0);
+    check('spam read: unchecked spam writes no sheet row', a.sheet.length === 0, JSON.stringify(a.sheet));
+    check('spam read: unchecked spam is not reported as an accepted lead (the hourly watch would call it lost)', aReports.length === 0);
+    const rowA = heldA.length === 1 ? JSON.parse(a.kv.map.get(heldA[0])) : {};
+    check('spam read: it is kept on the held list with its fields, host and lane', rowA.fields && rowA.fields.message === 'I wanted to know your price' && rowA.host === 'westpeek.ventures' && rowA.lane === 'unchecked', JSON.stringify(rowA));
+    check('spam read: the held row never expires', heldA.length === 1 && a.kv.opts.get(heldA[0]) === undefined);
+    const msgA = a.workerEnv.AI.calls[0] ? a.workerEnv.AI.calls[0].args.messages[1].content : '';
+    check('spam read: the model sees the typed fields, not the bot-check token', msgA.includes('Thomasarors') && !/cf-turnstile|bot_token|0x4AAAA/.test(msgA) && !msgA.includes('pass'), msgA.slice(0, 200));
+
+    // 2. Spam that passed Turnstile is held as well.
+    const b = world({ ai: aiOf() });
+    const rb = await submit(b, { host: 'joinwestpeek.com', token: 'pass', body: SPAM });
+    check('spam read: spam that passed Turnstile is held too', rb.status === 202 && mailCount(b) === 0 && heldIn(b).length === 1 && JSON.parse(b.kv.map.get(heldIn(b)[0])).lane === 'checked', JSON.stringify(rb));
+
+    // 3. A real person is delivered, on both lanes, with the model asked once.
+    const c = world({ ai: aiOf() });
+    const rc = await submit(c, { host: 'westpeek.ventures', token: null, body: REAL });
+    const rc2 = await submit(c, { host: 'westpeek.ventures', token: 'pass', body: REAL });
+    check('spam read: a real person with no bot-check result is delivered', rc.status === 200 && rc.body.ok === true && rc.body.lane === 'unchecked' && mailCount(c) === 2, JSON.stringify(rc));
+    check('spam read: a real person who passed Turnstile is delivered and reaches the sheet', rc2.status === 200 && rc2.body.lane === 'checked' && c.sheet.length === 2 && heldIn(c).length === 0, JSON.stringify(rc2));
+
+    // 4. Every failure of the screen delivers.
+    const failures = {
+      'the model throws': aiOf(() => { throw new Error('AiError: 3040: capacity temporarily exceeded'); }),
+      'the model never answers': aiOf(() => new Promise(() => {})),
+      'the model answers prose': aiOf({ response: 'I think this is spam.' }),
+      'the model answers an unknown verdict': aiOf({ response: { verdict: 'maybe', confidence: 1, reason: '' } }),
+      'the model is unsure': aiOf({ response: { verdict: 'unsure', confidence: 0.99, reason: 'odd' } }),
+      'the model says spam below the bar': aiOf({ response: { verdict: 'spam', confidence: 0.6, reason: 'maybe' } }),
+      'the model answers nothing': aiOf(() => null)
+    };
+    for (const [what, ai] of Object.entries(failures)) {
+      const w = world({ ai });
+      const r = await submit(w, { host: 'westpeek.ventures', token: null, body: SPAM });
+      check(`spam read fails open: ${what}: the entry is delivered`, r.status === 200 && mailCount(w) === 1 && w.sheet.length === 1 && heldIn(w).length === 0, JSON.stringify(r));
+    }
+    const noAi = world();
+    const rn = await submit(noAi, { host: 'westpeek.ventures', token: null, body: SPAM });
+    check('spam read fails open: no AI binding on the mailer: delivered', rn.status === 200 && mailCount(noAi) === 1, JSON.stringify(rn));
+    const oldMailer = world({ ai: aiOf() }); const oldFetch = oldMailer.pagesEnv.FORMS_MAILER.fetch;
+    oldMailer.pagesEnv.FORMS_MAILER.fetch = (u, init) => (new URL(u).pathname === '/screen' ? Promise.resolve(Response.json({ ok: false, error: 'not found' }, { status: 404 })) : oldFetch(u, init));
+    const ro = await submit(oldMailer, { host: 'westpeek.ventures', token: null, body: SPAM });
+    check('spam read fails open: a mailer with no /screen route (not yet deployed): delivered', ro.status === 200 && mailCount(oldMailer) === 1, JSON.stringify(ro));
+    const crashed = world({ ai: aiOf() }); const crashFetch = crashed.pagesEnv.FORMS_MAILER.fetch;
+    crashed.pagesEnv.FORMS_MAILER.fetch = (u, init) => { if (new URL(u).pathname === '/screen') throw new Error('service binding down'); return crashFetch(u, init); };
+    const rcr = await submit(crashed, { host: 'westpeek.ventures', token: null, body: SPAM });
+    check('spam read fails open: the mailer call itself fails: delivered', rcr.status === 200 && mailCount(crashed) === 1, JSON.stringify(rcr));
+    const slow = world({ ai: aiOf() }); const slowFetch = slow.pagesEnv.FORMS_MAILER.fetch;
+    slow.pagesEnv.FORMS_MAILER.fetch = (u, init) => (new URL(u).pathname === '/screen' ? new Promise(() => {}) : slowFetch(u, init));
+    const kvPutsBefore = Date.now();
+    const rsl = await submit(slow, { host: 'westpeek.ventures', token: null, body: SPAM });
+    check('spam read fails open: the mailer never answers: delivered after the wait', rsl.status === 200 && mailCount(slow) === 1 && Date.now() - kvPutsBefore < 15000, JSON.stringify(rsl));
+    const junk = world({ ai: aiOf() }); const junkFetch = junk.pagesEnv.FORMS_MAILER.fetch;
+    junk.pagesEnv.FORMS_MAILER.fetch = (u, init) => (new URL(u).pathname === '/screen' ? Promise.resolve(Response.json({ ok: true })) : junkFetch(u, init));
+    const rj = await submit(junk, { host: 'westpeek.ventures', token: null, body: SPAM });
+    check('spam read fails open: a mailer answer that is not a clear hold (no action) delivers', rj.status === 200 && mailCount(junk) === 1, JSON.stringify(rj));
+    const noHold = memKV(); const realPut = noHold.put;
+    noHold.put = async (k, v, o) => { if (k.startsWith('held:')) throw new Error('KV PUT failed: 429 Too Many Requests'); return realPut(k, v, o); };
+    const nh = world({ ai: aiOf(), kv: noHold });
+    const rnh = await submit(nh, { host: 'westpeek.ventures', token: null, body: SPAM });
+    check('spam read fails open: a hold that cannot be written is delivered, never dropped', rnh.status === 200 && mailCount(nh) === 1 && heldIn(nh).length === 0, JSON.stringify(rnh));
+
+    // 5. A model that answers spam as a JSON string (the other shape Workers AI uses) still holds.
+    const s = world({ ai: aiOf({ response: '{"verdict":"spam","confidence":0.95,"reason":"template"}' }) });
+    const rs = await submit(s, { host: 'westpeek.ventures', token: null, body: SPAM });
+    check('spam read: a verdict returned as a JSON string is read and held', rs.status === 202 && heldIn(s).length === 1 && mailCount(s) === 0, JSON.stringify(rs));
+
+    // 6. A signed probe is never read; a flood cannot run up model calls past the daily caps.
+    const pr = world({ ai: aiOf() });
+    const rp = await submit(pr, { host: 'westpeek.ventures', headers: { 'x-wp-forms-probe': await signProbe('probe-secret', 'westpeek.ventures') }, body: { email: 'os@joinwestpeek.com', lead_type: 'probe', message: 'I wanted to know your price' } });
+    check('spam read: a signed probe is delivered and never read by the model', rp.status === 200 && pr.workerEnv.AI.calls.length === 0, JSON.stringify(rp));
+    const fl = world({ ai: aiOf() }); const flStatus = [];
+    for (let i = 0; i < 5; i += 1) flStatus.push((await submit(fl, { host: 'westpeek.ventures', token: null, ip: '198.51.100.99', body: SPAM })).status);
+    check('spam read: held spam still counts toward the daily caps, so the model is not called past them', flStatus.join() === '202,202,202,429,429' && fl.workerEnv.AI.calls.length === 3, `${flStatus} ${fl.workerEnv.AI.calls.length}`);
   }
 } finally {
   console.error = quiet;
