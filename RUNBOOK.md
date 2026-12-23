@@ -55,13 +55,16 @@ where is declared in `shared/forms-register.json` and enforced by rule FORM-10.
     lane under the caps): after the caps and before any email or sheet write, the mailer's `POST /screen`
     has Workers AI (`@cf/mistralai/mistral-small-3.1-24b-instruct`: zero data retention, no training on
     customer content) read the typed fields for meaning. Clear spam (verdict `spam`, confidence 0.9+) is
-    **held** in KV `ALARMS` (`held:<time>:<id>`, no expiry, never deleted, never emailed, never in the
+    **held** in KV `ALARMS` (`held:<time>:<id>`, expires by itself after 365 days, never emailed, never in the
     sheet) and the sender gets 202 `sheet:"skipped"` (202, so the hourly watch does not count it lost).
     Everything else is delivered, and so is every failure: no AI binding, an old mailer without
     `/screen`, a timeout, a model error, an unreadable answer, a hold that cannot be written. A signed
     probe is never read. No word list, no language filter. Read the held list with
     `node scripts/ops/held_list.mjs [--since YYYY-MM-DD]`; a real person wrongly held is answered by hand
-    from their address. The model call sits on the mailer, so `npm run mailer:deploy` ships it.
+    from their address. When someone emails asking to be removed, also run
+    `node scripts/ops/held_remove.mjs --email <address>` (looks only), then the same with
+    `--confirm <address>` to delete their held rows; do it beside Network OS's `remove_person`, which
+    cannot reach this KV. The model call sits on the mailer, so `npm run mailer:deploy` ships it.
   The hidden `website` honeypot stays. Every form carries `data-bot-check="turnstile"`; `forms.js`
   renders the widget with `execution: "execute"` and mints a token only on submit (a token minted at
   page load is never verified, which is what Cloudflare's "siteverify isn't being called" alert

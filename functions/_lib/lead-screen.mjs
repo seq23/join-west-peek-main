@@ -6,8 +6,9 @@
 // browser blocks the bot check is still delivered) lets a hand-built POST with no token through, as
 // long as it stays under the daily caps. Bulk "I wanted to know your price" entries did exactly that.
 //
-// WHAT: a model reads the entry's meaning. Clear spam is HELD (KV ALARMS, key held:<time>:<id>, no
-// expiry, never deleted, never emailed, never written to the sheet) and the sender is answered as if
+// WHAT: a model reads the entry's meaning. Clear spam is HELD (KV ALARMS, key held:<time>:<id>, kept
+// 365 days then it expires by itself, never emailed, never written to the sheet; removeHeldByEmail
+// deletes a person's rows when they ask to be removed) and the sender is answered as if
 // it was kept, so a bot learns nothing. EVERYTHING else is delivered: no model, a model that throws,
 // times out, answers badly, is unsure or less than HOLD_CONFIDENCE sure, or a hold that cannot be
 // written all end in "deliver". Never a word list, never a language filter.
@@ -25,6 +26,8 @@ export const SCREEN_TIMEOUT_MS = 8000;
 const MAX_FIELDS = 14;
 const MAX_VALUE = 600;
 const HELD_PREFIX = 'held:';
+/** A held row keeps its typed text (a name, an email): it expires after a year, not never. */
+export const HELD_TTL_SECONDS = 365 * 24 * 60 * 60;
 
 const SCHEMA = {
   type: 'object',
@@ -128,11 +131,39 @@ export async function screenEntry(env, input, now = Date.now()) {
     await env.ALARMS.put(key, JSON.stringify({
       held_at: new Date(now).toISOString(), host: String(input.host || '').slice(0, 80), form: String(input.form || '').slice(0, 80),
       lane: String(input.lane || '').slice(0, 20), confidence: read.confidence, reason: read.reason, model: SCREEN_MODEL, fields: Object.fromEntries(read.view)
-    }));
+    }), { expirationTtl: HELD_TTL_SECONDS });
   } catch (err) {
     console.error(`OUTPUT screen hold_not_written ${String(err && err.message ? err.message : err).slice(0, 160)}`);
     return { ok: true, action: 'deliver', reason: 'hold_not_written' };
   }
   console.log(`OUTPUT screen held ${key} host=${input.host} form=${input.form} lane=${input.lane} confidence=${read.confidence}`);
   return { ok: true, action: 'hold', reason: 'spam', confidence: read.confidence, key };
+}
+
+/**
+ * "Delete my info": removes every held row that holds this email address as a whole address in any
+ * typed field. `store` is { list(prefix) -> key names, get(key) -> text|null, delete(key) }. A row
+ * that cannot be read is counted in `unreadable`, never skipped silently, and a failed list or
+ * delete throws, so "nothing found" is never reported on a failed read. Returns { matched, removed,
+ * unreadable, scanned }; with dryRun nothing is deleted.
+ */
+export async function removeHeldByEmail(store, email, { dryRun = false } = {}) {
+  const want = String(email || '').trim().toLowerCase();
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(want)) throw new Error('removeHeldByEmail: a full email address is required');
+  const escaped = want.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const whole = new RegExp(`(^|[^a-z0-9._%+-])${escaped}($|[^a-z0-9._%+-])`);
+  const keys = await store.list(HELD_PREFIX);
+  const matched = [];
+  const removed = [];
+  let unreadable = 0;
+  for (const key of keys) {
+    let row = null;
+    try { row = JSON.parse(await store.get(key)); } catch { row = null; }
+    if (!row || typeof row !== 'object') { unreadable += 1; continue; }
+    const values = Object.values(row.fields || {}).map((v) => String(v).toLowerCase());
+    if (!values.some((v) => whole.test(v))) continue;
+    matched.push(key);
+    if (!dryRun) { await store.delete(key); removed.push(key); }
+  }
+  return { matched, removed, unreadable, scanned: keys.length };
 }
