@@ -53,7 +53,7 @@ where is declared in `shared/forms-register.json` and enforced by rule FORM-10.
   - the reply-to is ONE validated address (no lists, display names or line breaks) → else 400 `invalid_email`;
   - **the spam read** (23 Dec 2026; bulk "I wanted to know your price" entries were passing the unchecked
     lane under the caps): after the caps and before any email or sheet write, the mailer's `POST /screen`
-    has Workers AI (`@cf/meta/llama-3.3-70b-instruct-fp8-fast`: Cloudflare does not train on or keep
+    has Workers AI (`@cf/mistralai/mistral-small-3.1-24b-instruct`: zero data retention, no training on
     customer content) read the typed fields for meaning. Clear spam (verdict `spam`, confidence 0.9+) is
     **held** in KV `ALARMS` (`held:<time>:<id>`, no expiry, never deleted, never emailed, never in the
     sheet) and the sender gets 202 `sheet:"skipped"` (202, so the hourly watch does not count it lost).
