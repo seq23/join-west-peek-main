@@ -181,7 +181,9 @@ export function siteForHost(hostname) {
  * A ticked newsletter box travels with the record (`newsletter: "yes"`, the email confirmed by code),
  * and Network OS carries that consent onto the contact when the reviewer adds the person.
  */
-export const NEVER_SHEET_FORMS = ['give_and_take_ask', 'give_and_take_offer', FORM_LEAD_TYPE];
+// 'nye_goal_2027' (the /nye goal wall) is saved by functions/api/nye-goal.js through Network OS, which
+// writes the contact itself: a second write from here would skip that door's checks.
+export const NEVER_SHEET_FORMS = ['give_and_take_ask', 'give_and_take_offer', 'nye_goal_2027', FORM_LEAD_TYPE];
 
 export function writesToSheet(hostname, form) {
   if (form && NEVER_SHEET_FORMS.includes(String(form).trim())) return false;

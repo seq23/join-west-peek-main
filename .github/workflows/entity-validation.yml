@@ -74,6 +74,11 @@ jobs:
       - name: Validate forms transmit
         run: npm run validate:forms
 
+      # /nye goal wall: no email on the public wall, shown only on a real read, a door that is down is a
+      # failure (Scooter, 2027 goals page).
+      - name: Goal wall function
+        run: npm run test:nye-goal
+
       # Site words + photos editor (9 Dec 2026): every mark text-only and outside locked areas, and no
       # published change orphaned by a page edit (reads the keys each live site has published; an
       # unreadable answer is a NAMED STOP, never a pass).

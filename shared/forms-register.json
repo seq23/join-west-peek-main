@@ -77,6 +77,17 @@
     {
       "repo": "join-west-peek-main",
       "site": "community",
+      "file": "sites/community/nye.html",
+      "form": "nye_goal_2027",
+      "host": "joinwestpeek.com",
+      "description": "2027 goal wall on /nye: name, email, city, goal, optional wall name and introductions box",
+      "destination": "sheet",
+      "via": "functions/api/nye-goal.js -> west-peek-network-os /api/intake/goals-2027 (contacts tab plus the goals_2027 tab, read in Network OS > 2027 Goals)",
+      "note": "Scooter, 2027 goals page: 'save every submission in Network OS so everyone who submits is added as a community member and their goal is linked to their record.' The public wall shows the goal with a wall name or city, never the email."
+    },
+    {
+      "repo": "join-west-peek-main",
+      "site": "community",
       "file": "sites/community/give-and-take.html",
       "form": "give_and_take_ask",
       "host": "joinwestpeek.com",

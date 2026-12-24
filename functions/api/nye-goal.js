@@ -22,7 +22,9 @@ import { fetchGoals, postGoal, submissionId } from '../_lib/network-os.mjs';
 export const FORM_NAME = 'nye_goal_2027';
 // The same limits the Network OS door holds (functions/api/intake/goals-2027.ts there).
 export const LIMITS = { name: 80, email: 140, city: 40, describe: 40, goal: 180, wall_name: 40 };
-const DESCRIBES = ['', 'creative', 'entrepreneur', 'professional', 'community member'];
+// The describe choices and how each reads on the wall, as Network OS words it (functions/_shared/goals.ts there).
+const DESCRIPTORS = { creative: 'A creative', entrepreneur: 'An entrepreneur', professional: 'A professional', 'community member': 'A community member' };
+const DESCRIBES = ['', ...Object.keys(DESCRIPTORS)];
 const MAX_BODY_BYTES = 16 * 1024;
 
 function json(body, status) {
@@ -116,7 +118,7 @@ export async function onRequestPost({ request, env }) {
   }
 
   const read = await screenRead(env, { host, form: FORM_NAME, lane, fields: entry });
-  const label = entry.wall_name || `A creative in ${entry.city}`;
+  const label = entry.wall_name || `${DESCRIPTORS[entry.describe] || DESCRIPTORS['community member']} in ${entry.city}`;
   if (read?.action === 'hold') {
     console.error('nye held', JSON.stringify({ reason: 'spam_read', lane, host }));
     return json({ ok: true, card: { goal: entry.goal, label }, wall_status: 'held' }, 200);
