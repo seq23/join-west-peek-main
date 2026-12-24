@@ -86,6 +86,16 @@ test('the wall carries goal_id, goal and label only, never an email or a name', 
   assert.ok(!JSON.stringify(r.body).includes('@'));
 });
 
+// The site keeps no copy of a form answer: the handler has no store to write one to.
+test('a submission touches no store binding on this site', async () => {
+  const w = world();
+  const read = new Set();
+  w.env = new Proxy(w.env, { get: (target, key) => { read.add(String(key)); return target[key]; } });
+  assert.equal((await post(w)).status, 200);
+  const allowed = /^(TURNSTILE_|FORMS_MAILER|WP_NETWORK_OS_)/;
+  assert.deepEqual([...read].filter((key) => !allowed.test(key)), []);
+});
+
 test('the live wall never asks for TEST rows; a preview does', async () => {
   const live = world();
   await get(live);

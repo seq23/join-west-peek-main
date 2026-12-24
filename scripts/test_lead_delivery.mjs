@@ -1024,7 +1024,14 @@ try {
   // delivered (email + Network OS) and nothing written to any store on this site may carry it.
   {
     const register = JSON.parse(readFileSync('shared/forms-register.json', 'utf8'));
-    const forms = register.forms.filter((r) => r.repo === 'join-west-peek-main' && r.site === 'community' && r.destination === 'sheet' && r.form);
+    const sheet = register.forms.filter((r) => r.repo === 'join-west-peek-main' && r.site === 'community' && r.destination === 'sheet' && r.form);
+    // This check drives /api/lead, so it covers the forms /api/lead serves. A form with its own
+    // handler is named here with the test that proves the same "no copy kept" promise for it.
+    const OWN_HANDLER = { nye_goal_2027: 'scripts/test_nye_goal.mjs' };
+    const forms = sheet.filter((r) => !OWN_HANDLER[r.form]);
+    check('form answers: a community sheet form skipped here is not served by /api/lead',
+      sheet.filter((r) => OWN_HANDLER[r.form]).every((r) => !String(r.via).startsWith('functions/api/lead.js')),
+      JSON.stringify(sheet.map((r) => [r.form, r.via])));
     check('form answers: the register names the community sheet forms this check covers', forms.length >= 3, JSON.stringify(forms.map((f) => f.form)));
     for (const f of forms) {
       const marker = `answer-${f.form}-${nextIp}`;
