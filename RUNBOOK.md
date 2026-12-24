@@ -695,6 +695,8 @@ Derived by Porter from this repo's `package.json` because the RUNBOOK had no suc
   `test:network-os-link` (in `validate` and CI) proves every refusal and that a linked preview makes no
   contacts write. Order: once the Network OS PR's preview is up and publishes a TEST form named
   `first-run-test`, run it, then `first-run -- --url <this preview>` must end `end_to_end=kept_in_network_os`.
+  A linked preview with no `first-run-test` ends `end_to_end=no_test_form` (not proof for a Forms change); a slug given
+  with `--form` that is not drawn still fails.
 - `first-run` — `node scripts/first_run_all.mjs` runs, with the same `--url`, on a community URL
   `scripts/community_first_run.mjs` (homepage tiles and line, episode order and pages, both feeds, Give and Take
   closed: "Opening soon", an ask and an offer refused 410 and no code sent; Forms: an unknown `/f/` slug in plain

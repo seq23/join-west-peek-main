@@ -247,6 +247,10 @@ if (isPreview) {
   if (probe.status === 503) {
     endToEnd = "not_linked";
     console.log("  note: this preview is not linked to a Network OS preview (npm run network-os:link-preview), so no TEST answer was sent to Network OS");
+  } else if (!(formArg > -1 || process.env.FIRST_RUN_FORM) && (await get(`/f/${slug}`)).status === 404) {
+    // Linked for another screen (the /nye wall): that Network OS preview holds no TEST form. Said, never a pass of this step.
+    endToEnd = "no_test_form";
+    console.log(`  note: the linked Network OS preview publishes no /f/${slug}, so no TEST form answer was sent to Network OS`);
   } else {
     const f = await get(`/f/${encodeURIComponent(slug)}`);
     ok(`linked: the TEST form /f/${slug} published in Network OS is drawn here`, f.status === 200 && /name="form_slug"/.test(f.text) && !/Preview only: a sample form/.test(f.text), `${f.status} ${f.text.slice(0, 160)}`);
