@@ -75,7 +75,7 @@
     var width = wall.clientWidth;
     var height = wall.clientHeight;
     laidOutWidth = width;
-    var lanes = width < 520 ? 1 : width < 700 ? 2 : 3;
+    var lanes = width < 520 ? 1 : 2;
     var cardWidth = lanes === 1 ? Math.round(width * 0.84) : Math.floor((width - (lanes + 1) * 16) / lanes);
     var ends = [];
     for (var i = 0; i < lanes; i += 1) ends.push(i * 90);

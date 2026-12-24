@@ -28,6 +28,16 @@ field (`ok` / `failed` / `not_configured` / `skipped`), the failure is logged wi
 and Network OS's `/api/health` reports the door's readiness under `siteFormIntake`. Which forms go
 where is declared in `shared/forms-register.json` and enforced by rule FORM-10.
 
+## The 2027 goal wall (joinwestpeek.com/nye)
+
+`sites/community/nye.{html,css,js}`, saved through `functions/api/nye-goal.js` to Network OS (`goals_2027` and the
+member's contact row; never the sheet door of `/api/lead`, so no partner email). Scooter's reference for the words
+and layout: https://files.instinct.com/uo4sajpg8wuc-west-peek-2027-goals-demo. The wall keeps a count UNDERNEATH
+(his words). Network OS keeps only creative, entrepreneur, professional and community member, and one introductions
+box: the demo's Student, Investor and second box need the Network OS door to store them first.
+Proof: `npm run test:nye-goal`; `npm run first-run -- --url <preview>` (runs `scripts/nye_first_run.mjs`: a real
+browser; a TEST goal on branch previews only).
+
 ## Standing rules (owners' decisions, dated)
 - **No navigation between the three properties** (Scooter, 20 Sep 2026). Ventures pages may not link
   to joinwestpeek.com, westpeekproductions.com or westpeek.live; `dilution.joinwestpeek.com` is the
