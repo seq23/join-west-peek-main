@@ -6,7 +6,7 @@
  *
  * 1. The homepage: his "west peek." wordmark, six tiles in his order, each a button with its coloured period; his rotating line; his four Core Values word for
  *    word; Give and Take's line; no hover/tap instruction; no placeholder.
- * 2. The podcast: episodes.json newest first (6 Kimberly, out since 1 Dec, 5 Ila, 4 Meka, 3, 2, 1), each
+ * 2. The podcast: episodes.json newest first (8 David, 7 Nadia, coming soon; 6 Kimberly, out since 1 Dec, 5 Ila, 4 Meka, 3, 2, 1), each
  *    released episode with its one line, every episode page 200, /api/podcast-feed answering.
  * 1b. His 1 Dec 2026 changes: the line above the sign-up, his fields, the Join button's live count
  *    (/api/member-count: a real number on the live site; on a preview a number or 503), the wordmark
@@ -29,6 +29,7 @@
  *    its code, kept in Network OS, and the code cannot be used twice. Unlinked: `end_to_end=not_linked`.
  * Prints `FIRST_RUN OK … end_to_end=<state>` when every step passed; exits 1 on any failure.
  */
+import { winnersLanding } from "./lib/winners_landing.mjs";
 import { GIVE_TAKE_OPEN } from "../functions/_lib/give-take.mjs";
 
 const urlsIn = (v) => String(v || "").match(/https?:\/\/[^\s,·]+/g) || [];
@@ -54,7 +55,9 @@ const PLACEHOLDER = /lorem ipsum|\bTODO\b|\{\{[A-Z_]+\}\}|\bTBD\b/i;
 const text = (h) => h.replace(/<script[\s\S]*?<\/script>/g, " ").replace(/<[^>]*>/g, " ").replace(/&[a-z]+;|&#\d+;/g, " ").replace(/\s+/g, " ");
 
 // 1. Homepage
-const home = await get("/");
+const homeRes = await get("/");
+// The site words editor's data-edit marks are attributes only; read the page without them, as the validator does.
+const home = { ...homeRes, text: homeRes.text.replace(/ data-edit(?:-img)?="[^"]*"/g, "") };
 ok("homepage 200", home.status === 200, home.status);
 const tiles = [...home.text.matchAll(/data-tile="([a-z]+)"/g)].map((m) => m[1]);
 ok("six tiles in his order, then FAQs", tiles.join() === "about,values,give,podcasts,pitch,workshops,faq", tiles.join());
@@ -98,6 +101,9 @@ for (const [who, file] of [["Nekia Boone", "tudys-kitchen"], ["Jai Fletcher", "p
   ok(`winner ${who} listed with a photo that loads`, !!w && w.headshot.includes(file) && photo.status === 200, photo.status);
 }
 ok("the Pitch tile has a Latest winners list", /id="tile-winners"/.test(home.text));
+const pitchPage = await get("/pitch");
+ok('"See past winners" beside Apply opens the winners on /pitch', /href="\/pitch#winners"[^>]*>See past winners</.test(home.text) && pitchPage.status === 200 && / id="winners"/.test(pitchPage.text), pitchPage.status);
+for (const r of await winnersLanding(base)) ok(`"See past winners" lands on the winners at ${r.width}px`, r.ok, r.detail);
 const ilaRec = (await get("/assets/data/episodes.json"));
 let ilaHead = null;
 try { ilaHead = JSON.parse(ilaRec.text).find((e) => e.slug === "ila-corcoran")?.headshot; } catch {}
@@ -120,12 +126,21 @@ const epRes = await get("/assets/data/episodes.json");
 let eps = [];
 try { eps = JSON.parse(epRes.text); } catch {}
 const sorted = eps.slice().sort((a, b) => b.number - a.number);
-ok("episodes newest first: 6 Kimberly, 5 Ila, 4 Meka, 3, 2, 1", sorted.map((e) => e.number).join() === "6,5,4,3,2,1" && /Kimberly/.test(sorted[0]?.guest) && /Ila/.test(sorted[1]?.guest) && /Meka/.test(sorted[2]?.guest), sorted.map((e) => `${e.number}:${e.guest}`).join(" "));
+ok("episodes newest first: 8 David, 7 Nadia, 6 Kimberly, 5 Ila, 4 Meka, 3, 2, 1", sorted.map((e) => e.number).join() === "8,7,6,5,4,3,2,1" && /David/.test(sorted[0]?.guest) && /Nadia/.test(sorted[1]?.guest) && /Kimberly/.test(sorted[2]?.guest), sorted.map((e) => `${e.number}:${e.guest}`).join(" "));
 // Scooter, 1 Dec 2026: "Kimberly's episode link: https://youtu.be/pJHAD2dBxRo", and one line under each episode instead of "Out now".
-ok("Kimberly is out: video pJHAD2dBxRo", sorted[0]?.youtube === "pJHAD2dBxRo");
+ok("Kimberly is out: video pJHAD2dBxRo", sorted[2]?.youtube === "pJHAD2dBxRo");
+for (const e of sorted.slice(0, 2)) {
+  const photo = await get("/" + e.headshot);
+  ok(`${e.guest}: coming-soon card with a photo that loads`, !e.youtube && e.liveFromFeed === true && photo.status === 200, photo.status);
+}
+for (const e of sorted.slice(0, 2)) {
+  const p = await get(`/episodes/${e.slug}/`);
+  const words = String(e.synopsis || "").replace(/^Coming soon: /, "");
+  ok(`${e.guest}: the coming-soon page shows his description`, words.startsWith(e.guest) && text(p.text).includes(words), p.status);
+}
 ok("every released episode has its one line", sorted.filter((e) => e.youtube).every((e) => typeof e.line === "string" && e.line.length >= 20));
 
-ok("Ila's video TO_ReslR9hc, Meka's mAlul3Tfal4", sorted[1]?.youtube === "TO_ReslR9hc" && sorted[2]?.youtube === "mAlul3Tfal4");
+ok("Ila's video TO_ReslR9hc, Meka's mAlul3Tfal4", sorted[3]?.youtube === "TO_ReslR9hc" && sorted[4]?.youtube === "mAlul3Tfal4");
 for (const e of sorted) {
   const p = await get(`/episodes/${e.slug}/`);
   ok(`/episodes/${e.slug}/ 200, no placeholder`, p.status === 200 && !PLACEHOLDER.test(text(p.text)), p.status);

@@ -121,11 +121,15 @@ if (target === "community") {
       : `<div class="${cls} wpc-initials" role="img" aria-label="${esc(ep.guest)}: headshot to come"><span>${esc(initials(ep.guest))}</span><small>Headshot to come</small></div>`;
     const videoBlock = (ep) => ep.youtube
       ? `      <div class="wpc-card__player"><iframe src="https://www.youtube-nocookie.com/embed/${esc(ep.youtube)}" title="${esc(ep.guest)} on Good People Should Meet Good People" loading="lazy" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" allowfullscreen></iframe></div>`
-      : `      <div class="wpc-card__soon"${releaseAttr(ep)} data-soon-label>${esc(soonLabel(ep))}</div>`;
+      : `      <div class="wpc-card__soon" data-soon-for="${esc(ep.slug)}"${releaseAttr(ep)} data-soon-label>${esc(soonLabel(ep))}</div>`;
+    // A coming-soon description opens "Coming soon: " (his words); the opening is marked so
+    // community.js removes it once the feed has published the episode.
+    const synopsisHtml = (ep) => ep.youtube ? esc(ep.synopsis)
+      : esc(ep.synopsis).replace(/^Coming soon: /, `<span data-soon-for="${esc(ep.slug)}">Coming soon: </span>`);
     const synopsisBlock = (ep) => ep.synopsis
-      ? `<p>${esc(ep.synopsis)}</p>`
-      : `<p class="wpc-placeholder-line">Synopsis to come${ep.youtube ? "; watch the episode above" : ""}.</p>`;
-    const numberLine = (ep) => `Episode ${ep.number}${ep.youtube ? "" : ` &middot; <span${releaseAttr(ep)} data-soon-label>${esc(soonLabel(ep))}</span>`}`;
+      ? `<p>${synopsisHtml(ep)}</p>`
+      : ep.youtube ? `<p class="wpc-placeholder-line">Synopsis to come; watch the episode above.</p>` : "";
+    const numberLine = (ep) => `Episode ${ep.number}${ep.youtube ? "" : `<span data-soon-for="${esc(ep.slug)}"> &middot; <span${releaseAttr(ep)} data-soon-label>${esc(soonLabel(ep))}</span></span>`}`;
     const otherEpisodeCard = (ep) =>
       `      <a class="wpc-card" href="/episodes/${esc(ep.slug)}/">${photoTag(ep, "wpc-card__photo")}<div class="wpc-card__body"><p class="wpc-card__number">${numberLine(ep)}</p><h3 class="wpc-card__name">${esc(ep.guest)}</h3>${ep.line ? `<p class="wpc-card__line">${esc(ep.line)}</p>` : ""}</div></a>`;
 
@@ -136,7 +140,10 @@ if (target === "community") {
         .replaceAll("{{SLUG}}", esc(ep.slug))
         .replaceAll("{{NUMBER}}", esc(ep.number))
         .replaceAll("{{GUEST}}", esc(ep.guest))
-        .replaceAll("{{TITLE}}", esc(ep.title))
+        .replace('<p class="wpc-episode__title">{{TITLE}}</p>', ep.title ? `<p class="wpc-episode__title">${esc(ep.title)}</p>` : "")
+        // A feed-pending guest's title is only their company, so search results get the description.
+        .replace("{{DESCRIPTION}}", esc((ep.liveFromFeed && ep.synopsis ? ep.synopsis.replace(/^Coming soon: /, "") : ep.title) || `${ep.guest} on Good People Should Meet Good People`))
+        .replaceAll("{{TITLE}}", esc(ep.title || `${ep.guest} on Good People Should Meet Good People`))
         .replaceAll("{{FEED_GUID}}", esc(ep.feedGuid || ""))
         .replace("{{PHOTO}}", photoTag(ep, "wpc-episode__img"))
         .replace("{{SYNOPSIS_BLOCK}}", synopsisBlock(ep))

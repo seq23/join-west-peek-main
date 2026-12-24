@@ -1,5 +1,28 @@
 [
   {
+    "number": 8,
+    "guest": "David Tarver",
+    "title": "",
+    "synopsis": "Coming soon: David Tarver joins Good People Should Meet Good People to talk about leaving Bell Labs with two friends to build Telecom Analysis Systems, the risks behind that leap, and selling the company for $30 million 12 years later. In his memoir Proving Ground, David shares what it took for three Black engineers from Flint to turn a basement prototype into a business, and the good people who helped along the way.",
+    "headshot": "assets/img/episodes/ep8-david-tarver.webp",
+    "headshotAlt": "David Tarver",
+    "youtube": null,
+    "slug": "david-tarver",
+    "liveFromFeed": true
+  },
+  {
+    "number": 7,
+    "guest": "Nadia Crevecoeur",
+    "title": "Nou Ni",
+    "synopsis": "Coming soon: Nadia Crevecoeur, founder of Nou Ni, joins Good People Should Meet Good People to talk Haitian food, family, and building a business with purpose. From a 9-to-5 to bringing Nou Ni to neighborhood cafes, Nadia shares how food can open doors and change the story people tell about Haiti.",
+    "headshot": "assets/img/episodes/ep7-nadia-crevecoeur.webp",
+    "headshotAlt": "Nadia Crevecoeur, founder of Nou Ni",
+    "youtube": null,
+    "slug": "nadia-crevecoeur",
+    "feedNames": ["Nou Ni"],
+    "liveFromFeed": true
+  },
+  {
     "number": 6,
     "guest": "Kimberly Gant",
     "title": "One More Bridge: Helping Older Adults Build Digital Confidence",

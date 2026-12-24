@@ -286,13 +286,17 @@
   // podcast's own RSS feed has published: a record is matched by its feedGuid, else by the guest's
   // name in the feed title, and a released match gains a Spotify link. A feed item with no record
   // shows on its own (title, date, artwork, Spotify) until its record is added. The feed never
-  // releases a record that is still coming soon. If the feed is down, the site shows the records.
+  // releases a record that is still coming soon, EXCEPT one marked liveFromFeed (Scooter, 23 Dec
+  // 2026, Nadia and David: "use these cards until the episodes go live"): when the feed publishes it,
+  // the card stops saying "Coming soon" and links to Spotify. If the feed is down, the site shows the records.
   function norm(s) { return String(s || '').toLowerCase().normalize('NFKD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]+/g, ' ').trim(); }
   function matchFeed(record, items) {
     for (var k = 0; k < items.length; k++) if (record.feedGuid && items[k].guid === record.feedGuid) return items[k];
-    var name = norm(record.guest);
-    if (!name) return null;
-    for (var j = 0; j < items.length; j++) if ((' ' + norm(items[j].title) + ' ').indexOf(' ' + name + ' ') > -1) return items[j];
+    var names = [record.guest].concat(record.feedNames || []).map(norm).filter(Boolean);
+    for (var j = 0; j < items.length; j++) {
+      var title = ' ' + norm(items[j].title) + ' ';
+      if (names.some(function (n) { return title.indexOf(' ' + n + ' ') > -1; })) return items[j];
+    }
     return null;
   }
   var episodesPromise = null;
@@ -311,12 +315,20 @@
       list.forEach(function (ep) {
         var hit = matchFeed(ep, items);
         if (hit) used[hit.guid] = true;
-        ep.listen = hit && ep.youtube && hit.link ? hit.link : null;
+        ep.published = !!(hit && hit.link && !ep.youtube && ep.liveFromFeed);
+        ep.listen = hit && hit.link && (ep.youtube || ep.published) ? hit.link : null;
       });
       var feedOnly = items.filter(function (it) { return !used[it.guid] && it.link; });
       return { records: list, feedOnly: feedOnly };
     });
     return episodesPromise;
+  }
+
+  // The text under a card's name: the episode's one line, or, on a card still waiting for the feed, the
+  // description Scooter wrote for it (23 Dec 2026). Its "Coming soon: " opening goes once published.
+  function cardBlurb(ep) {
+    var text = ep.line || (ep.liveFromFeed && ep.synopsis) || '';
+    return ep.published ? text.replace(/^Coming soon: /, '') : text;
   }
 
   // "Coming Monday, Nov 30" is written by the build while the date is ahead. Once it has passed and
@@ -590,17 +602,23 @@
         body.className = 'wpc-card__body';
         var num = document.createElement('p');
         num.className = 'wpc-card__number';
-        num.textContent = 'Episode ' + ep.number + (ep.youtube ? '' : ' · ' + soonText(ep));
+        num.textContent = 'Episode ' + ep.number + (ep.youtube || ep.published ? '' : ' · ' + soonText(ep));
         var name = document.createElement('h3');
         name.className = 'wpc-card__name';
         name.textContent = ep.guest;
         body.appendChild(num);
         body.appendChild(name);
-        if (ep.line) {
+        if (cardBlurb(ep)) {
           var line = document.createElement('p');
           line.className = 'wpc-card__line';
-          line.textContent = ep.line;
+          line.textContent = cardBlurb(ep);
           body.appendChild(line);
+        }
+        if (ep.published) {
+          var out = document.createElement('p');
+          out.className = 'wpc-card__listen';
+          out.textContent = 'Listen on Spotify';
+          body.appendChild(out);
         }
         card.appendChild(body);
 
@@ -615,9 +633,15 @@
   }
 
   // Each episode page: a "Listen on Spotify" link once the podcast feed carries that released episode.
+  // A liveFromFeed card that the feed has now published also loses its "Coming soon" labels, here and
+  // in the "More episodes" row (data-soon-for names the episode each label belongs to).
   var listenSlot = document.querySelector('.wpc-episode__listen');
-  if (listenSlot && !document.querySelector('.wpc-episode .wpc-card__soon')) {
+  if (listenSlot) {
     loadEpisodes().then(function (data) {
+      data.records.forEach(function (r) {
+        if (!r.published) return;
+        Array.prototype.forEach.call(document.querySelectorAll('[data-soon-for="' + r.slug + '"]'), function (el) { el.remove(); });
+      });
       var guest = listenSlot.getAttribute('data-guest');
       var ep = data.records.filter(function (r) { return r.guest === guest; })[0];
       if (!ep || !ep.listen) return;
@@ -638,7 +662,7 @@
       var rows = data.feedOnly.map(function (it) {
         return { href: it.link, external: true, title: it.title, sub: 'New' + (it.date ? ' · ' + shortDate(it.date) : '') + ' · Listen on Spotify' };
       }).concat(data.records.map(function (ep) {
-        return { href: '/episodes/' + ep.slug + '/', title: 'Episode ' + ep.number + ': ' + ep.guest, sub: ep.youtube ? (ep.line || 'Watch the episode') : soonText(ep), soon: !ep.youtube };
+        return { href: '/episodes/' + ep.slug + '/', title: 'Episode ' + ep.number + ': ' + ep.guest, sub: ep.youtube ? (ep.line || 'Watch the episode') : ep.published ? 'Listen on Spotify' : soonText(ep), soon: !ep.youtube && !ep.published };
       })).slice(0, 3);
       tileEpisodes.textContent = '';
       rows.forEach(function (row) {
@@ -993,12 +1017,18 @@
 
   var winnerGrid = document.getElementById('winner-grid');
   if (winnerGrid) {
+    // The grid fills after the page loads, so the browser applies /pitch#winners ("See past
+    // winners") while the page is still too short to scroll. Scroll again once the rows are in.
+    var showWinners = function () {
+      if (window.location.hash === '#winners') document.getElementById('winners').scrollIntoView({ block: 'start' });
+    };
     loadWinners().then(function (winners) {
       if (!winners.length) {
         var empty = document.createElement('div');
         empty.className = 'wpc-placeholder--empty';
         empty.textContent = 'Past winners will appear here once the first pitch competition records a result.';
         winnerGrid.replaceWith(empty);
+        showWinners();
         return;
       }
       wireCardGrid(winnerGrid, winners, {
@@ -1011,6 +1041,10 @@
           detail.appendChild(p);
         }
       });
+      showWinners();
+    }).catch(function () {
+      winnerGrid.textContent = 'The winners could not be loaded just now. Try again in a minute.';
+      showWinners();
     });
   }
 

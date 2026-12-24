@@ -14,6 +14,7 @@
 
 import fs from "node:fs";
 import path from "node:path";
+import { winnersLanding } from "./lib/winners_landing.mjs";
 import { GIVE_TAKE_OPEN } from "../functions/_lib/give-take.mjs";
 
 const root = process.cwd();
@@ -469,6 +470,70 @@ function checkEpisodeOrder() {
   }
 }
 checkEpisodeOrder();
+
+// Coming-soon guests who go live from the feed (Scooter, 23 Dec 2026: "Keep the Spotify feed for
+// published episodes and use these cards until the episodes go live"). Runs community.js's own
+// loader against a stand-in feed, and reads the built homepage and pages.
+async function checkComingCards() {
+  const js = fs.readFileSync(path.join(root, "sites", "community", "assets", "community.js"), "utf8");
+  const from = js.indexOf("  function norm(s)"), to = js.indexOf('  // "Coming Monday, Nov 30" is written');
+  const eps = JSON.parse(fs.readFileSync(path.join(root, "sites", "community", "assets", "data", "episodes.json"), "utf8"));
+  const load = (items) => new Function("fetch", js.slice(from, to) + "\nreturn loadEpisodes();")(async (url) => ({ ok: true, json: async () => (url.includes("feed") ? { items } : structuredClone(eps)) }));
+  const item = (title) => ({ guid: `g-${title}`, title, link: `https://podcasters.spotify.com/${encodeURIComponent(title)}` });
+  const cardBlurb = new Function(js.slice(from, to) + "\nreturn cardBlurb;")();
+  const empty = await load([]);
+  for (const [n, guest, slug] of [[7, "Nadia Crevecoeur", "nadia-crevecoeur"], [8, "David Tarver", "david-tarver"]]) {
+    check();
+    const rec = empty.records.find((e) => e.number === n);
+    if (!rec || rec.guest !== guest || rec.youtube || rec.listen || !fs.existsSync(path.join(root, "sites", "community", rec.headshot))) errors.push(`episode ${n} must be ${guest}, coming soon, with a photo, while the feed lacks it`);
+    check();
+    const page = path.join(root, "dist", "community", "episodes", slug, "index.html");
+    const html = fs.existsSync(page) ? fs.readFileSync(page, "utf8") : "";
+    if (!/Coming soon/.test(html) || /to come/i.test(html)) errors.push(`dist/episodes/${slug}/ must say "Coming soon" and carry no "to come" filler`);
+    check();
+    const opening = `Coming soon: ${guest}`, words = String(rec?.synopsis || "");
+    const marked = `<p><span data-soon-for="${slug}">Coming soon: </span>${words.replace(/^Coming soon: /, "")}</p>`;
+    if (!words.startsWith(opening) || !html.includes(marked)) errors.push(`episode ${n}: his description must show on dist/episodes/${slug}/, with its "Coming soon:" opening marked for removal`);
+    check();
+    if (cardBlurb(rec || {}) !== words) errors.push(`episode ${n}: the coming-soon card must show his description`);
+    check();
+    if (!html.includes(`<meta name="description" content="${guest}`)) errors.push(`dist/episodes/${slug}/: the search description must be his description, not just the company name`);
+  }
+  const live = await load([item("Meet David Tarver: a new episode"), item("Inside Nou Ni"), item("Kimberly Gant again")]);
+  for (const n of [7, 8]) {
+    check();
+    const rec = live.records.find((e) => e.number === n);
+    if (!rec.published || !rec.listen) errors.push(`episode ${n}: once the feed publishes it, the card must link to Spotify instead of "Coming soon"`);
+    check();
+    const after = cardBlurb(rec);
+    if (!after.startsWith(rec.guest) || /coming soon/i.test(after)) errors.push(`episode ${n}: a published card must drop the "Coming soon:" opening and keep the description`);
+  }
+  check();
+  if (live.feedOnly.length) errors.push(`a published card's feed item also shows a second time: ${live.feedOnly.map((i) => i.title).join(", ")}`);
+  check();
+  const home = fs.readFileSync(path.join(root, "dist", "community", "index.html"), "utf8");
+  const pitch = fs.readFileSync(path.join(root, "dist", "community", "pitch.html"), "utf8");
+  if (!/>Apply now<\/a> <a[^>]*href="\/pitch#winners"[^>]*>See past winners<\/a>/.test(home) || !/<section[^>]* id="winners"/.test(pitch)) errors.push('the Pitch tile needs "See past winners" next to Apply, pointing at the winners on /pitch');
+}
+await checkComingCards();
+
+// "See past winners" lands on the winners, clicked in a real browser on the built site.
+async function checkWinnersLanding() {
+  const dist = path.join(root, "dist", "community");
+  const serve = (route) => {
+    const url = new URL(route.request().url());
+    if (url.hostname !== "site.invalid") return route.abort();
+    if (url.pathname.startsWith("/api/")) return route.fulfill({ json: { ok: false, items: [] } });
+    const file = [url.pathname, `${url.pathname}.html`, path.join(url.pathname, "index.html")]
+      .map((p) => path.join(dist, decodeURIComponent(p))).find((p) => fs.existsSync(p) && fs.statSync(p).isFile());
+    return file ? route.fulfill({ path: file }) : route.fulfill({ status: 404, body: "" });
+  };
+  for (const r of await winnersLanding("https://site.invalid", serve)) {
+    check();
+    if (!r.ok) errors.push(`"See past winners" at ${r.width}px does not land on the winners: ${r.detail}`);
+  }
+}
+await checkWinnersLanding();
 
 // The top bar carries the same "west peek." wordmark next to the logo on every page (Scooter,
 // 28 Nov 2026: "matching the one in the hero (bold, near-black, olive period)").
