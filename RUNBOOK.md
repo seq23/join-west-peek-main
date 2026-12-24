@@ -28,6 +28,16 @@ field (`ok` / `failed` / `not_configured` / `skipped`), the failure is logged wi
 and Network OS's `/api/health` reports the door's readiness under `siteFormIntake`. Which forms go
 where is declared in `shared/forms-register.json` and enforced by rule FORM-10.
 
+## The 2027 goal wall (joinwestpeek.com/nye)
+
+`sites/community/nye.{html,css,js}`, saved through `functions/api/nye-goal.js` to Network OS (`goals_2027` and the
+member's contact row; never the sheet door of `/api/lead`, so no partner email). Scooter's reference for the words
+and layout: https://files.instinct.com/uo4sajpg8wuc-west-peek-2027-goals-demo. The wall keeps a count UNDERNEATH
+(his words). Network OS keeps only creative, entrepreneur, professional and community member, and one introductions
+box: the demo's Student, Investor and second box need the Network OS door to store them first.
+Proof: `npm run test:nye-goal`; `npm run first-run -- --url <preview>` (runs `scripts/nye_first_run.mjs`: a real
+browser; a TEST goal on branch previews only).
+
 ## Standing rules (owners' decisions, dated)
 - **No navigation between the three properties** (Scooter, 20 Sep 2026). Ventures pages may not link
   to joinwestpeek.com, westpeekproductions.com or westpeek.live; `dilution.joinwestpeek.com` is the
@@ -685,6 +695,8 @@ Derived by Porter from this repo's `package.json` because the RUNBOOK had no suc
   `test:network-os-link` (in `validate` and CI) proves every refusal and that a linked preview makes no
   contacts write. Order: once the Network OS PR's preview is up and publishes a TEST form named
   `first-run-test`, run it, then `first-run -- --url <this preview>` must end `end_to_end=kept_in_network_os`.
+  A linked preview with no `first-run-test` ends `end_to_end=no_test_form` (not proof for a Forms change); a slug given
+  with `--form` that is not drawn still fails.
 - `first-run` — `node scripts/first_run_all.mjs` runs, with the same `--url`, on a community URL
   `scripts/community_first_run.mjs` (homepage tiles and line, episode order and pages, both feeds, Give and Take
   closed: "Opening soon", an ask and an offer refused 410 and no code sent; Forms: an unknown `/f/` slug in plain

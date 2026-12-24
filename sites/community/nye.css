@@ -12,10 +12,10 @@
 }
 .nye h1, .nye h2 { color: var(--nye-ink); margin: 0; }
 .nye h1 { font-size: clamp(2.6rem, 11vw, 5.4rem); line-height: 1.02; letter-spacing: -0.04em; }
-.nye h1 em { font-style: italic; color: var(--nye-olive); }
+.nye h1 em { font-style: normal; color: var(--nye-olive); }
 .nye h2 { font-size: clamp(1.6rem, 5.5vw, 2.4rem); line-height: 1.15; letter-spacing: -0.02em; }
-.nye-top { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px 16px; max-width: 960px; margin: 0 auto; padding: 16px 20px; }
-.nye-top__date, .nye-kicker { text-transform: uppercase; letter-spacing: 0.14em; font-size: 0.72rem; font-weight: 700; color: var(--nye-olive); margin: 0; }
+.nye-top { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px 16px; max-width: 960px; margin: 0 auto; padding: 16px 20px; border-bottom: 1px solid var(--nye-line); }
+.nye .nye-kicker { text-transform: uppercase; letter-spacing: 0.14em; font-size: 0.72rem; font-weight: 700; color: var(--nye-olive); margin: 0; }
 .nye-main { max-width: 960px; margin: 0 auto; padding: 0 20px 48px; }
 .nye-main section { scroll-margin-top: 16px; }
 .nye-hero { text-align: center; padding: 32px 0 48px; }
@@ -29,7 +29,7 @@
 .nye a:focus-visible, .nye button:focus-visible, .nye input:focus-visible, .nye select:focus-visible, .nye textarea:focus-visible { outline: 3px solid var(--nye-olive); outline-offset: 2px; }
 
 .nye-wallwrap { text-align: center; }
-.nye-wallwrap h2 { margin: 6px 0 18px; }
+.nye-wallwrap h2 { margin: 0 0 14px; }
 .nye-wall { position: relative; height: 430px; overflow: hidden; border: 1px solid var(--nye-line); border-radius: 26px; background: var(--nye-sage); text-align: left; }
 .nye-wall::before, .nye-wall::after { content: ""; position: absolute; border: 1px solid rgba(94, 110, 70, 0.18); border-radius: 50%; pointer-events: none; }
 .nye-wall::before { width: 130%; height: 56%; left: -15%; top: 20%; transform: rotate(-9deg); }
@@ -45,7 +45,7 @@
 .nye-card__body { background: #fff; border: 1px solid var(--nye-line); border-radius: 16px; box-shadow: 0 10px 26px rgba(77, 53, 51, 0.1); padding: 14px 16px; overflow-wrap: anywhere; }
 .nye-card--mine .nye-card__body { border: 2px solid var(--nye-olive); }
 .nye-card__mine { margin: 0 0 6px; text-transform: uppercase; letter-spacing: 0.12em; font-size: 0.68rem; font-weight: 700; color: var(--nye-olive); }
-.nye-card__goal { margin: 0; color: var(--nye-ink); font-size: 0.98rem; line-height: 1.4; }
+.nye-card__goal { margin: 0; color: var(--nye-ink); font-weight: 700; font-size: 1.05rem; line-height: 1.4; }
 .nye-card__label { margin: 8px 0 0; font-size: 0.78rem; color: #6a6f62; }
 .nye-wall__note { position: absolute; left: 24px; right: 24px; top: 50%; transform: translateY(-50%); margin: 0; text-align: center; color: var(--nye-ink); font-weight: 700; z-index: 1; }
 .nye-wall__pause { position: absolute; top: 12px; right: 12px; z-index: 2; width: 44px; height: 44px; border-radius: 50%; border: 1px solid var(--nye-line); background: #fff; cursor: pointer; font-size: 0.95rem; }
@@ -56,8 +56,9 @@
 .nye-wall--still .nye-wall__list { position: relative; inset: auto; -webkit-mask-image: none; mask-image: none; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(240px, 100%), 1fr)); gap: 14px; padding: 16px; }
 .nye-wall--still .nye-card { position: static; }
 
-.nye-story { max-width: 38rem; margin: 64px auto; text-align: center; }
-.nye-story h2 { margin: 6px 0 14px; }
+.nye-join { margin-top: 64px; }
+.nye-story { max-width: 34rem; margin: 0 auto 32px; }
+.nye .nye-story h2 { margin: 0 0 12px; }
 
 .nye-add { max-width: 34rem; margin: 0 auto; background: #fff; border: 1px solid var(--nye-line); border-radius: 26px; padding: 28px 20px; }
 .nye-add h2 { margin-bottom: 18px; }
@@ -72,8 +73,18 @@
 .nye-hint { margin: 8px 0 0; font-size: 0.85rem; color: #6a6f62; }
 .nye-add .nye-btn { width: 100%; margin-top: 20px; }
 .nye-add [data-form-status] { margin-top: 12px; }
+.nye .nye-add a { color: var(--nye-olive); }
+.nye-more { margin: 40px 0 0; font-weight: 700; }
+.nye .nye-more a { display: inline-flex; align-items: center; min-height: 44px; color: var(--nye-ink); }
 
 @media (min-width: 700px) {
   .nye-wall { height: 480px; }
   .nye-add { padding: 36px 40px; }
 }
+@media (min-width: 840px) {
+  .nye-join { display: grid; grid-template-columns: 2fr 3fr; gap: 40px; align-items: start; }
+  .nye-story { margin: 0; }
+  .nye-add { width: 100%; }
+}
+.nye .wpc-nav__logo { min-height: 44px; }
+.nye .nye-wallwrap h2 { margin: 0 0 14px; }
