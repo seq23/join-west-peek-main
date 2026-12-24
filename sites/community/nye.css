@@ -22,7 +22,8 @@
 .nye-hero h1 { margin: 12px 0 18px; }
 .nye-lead { max-width: 34rem; margin: 0 auto 24px; font-size: 1.05rem; }
 .nye-btn { display: inline-flex; align-items: center; justify-content: center; min-height: 48px; padding: 0 28px; border: 0; border-radius: 999px; background: var(--nye-ink); color: #fff; font: inherit; font-weight: 700; text-decoration: none; cursor: pointer; }
-.nye button.nye-btn { color: #fff; }
+/* Two classes, so the shared page link colour (.wpc-body a) never recolours the button. */
+.nye .nye-btn { color: #fff; text-decoration: none; }
 .nye-btn:hover { background: #3a2726; }
 .nye-btn[disabled] { opacity: 0.6; cursor: default; }
 .nye a:focus-visible, .nye button:focus-visible, .nye input:focus-visible, .nye select:focus-visible, .nye textarea:focus-visible { outline: 3px solid var(--nye-olive); outline-offset: 2px; }
@@ -63,6 +64,8 @@
 .nye-add form label { display: block; margin: 16px 0 6px; font-weight: 700; color: var(--nye-ink); }
 .nye-add label span { font-weight: 400; }
 .nye-add input[type="text"], .nye-add input[type="email"], .nye-add select, .nye-add textarea { display: block; width: 100%; min-height: 48px; padding: 12px 14px; border: 1px solid rgba(77, 53, 51, 0.3); border-radius: 12px; background: #fff; color: var(--nye-text); font-family: inherit; font-size: 16px; }
+/* Safari draws a short native select; draw our own so it matches the other fields. */
+.nye-add select { -webkit-appearance: none; appearance: none; padding-right: 40px; background-image: linear-gradient(45deg, transparent 50%, var(--nye-text) 50%), linear-gradient(135deg, var(--nye-text) 50%, transparent 50%); background-position: calc(100% - 22px) 50%, calc(100% - 16px) 50%; background-size: 6px 6px; background-repeat: no-repeat; }
 .nye-add textarea { resize: vertical; }
 .nye-add .nye-check { display: flex; gap: 12px; align-items: flex-start; font-weight: 400; margin-top: 18px; }
 .nye-check input { width: 22px; height: 22px; margin: 1px 0 0; flex: none; accent-color: var(--nye-olive); }
