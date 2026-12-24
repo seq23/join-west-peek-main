@@ -21,6 +21,11 @@
  *   GET  /api/intake/give-take/board        { ok, asks: [{ id, ask, help, approved }] } approved words only
  *   GET  /api/intake/member-count           { ok, count } the real members in the network list now
  *        (TEST rows not counted); the homepage Join button reads it through /api/member-count
+ *   POST /api/intake/goals-2027             one 2027 goal -> the person's community record + their goal
+ *        { submission_id, host, name, email, city, describe, goal, wall_name, intro_opt_in,
+ *          wall_status: "shown" | "held", test }          -> { ok, card: { goal_id, goal, label }, wall_status }
+ *   GET  /api/intake/goals-2027[?include_test=1]  { ok, count, goals: [{ goal_id, goal, label }] }: shown
+ *        cards only, never an email; hidden ones not counted; TEST rows only with include_test=1
  *
  * Each function answers a small result object and never throws: no outcome here may crash a page.
  * `state` is 'ok', 'not_found', 'not_configured' (no URL or secret on this deployment), 'refused'
@@ -113,6 +118,13 @@ export function fetchBoard(env) {
  */
 export function fetchMemberCount(env) {
   return call(env, 'GET', '/api/intake/member-count');
+}
+/** The 2027 goal wall's public cards and count. `includeTest` is for previews only: never a live page. */
+export function fetchGoals(env, { includeTest = false } = {}) {
+  return call(env, 'GET', `/api/intake/goals-2027${includeTest ? '?include_test=1' : ''}`);
+}
+export function postGoal(env, payload) {
+  return call(env, 'POST', '/api/intake/goals-2027', payload, payload.submission_id);
 }
 
 /** One id per submission, so Network OS's replay guard turns a retry into the same record. */

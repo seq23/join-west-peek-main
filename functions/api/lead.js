@@ -98,10 +98,10 @@ const MAX_FILE_BYTES = 10 * 1024 * 1024;
  * the repo hides exactly these names, exposes no others, and that no name here
  * is one autofill recognises (FORM-5).
  */
-const HONEYPOT_FIELDS = ['_gotcha'];
+export const HONEYPOT_FIELDS = ['_gotcha'];
 
 /** Cloudflare Turnstile: the token field the widget adds, and where it is verified. */
-const TURNSTILE_FIELD = 'cf-turnstile-response';
+export const TURNSTILE_FIELD = 'cf-turnstile-response';
 const TURNSTILE_VERIFY_URL = 'https://challenges.cloudflare.com/turnstile/v0/siteverify';
 const TURNSTILE_TIMEOUT_MS = 4000;
 
@@ -181,7 +181,9 @@ export function siteForHost(hostname) {
  * A ticked newsletter box travels with the record (`newsletter: "yes"`, the email confirmed by code),
  * and Network OS carries that consent onto the contact when the reviewer adds the person.
  */
-export const NEVER_SHEET_FORMS = ['give_and_take_ask', 'give_and_take_offer', FORM_LEAD_TYPE];
+// 'nye_goal_2027' (the /nye goal wall) is saved by functions/api/nye-goal.js through Network OS, which
+// writes the contact itself: a second write from here would skip that door's checks.
+export const NEVER_SHEET_FORMS = ['give_and_take_ask', 'give_and_take_offer', 'nye_goal_2027', FORM_LEAD_TYPE];
 
 export function writesToSheet(hostname, form) {
   if (form && NEVER_SHEET_FORMS.includes(String(form).trim())) return false;
@@ -430,7 +432,7 @@ async function addToNetworkSheet(fields, env, request, site) {
  * 'ok' | 'over' | 'unreadable'. No mailer, a refused call, a timeout or a KV error is 'unreadable':
  * never 'ok' by default. cf-connecting-ip is set by Cloudflare's edge, not by the visitor.
  */
-async function countSubmission(env, request, lane) {
+export async function countSubmission(env, request, lane) {
   if (!mailerReady(env)) return 'unreadable';
   try {
     const res = await callMailer(env, '/quota', { ip: request.headers.get('cf-connecting-ip') || 'unknown', lane });
@@ -448,15 +450,24 @@ async function countSubmission(env, request, lane) {
  * Every other outcome is false: deliver.
  */
 const SCREEN_WAIT_MS = 10000;
-async function screenHolds(env, { host, form, lane, fields }) {
-  if (!mailerReady(env)) return false;
+async function screenHolds(env, entry) {
+  return (await screenRead(env, entry))?.action === 'hold';
+}
+
+/**
+ * The mailer's /screen answer, { ok, action, reason }, or null when there is none (no mailer, a
+ * refused call, a timeout, bad JSON). The goal wall reads the reason as well: a card is public only
+ * on a positive 'real', never on the absence of a hold.
+ */
+export async function screenRead(env, { host, form, lane, fields }) {
+  if (!mailerReady(env)) return null;
   try {
     const res = await within(callMailer(env, '/screen', { host, form, lane, fields, skipKeys: HONEYPOT_FIELDS }), SCREEN_WAIT_MS, null);
-    if (!res || !res.ok) return false;
+    if (!res || !res.ok) return null;
     const body = await res.json().catch(() => null);
-    return Boolean(body && body.ok === true && body.action === 'hold');
+    return body && body.ok === true ? body : null;
   } catch {
-    return false;
+    return null;
   }
 }
 

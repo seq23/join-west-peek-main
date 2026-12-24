@@ -1,0 +1,79 @@
+/* joinwestpeek.com/nye, the 2027 goal wall. Light only, like the rest of this site. */
+.nye {
+  --nye-ink: #4d3533;
+  --nye-olive: #5e6e46;
+  --nye-text: #3f4438;
+  --nye-line: rgba(77, 53, 51, 0.14);
+  --nye-sage: #eff2e8;
+  color-scheme: light;
+  background: #fdfbf9;
+  color: var(--nye-text);
+  line-height: 1.55;
+}
+.nye h1, .nye h2 { color: var(--nye-ink); margin: 0; }
+.nye h1 { font-size: clamp(2.6rem, 11vw, 5.4rem); line-height: 1.02; letter-spacing: -0.04em; }
+.nye h1 em { font-style: italic; color: var(--nye-olive); }
+.nye h2 { font-size: clamp(1.6rem, 5.5vw, 2.4rem); line-height: 1.15; letter-spacing: -0.02em; }
+.nye-top { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px 16px; max-width: 960px; margin: 0 auto; padding: 16px 20px; }
+.nye-top__date, .nye-kicker { text-transform: uppercase; letter-spacing: 0.14em; font-size: 0.72rem; font-weight: 700; color: var(--nye-olive); margin: 0; }
+.nye-main { max-width: 960px; margin: 0 auto; padding: 0 20px 48px; }
+.nye-main section { scroll-margin-top: 16px; }
+.nye-hero { text-align: center; padding: 32px 0 48px; }
+.nye-hero h1 { margin: 12px 0 18px; }
+.nye-lead { max-width: 34rem; margin: 0 auto 24px; font-size: 1.05rem; }
+.nye-btn { display: inline-flex; align-items: center; justify-content: center; min-height: 48px; padding: 0 28px; border: 0; border-radius: 999px; background: var(--nye-ink); color: #fff; font: inherit; font-weight: 700; text-decoration: none; cursor: pointer; }
+/* Two classes, so the shared page link colour (.wpc-body a) never recolours the button. */
+.nye .nye-btn { color: #fff; text-decoration: none; }
+.nye-btn:hover { background: #3a2726; }
+.nye-btn[disabled] { opacity: 0.6; cursor: default; }
+.nye a:focus-visible, .nye button:focus-visible, .nye input:focus-visible, .nye select:focus-visible, .nye textarea:focus-visible { outline: 3px solid var(--nye-olive); outline-offset: 2px; }
+
+.nye-wallwrap { text-align: center; }
+.nye-wallwrap h2 { margin: 6px 0 18px; }
+.nye-wall { position: relative; height: 430px; overflow: hidden; border: 1px solid var(--nye-line); border-radius: 26px; background: var(--nye-sage); text-align: left; }
+.nye-wall::before, .nye-wall::after { content: ""; position: absolute; border: 1px solid rgba(94, 110, 70, 0.18); border-radius: 50%; pointer-events: none; }
+.nye-wall::before { width: 130%; height: 56%; left: -15%; top: 20%; transform: rotate(-9deg); }
+.nye-wall::after { width: 96%; height: 80%; left: 2%; top: 10%; transform: rotate(14deg); }
+.nye-wall__mark { position: absolute; color: var(--nye-olive); opacity: 0.45; font-size: 1.4rem; line-height: 1; }
+.nye-wall__mark:nth-of-type(1) { left: 8%; top: 14%; }
+.nye-wall__mark:nth-of-type(2) { right: 11%; top: 46%; }
+.nye-wall__mark:nth-of-type(3) { left: 17%; bottom: 12%; }
+.nye-wall__list { list-style: none; margin: 0; padding: 0; position: absolute; inset: 0; overflow: hidden; z-index: 1;
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 14%, #000 90%, transparent 100%);
+  mask-image: linear-gradient(to bottom, transparent 0, #000 14%, #000 90%, transparent 100%); }
+.nye-card { position: absolute; top: 100%; }
+.nye-card__body { background: #fff; border: 1px solid var(--nye-line); border-radius: 16px; box-shadow: 0 10px 26px rgba(77, 53, 51, 0.1); padding: 14px 16px; overflow-wrap: anywhere; }
+.nye-card--mine .nye-card__body { border: 2px solid var(--nye-olive); }
+.nye-card__mine { margin: 0 0 6px; text-transform: uppercase; letter-spacing: 0.12em; font-size: 0.68rem; font-weight: 700; color: var(--nye-olive); }
+.nye-card__goal { margin: 0; color: var(--nye-ink); font-size: 0.98rem; line-height: 1.4; }
+.nye-card__label { margin: 8px 0 0; font-size: 0.78rem; color: #6a6f62; }
+.nye-wall__note { position: absolute; left: 24px; right: 24px; top: 50%; transform: translateY(-50%); margin: 0; text-align: center; color: var(--nye-ink); font-weight: 700; z-index: 1; }
+.nye-wall__pause { position: absolute; top: 12px; right: 12px; z-index: 2; width: 44px; height: 44px; border-radius: 50%; border: 1px solid var(--nye-line); background: #fff; cursor: pointer; font-size: 0.95rem; }
+.nye-count { margin: 14px 0 0; font-weight: 700; color: var(--nye-ink); }
+
+/* Reduced motion: every card laid out at once, nothing moves. */
+.nye-wall--still { height: auto; min-height: 220px; }
+.nye-wall--still .nye-wall__list { position: relative; inset: auto; -webkit-mask-image: none; mask-image: none; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(240px, 100%), 1fr)); gap: 14px; padding: 16px; }
+.nye-wall--still .nye-card { position: static; }
+
+.nye-story { max-width: 38rem; margin: 64px auto; text-align: center; }
+.nye-story h2 { margin: 6px 0 14px; }
+
+.nye-add { max-width: 34rem; margin: 0 auto; background: #fff; border: 1px solid var(--nye-line); border-radius: 26px; padding: 28px 20px; }
+.nye-add h2 { margin-bottom: 18px; }
+.nye-add form label { display: block; margin: 16px 0 6px; font-weight: 700; color: var(--nye-ink); }
+.nye-add label span { font-weight: 400; }
+.nye-add input[type="text"], .nye-add input[type="email"], .nye-add select, .nye-add textarea { display: block; width: 100%; min-height: 48px; padding: 12px 14px; border: 1px solid rgba(77, 53, 51, 0.3); border-radius: 12px; background: #fff; color: var(--nye-text); font-family: inherit; font-size: 16px; }
+/* Safari draws a short native select; draw our own so it matches the other fields. */
+.nye-add select { -webkit-appearance: none; appearance: none; padding-right: 40px; background-image: linear-gradient(45deg, transparent 50%, var(--nye-text) 50%), linear-gradient(135deg, var(--nye-text) 50%, transparent 50%); background-position: calc(100% - 22px) 50%, calc(100% - 16px) 50%; background-size: 6px 6px; background-repeat: no-repeat; }
+.nye-add textarea { resize: vertical; }
+.nye-add .nye-check { display: flex; gap: 12px; align-items: flex-start; font-weight: 400; margin-top: 18px; }
+.nye-check input { width: 22px; height: 22px; margin: 1px 0 0; flex: none; accent-color: var(--nye-olive); }
+.nye-hint { margin: 8px 0 0; font-size: 0.85rem; color: #6a6f62; }
+.nye-add .nye-btn { width: 100%; margin-top: 20px; }
+.nye-add [data-form-status] { margin-top: 12px; }
+
+@media (min-width: 700px) {
+  .nye-wall { height: 480px; }
+  .nye-add { padding: 36px 40px; }
+}

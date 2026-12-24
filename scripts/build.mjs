@@ -469,6 +469,10 @@ const required = {
     path.join(outAssets, "js", "wp-analytics.js"),
   ],
   community: [
+    // The 2027 goal wall (joinwestpeek.com/nye) is scanned from a QR code: a build without it is a dead code.
+    path.join(out, "nye.html"),
+    path.join(out, "nye.css"),
+    path.join(out, "nye.js"),
     // 23 Sep 2026 redesign: black/orange visual system, self-hosted Maax, and
     // the data files the episode/winner/history pages read at runtime.
     path.join(outAssets, "js", "forms.js"),

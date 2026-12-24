@@ -65,6 +65,8 @@ const SCAN_ROOTS = ['sites', 'dist'];
 const LEAD_HANDLER = path.join(root, 'functions', 'api', 'lead.js');
 const SHARED_HANDLER = path.join(root, 'shared', 'assets', 'js', 'forms.js');
 const FORMS_REGISTER = path.join(root, 'shared', 'forms-register.json');
+// Forms that reach the contacts tab through their own handler and a Network OS door, not /api/lead.
+const NETWORK_OS_DOOR_FORMS = { nye_goal_2027: { action: '/api/nye-goal', handler: 'functions/api/nye-goal.js', call: 'postGoal(' } };
 
 /** The env var names the sites use to reach the Network OS intake door. */
 const INTAKE_URL_VAR = 'WP_NETWORK_OS_INTAKE_URL';
@@ -1015,8 +1017,23 @@ async function checkFormsRegister() {
     }
     pass();
 
-    // (b) A row that claims the sheet must actually post through lead.js.
-    if (row.destination === 'sheet') {
+    // (b) A row that claims the sheet must actually post through lead.js, or through a named
+    // handler that hands the person to Network OS (which writes the contacts tab itself).
+    const door = NETWORK_OS_DOOR_FORMS[observed.form];
+    if (row.destination === 'sheet' && door) {
+      const handlerPath = path.join(root, door.handler);
+      const handler = fs.existsSync(handlerPath) ? fs.readFileSync(handlerPath, 'utf8') : '';
+      if (observed.action !== door.action || !handler.includes(door.call)) {
+        fail(
+          'FORM-10',
+          observed.where,
+          `form "${observed.form}" is registered as reaching the master network sheet through ${door.handler}, ` +
+            `so its action must be ${door.action} and that file must call ${door.call}`
+        );
+        continue;
+      }
+      pass();
+    } else if (row.destination === 'sheet') {
       if (observed.action !== '/api/lead') {
         fail(
           'FORM-10',
@@ -1104,7 +1121,8 @@ async function checkFormsRegister() {
     for (const row of local) {
       if (!row.host) continue;
       const writes = leadGate.writesToSheet(row.host, row.form);
-      const shouldWrite = row.destination === 'sheet';
+      // A Network OS door form reaches the sheet from Network OS; lead.js writing it too would be a second row.
+      const shouldWrite = row.destination === 'sheet' && !NETWORK_OS_DOOR_FORMS[row.form];
       if (writes !== shouldWrite) {
         fail(
           'FORM-10',

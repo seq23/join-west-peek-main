@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>What will you do in 2027? | West Peek</title>
+  <meta name="description" content="Put your 2027 goal on the West Peek goal wall: a big idea or a small first step, and good people to help make things happen.">
+  <link rel="canonical" href="https://joinwestpeek.com/nye"/>
+  <meta property="og:title" content="What will you do in 2027? | West Peek">
+  <meta property="og:description" content="Put your 2027 goal on the West Peek goal wall.">
+  <meta property="og:image" content="https://joinwestpeek.com/assets/img/og-west-peek-wordmark.png">
+  <meta property="og:url" content="https://joinwestpeek.com/nye">
+  <meta property="og:type" content="website">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:image" content="https://joinwestpeek.com/assets/img/og-west-peek-wordmark.png">
+  <link rel="stylesheet" href="/assets/community.css">
+  <link rel="stylesheet" href="/nye.css">
+</head>
+<body class="wpc-body nye">
+<header class="nye-top">
+  <a class="wpc-nav__logo" href="/" aria-label="West Peek, home"><img src="/assets/img/community-monogram.png" alt="" width="28" height="28"><span class="wpc-nav__mark">west peek<span class="wpc-dot">.</span></span></a>
+  <p class="nye-top__date">New Year&rsquo;s Eve / 2027</p>
+</header>
+
+<main class="nye-main">
+  <section class="nye-hero">
+    <p class="nye-kicker">A community goal project</p>
+    <h1>What will you<br>do in <em>2027?</em></h1>
+    <p class="nye-lead">Big idea or small first step, put it into words. We&rsquo;re making space for good people to help each other make things happen.</p>
+    <a class="nye-btn" href="#add">Add your goal</a>
+  </section>
+
+  <section class="nye-wallwrap" id="wall" aria-labelledby="wall-title">
+    <p class="nye-kicker">The goal wall</p>
+    <h2 id="wall-title">Good things in motion.</h2>
+    <div class="nye-wall" data-wall>
+      <span class="nye-wall__mark" aria-hidden="true">+</span>
+      <span class="nye-wall__mark" aria-hidden="true">+</span>
+      <span class="nye-wall__mark" aria-hidden="true">+</span>
+      <ul class="nye-wall__list" data-wall-list aria-label="Goals on the wall"></ul>
+      <p class="nye-wall__note" data-wall-note role="status" hidden></p>
+      <button class="nye-wall__pause" type="button" data-wall-pause aria-label="Pause goal motion" aria-pressed="false" hidden>&#8545;</button>
+    </div>
+    <p class="nye-count" data-count role="status" hidden></p>
+  </section>
+
+  <section class="nye-story" aria-labelledby="story-title">
+    <p class="nye-kicker">Beyond January</p>
+    <h2 id="story-title">A goal is a good place to meet.</h2>
+    <p>In 2027, West Peek is committing to helping our community move their goals forward. We&rsquo;ll check in through the year and, if you opt in, look for useful introductions when there&rsquo;s a fit.</p>
+    <p>Whether you&rsquo;re a creative, an entrepreneur or working toward something new, start with one thing that matters to you.</p>
+  </section>
+
+  <section class="nye-add" id="add" aria-labelledby="add-title">
+    <h2 id="add-title">Put a goal into words.</h2>
+    <form data-westpeek-form data-bot-check="turnstile" action="/api/nye-goal" method="POST" data-fallback-email="os@joinwestpeek.com" data-success="Goal added. See it on the wall.">
+      <input type="hidden" name="lead_type" value="nye_goal_2027">
+      <input type="text" name="_gotcha" autocomplete="off" tabindex="-1" aria-hidden="true" style="display:none">
+
+      <label for="nye-name">Name</label>
+      <input id="nye-name" name="name" type="text" autocomplete="name" maxlength="80" required>
+
+      <label for="nye-email">Email</label>
+      <input id="nye-email" name="email" type="email" autocomplete="email" maxlength="140" required>
+
+      <label for="nye-city">City</label>
+      <input id="nye-city" name="city" type="text" autocomplete="address-level2" maxlength="40" required>
+
+      <label for="nye-describe">Describe yourself <span>(optional)</span></label>
+      <select id="nye-describe" name="describe">
+        <option value="">Choose one</option>
+        <option value="creative">Creative</option>
+        <option value="entrepreneur">Entrepreneur</option>
+        <option value="professional">Professional</option>
+        <option value="community member">Community member</option>
+      </select>
+
+      <label for="nye-goal">What do you want to accomplish in 2027?</label>
+      <textarea id="nye-goal" name="goal" rows="3" maxlength="180" placeholder="I want to&hellip;" required></textarea>
+
+      <label for="nye-wall-name">Name on the wall <span>(optional)</span></label>
+      <input id="nye-wall-name" name="wall_name" type="text" maxlength="40" aria-describedby="nye-wall-hint">
+      <p class="nye-hint" id="nye-wall-hint">Leave it empty and your card shows how you describe yourself and your city, like &ldquo;A creative in Atlanta&rdquo;.</p>
+
+      <label class="nye-check"><input type="checkbox" name="intro_opt_in" value="yes"> <span>I&rsquo;m open to introductions to people who might help me work toward my goal.</span></label>
+
+      <p class="nye-hint">Your goal goes on this page&rsquo;s public wall with your wall name, or your city. We don&rsquo;t put your email or full name there. Some goals wait for a look before others see them.</p>
+
+      <button class="nye-btn" type="submit">Add your goal</button>
+      <div class="small" data-form-status role="status" aria-live="polite"></div>
+      <p class="small wpc-form__privacy">We don&rsquo;t sell what you share here. <a href="/privacy">How we handle it</a>.</p>
+    </form>
+  </section>
+</main>
+
+<footer class="wpc-footer">
+  <div>Good people should meet good people.</div>
+  <div style="margin-top:.5rem">&copy; West Peek</div>
+</footer>
+<script src="/nye.js"></script>
+<script src="/assets/js/forms.js"></script>
+</body>
+</html>
