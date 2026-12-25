@@ -22,8 +22,10 @@
  *   GET  /api/intake/member-count           { ok, count } the real members in the network list now
  *        (TEST rows not counted); the homepage Join button reads it through /api/member-count
  *   POST /api/intake/goals-2027             one 2027 goal -> the person's community record + their goal
- *        { submission_id, host, name, email, city, describe, goal, wall_name, intro_opt_in,
+ *        { submission_id, host, name, email, city, describe, goal, intro_opt_in, offer_help,
  *          wall_status: "shown" | "held", test }          -> { ok, card: { goal_id, goal, label }, wall_status }
+ *        or { kind: "details", submission_id, email, work, linkedin, instagram, website } -> { ok }, added
+ *        to that goal only when submission_id and email both match
  *   GET  /api/intake/goals-2027[?include_test=1]  { ok, count, goals: [{ goal_id, goal, label }] }: shown
  *        cards only, never an email; hidden ones not counted; TEST rows only with include_test=1
  *
