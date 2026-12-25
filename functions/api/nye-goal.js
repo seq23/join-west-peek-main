@@ -186,7 +186,7 @@ async function ownerReply(env, fields) {
   if (!TOKEN.test(token)) return json({ ok: false, error: 'offer_not_found' }, 404);
   const answer = String(fields.answer ?? '');
   if (answer !== 'yes' && answer !== 'not_now') return json({ ok: false, error: 'invalid', field: 'answer' }, 422);
-  const got = await postGoal(env, { kind: 'reply', token, answer });
+  const got = await postGoal(env, { kind: 'reply', submission_id: submissionId(), token, answer });
   if (got.state === 'not_found' || got.status === 404) return json({ ok: false, error: 'offer_not_found' }, 404);
   if (got.error === 'already_answered') return json({ ok: false, error: 'already_answered' }, 409);
   if (got.state !== 'ok') return json({ ok: false, error: 'try_again' }, 503);

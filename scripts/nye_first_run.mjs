@@ -109,6 +109,23 @@ try {
     await page.getByText("Pick at least one way you can help.").waitFor({ timeout: 5000 });
     await page.getByRole("button", { name: "Cancel" }).click();
     if (await page.locator("[data-offer]").isVisible()) fail("the offer form did not close");
+    // What was typed for one goal is not carried to another (needs a second open goal on the wall).
+    const offers = page.getByRole("button", { name: "I can help with that" });
+    const goalOf = () => page.locator("[data-offer-goal]").textContent();
+    const first = await goalOf();
+    for (let i = 1; i < await offers.count(); i++) {
+      await offers.nth(0).dispatchEvent("click");
+      await page.check('[data-offer] input[type="checkbox"] >> nth=0');
+      await page.fill("#nye-offer-note", "TEST note for one goal");
+      await page.getByRole("button", { name: "Cancel" }).click();
+      await offers.nth(i).dispatchEvent("click");
+      const other = (await goalOf()) !== first;
+      const carried = (await page.inputValue("#nye-offer-note")) || (await page.locator('[data-offer] input[type="checkbox"]:checked').count());
+      await page.getByRole("button", { name: "Cancel" }).click();
+      if (!other) continue;
+      if (carried) fail("an offer's ticks or note carried over to another goal");
+      break;
+    }
   }
   // The goal owner's page with no token says so, in words, and offers no button.
   const bare = await page.goto(`${base}/nye/reply`);

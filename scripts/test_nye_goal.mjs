@@ -180,7 +180,9 @@ test('the owner\'s reply needs the token and a real answer, with no bot check, a
   const w = world();
   const yes = await post(w, { kind: 'reply', token: TOKEN, answer: 'yes' }, { token: '' });
   assert.deepEqual([yes.status, yes.body], [200, { ok: true, answer: 'yes' }]);
-  assert.deepEqual(w.posts[0], { kind: 'reply', token: TOKEN, answer: 'yes' });
+  const { submission_id, ...sent } = w.posts[0];
+  assert.match(String(submission_id), /\S{8,}/); // the Network OS door refuses a POST without one
+  assert.deepEqual(sent, { kind: 'reply', token: TOKEN, answer: 'yes' });
   for (const [fields, status] of [[{ token: 'short', answer: 'yes' }, 404], [{ token: TOKEN, answer: 'maybe' }, 422]]) {
     const n = world();
     assert.equal((await post(n, { kind: 'reply', ...fields })).status, status);

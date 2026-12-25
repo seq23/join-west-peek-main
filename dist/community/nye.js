@@ -204,6 +204,11 @@
 
   function openOffer(entry) {
     if (!offer) return;
+    // Ticks and a note belong to the goal they were typed for; the helper's name and email stay.
+    if (offer.elements.goal_id.value !== String(entry.goal_id)) {
+      Array.prototype.forEach.call(offer.querySelectorAll('input[type="checkbox"]'), function (box) { box.checked = false; });
+      offer.elements.note.value = '';
+    }
     offer.elements.goal_id.value = entry.goal_id;
     offer.querySelector('[data-form-status]').textContent = '';
     $('[data-offer-goal]').textContent = quoted(entry.goal) + ' \u2013 ' + entry.label;
