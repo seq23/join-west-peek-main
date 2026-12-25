@@ -44,6 +44,8 @@ Network OS must be deployed with those roles, the second box and the details doo
 before this page goes live.
 Proof: `npm run test:nye-goal`; `node scripts/nye_first_run.mjs --url <preview>` (also run by
 `npm run first-run`: a real browser; a TEST goal and its details on branch previews only).
+One address may send 10 goals a day; once first-run has used them, a branch that leaves the goal's save path
+alone reports the TEST goal NOT TESTED (never passed), and a branch that changes it still fails.
 
 ## Standing rules (owners' decisions, dated)
 - **No navigation between the three properties** (Scooter, 20 Sep 2026). Ventures pages may not link
@@ -132,6 +134,9 @@ Proof: `npm run test:nye-goal`; `node scripts/nye_first_run.mjs --url <preview>`
   `writesToSheet()` from `lead.js` against every registered host in BOTH directions, so a
   productions form that reached the sheet door would fail the build. Guard:
   `npm run validate:forms`.
+- **/about starts at Origin** (Scooter, 25 Dec 2026): no hero heading or paragraph, no date subheading, no Event
+  History heading; "Origin" is the page's h1, then his two paragraphs word for word and the flyer lists directly.
+  Pinned by `validate:community-site` and `first-run`.
 - **Decisions an employee must ask, not make**: brand or colourway, copy meaning, legal or
   regulatory wording, removing a public claim, image rights, anything about money. Structure, CSS,
   validators, redirects, asset handling: decide, record on the card, keep going.

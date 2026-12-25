@@ -7,8 +7,11 @@
  * The About link is underlined at rest and shows a ring on keyboard focus (25 Dec 2026).
  * A branch preview only: adds one TEST goal as a student with both introduction boxes ticked, sees the
  * form close, the guest's own card and the count go up, sends the "Tell us more" answers, reloads and
- * sees the count kept. The live wall is never written to.
+ * sees the count kept. The live wall is never written to. When today's per-address cap is already used up
+ * and this branch changes nothing a goal is saved through, the TEST goal is reported NOT TESTED.
  */
+import { execFileSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import { chromium } from "@playwright/test";
 
 const at = process.argv.indexOf("--url");
@@ -16,6 +19,13 @@ const base = new URL(at > 0 ? process.argv[at + 1] : process.env.FIRST_RUN_URL |
 const host = new URL(base).hostname;
 const preview = host.endsWith(".west-peek-community.pages.dev");
 const fail = (what) => { throw new Error(what); };
+// Whether this branch changes anything a goal is saved through. A git that cannot answer throws.
+const savePathChanged = () => {
+  const cwd = fileURLToPath(new URL("..", import.meta.url));
+  const git = (...args) => execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
+  return git("diff", "--name-only", git("merge-base", "origin/main", "HEAD"))
+    .split("\n").some((f) => /^(functions\/|workers\/|shared\/assets\/js\/|sites\/community\/nye\.(html|js)$|wrangler)/.test(f));
+};
 
 const browser = await chromium.launch();
 try {
@@ -54,7 +64,7 @@ try {
   if ((await page.getByRole("heading", { name: "How this works" }).count()) !== 1) fail('/nye lost the heading "How this works"');
   const bold = page.locator(".nye-story p").first().locator("strong");
   if ((await bold.count()) !== 1 || (await bold.innerText()) !== "West Peek" || Number(await bold.evaluate((el) => getComputedStyle(el).fontWeight)) < 600) fail('"West Peek" is not bold in the first paragraph');
-  if (!text.includes("We keep your contact info private and only email you when we have something that can help you.")) fail("/nye is missing the new privacy line");
+  if (!text.includes("We keep your contact info private and only email you when we have something that can help you, like an invite to a West Peek event or small group built around goals like yours.")) fail("/nye is missing the new privacy line");
   if (/sell what you share/i.test(await page.locator("body").textContent())) fail("/nye still says the old privacy line");
   const about = page.getByRole("link", { name: "Learn more about West Peek" });
   if ((await about.getAttribute("href")) !== "/about") fail('"Learn more about West Peek" does not point to /about');
@@ -79,9 +89,11 @@ try {
   if (/lorem|todo|coming soon/i.test(text)) fail("/nye shows a placeholder");
   if (await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth)) fail("/nye scrolls sideways at 390px");
 
+  let capped = false;
+  let saved;
+  const stamp = Date.now().toString(36);
+  const goal = `TEST goal ${stamp}: first-run check`;
   if (preview) {
-    const stamp = Date.now().toString(36);
-    const goal = `TEST goal ${stamp}: first-run check`;
     await page.fill("#nye-name", "TEST First Run");
     await page.fill("#nye-email", `first-run-nye-${stamp}@example.test`);
     await page.fill("#nye-city", "Brooklyn");
@@ -94,8 +106,13 @@ try {
       page.waitForResponse((r) => r.url().endsWith("/api/nye-goal") && r.request().method() === "POST", { timeout: 60000 }),
       page.getByRole("button", { name: "Add your goal to the wall" }).click()
     ]);
-    const saved = await res.json();
-    if (res.status() !== 200 || saved.ok !== true) fail(`the TEST goal was not saved: ${res.status()} ${JSON.stringify(saved)}`);
+    saved = await res.json();
+    // Ten goals a day from one address (workers/forms-mailer QUOTA). Repeat runs from one machine use
+    // them up; that is the guard working, so a branch that leaves the save path alone says NOT TESTED.
+    capped = res.status() === 429 && saved.error === "rate_limited" && !savePathChanged();
+    if (!capped && (res.status() !== 200 || saved.ok !== true)) fail(`the TEST goal was not saved: ${res.status()} ${JSON.stringify(saved)}`);
+  }
+  if (preview && !capped) {
     await page.locator(".nye-card--mine", { hasText: goal }).filter({ hasText: "A student in Brooklyn" }).waitFor({ timeout: 10000 });
     await shows(before + 1);
     await page.getByText("Your goal joined the wall. You opted in to receiving help. You opted in to offering help.").waitFor({ timeout: 10000 });
@@ -122,7 +139,7 @@ try {
     console.log(`  TEST goal ${saved.ref} and its details saved (${saved.wall_status}); count ${before} -> ${after} after reload`);
   }
   if (errors.length) fail(`page errors: ${errors.join(" | ")}`);
-  console.log(`FIRST_RUN OK /nye on ${host}${preview ? " with a TEST goal" : " (read only)"}`);
+  console.log(`FIRST_RUN OK /nye on ${host}${capped ? " (read only; TEST goal NOT TESTED: today's per-address cap is used up, and this branch leaves the save path alone)" : preview ? " with a TEST goal" : " (read only)"}`);
 } catch (error) {
   console.error(`FIRST_RUN FAIL /nye on ${host}: ${error.message}`);
   process.exitCode = 1;

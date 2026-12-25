@@ -1135,6 +1135,8 @@
         item.appendChild(body);
         historyList.appendChild(item);
       });
+    }).catch(function () {
+      historyList.textContent = 'The flyers could not be loaded just now. Try again in a minute.';
     });
   }
 })();
