@@ -43,6 +43,8 @@ Network OS must be deployed with those roles, the second box and the details doo
 before this page goes live.
 Proof: `npm run test:nye-goal`; `node scripts/nye_first_run.mjs --url <preview>` (also run by
 `npm run first-run`: a real browser; a TEST goal and its details on branch previews only).
+Each preview run counts against the public daily caps (10 per IP, see the forms section): a 429 there is the cap,
+not a broken form, and clears at 00:00 Central.
 
 ## Standing rules (owners' decisions, dated)
 - **No navigation between the three properties** (Scooter, 20 Sep 2026). Ventures pages may not link

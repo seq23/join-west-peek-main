@@ -69,6 +69,7 @@ try {
       page.getByRole("button", { name: "Add your goal to the wall" }).click()
     ]);
     const saved = await res.json();
+    if (res.status() === 429) fail("the TEST goal was not sent: this computer's daily form cap is spent (429 rate_limited). It resets at 00:00 Central; run again after that");
     if (res.status() !== 200 || saved.ok !== true) fail(`the TEST goal was not saved: ${res.status()} ${JSON.stringify(saved)}`);
     await page.locator(".nye-card--mine", { hasText: goal }).filter({ hasText: "A student in Brooklyn" }).waitFor({ timeout: 10000 });
     await shows(before + 1);
