@@ -44,6 +44,8 @@ Network OS must be deployed with those roles, the second box and the details doo
 before this page goes live.
 Proof: `npm run test:nye-goal`; `node scripts/nye_first_run.mjs --url <preview>` (also run by
 `npm run first-run`: a real browser; a TEST goal and its details on branch previews only).
+One address may send 10 goals a day; once first-run has used them, a branch that leaves the goal's save path
+alone reports the TEST goal NOT TESTED (never passed), and a branch that changes it still fails.
 
 ## Standing rules (owners' decisions, dated)
 - **No navigation between the three properties** (Scooter, 20 Sep 2026). Ventures pages may not link
