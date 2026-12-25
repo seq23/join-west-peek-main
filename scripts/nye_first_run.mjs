@@ -64,7 +64,7 @@ try {
   if ((await page.getByRole("heading", { name: "How this works" }).count()) !== 1) fail('/nye lost the heading "How this works"');
   const bold = page.locator(".nye-story p").first().locator("strong");
   if ((await bold.count()) !== 1 || (await bold.innerText()) !== "West Peek" || Number(await bold.evaluate((el) => getComputedStyle(el).fontWeight)) < 600) fail('"West Peek" is not bold in the first paragraph');
-  if (!text.includes("We keep your contact info private and only email you when we have something that can help you.")) fail("/nye is missing the new privacy line");
+  if (!text.includes("We keep your contact info private and only email you when we have something that can help you, like an invite to a West Peek event or small group built around goals like yours.")) fail("/nye is missing the new privacy line");
   if (/sell what you share/i.test(await page.locator("body").textContent())) fail("/nye still says the old privacy line");
   const about = page.getByRole("link", { name: "Learn more about West Peek" });
   if ((await about.getAttribute("href")) !== "/about") fail('"Learn more about West Peek" does not point to /about');
