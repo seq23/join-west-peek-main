@@ -14,7 +14,7 @@ const cwd = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../wo
 const args = process.argv.slice(2);
 const since = args.includes('--since') ? args[args.indexOf('--since') + 1] : '';
 const asJson = args.includes('--json');
-const wrangler = (...a) => execFileSync('npx', ['wrangler@4.151.0', 'kv', 'key', ...a, '--namespace-id', KV_ID, '--remote'], { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: 64 * 1024 * 1024 });
+const wrangler = (...a) => execFileSync('npx', ['--yes=false', 'wrangler', 'kv', 'key', ...a, '--namespace-id', KV_ID, '--remote'], { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: 64 * 1024 * 1024 });
 
 let rows;
 try {

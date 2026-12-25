@@ -8,7 +8,7 @@ import {
   runLeadWatch, watchAlive, recordLead, recordProbe, contactEmailHash, WATCH_CRON, ALIVE_CRON, CONTACT_AFTER_MS, LOST_AFTER_MS
 } from '../functions/_lib/lead-watch.mjs';
 import { runProbe } from '../workers/forms-mailer/src/index.js';
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 
 let cases = 0;
 const failures = [];
@@ -445,6 +445,15 @@ for (const [why, opts, extra, reason] of [['down', { cfDown: true }, {}, 'CF_UNR
   const m = mailer();
   const r = await runLeadWatch({ WATCH_ALERT_TO: OWNER }, { nowMs: T0, fetchFn: fakeNet().fetchFn, send: m.send, log: quiet });
   check('no KV binding: LEDGER_UNREADABLE is emailed to her alert inbox', r.stop === 'LEDGER_UNREADABLE' && m.sent.length === 1 && m.sent[0].to === OWNER && /LEDGER_UNREADABLE/.test(m.sent[0].subject), JSON.stringify([r, m.sent]));
+}
+
+// One wrangler: every deploy and ops script runs the installed one (package.json), never a second
+// version fetched by number, so a dependency bump reaches what actually runs.
+{
+  const root = new URL('../', import.meta.url);
+  const scripts = readdirSync(new URL('scripts/', root), { recursive: true }).filter((f) => f.endsWith('.mjs')).map((f) => `scripts/${f}`);
+  const pinned = ['package.json', ...scripts].filter((f) => /wrangler@\d/.test(readFileSync(new URL(f, root), 'utf8')));
+  check('no script names its own wrangler version', scripts.length > 0 && pinned.length === 0, pinned.join(', '));
 }
 
 if (cases === 0) { console.error('test_lead_watch: NAMED STOP [ZERO_CASES]'); process.exit(1); }

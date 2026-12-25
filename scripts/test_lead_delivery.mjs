@@ -1203,6 +1203,23 @@ try {
     const rb = await submit(b, { host: 'joinwestpeek.com', token: 'pass', body: SPAM });
     check('spam read: spam that passed Turnstile is held too', rb.status === 202 && mailCount(b) === 0 && heldIn(b).length === 1 && JSON.parse(b.kv.map.get(heldIn(b)[0])).lane === 'checked', JSON.stringify(rb));
 
+    // 2b. A hold keeps no file, so an entry with an attached deck is delivered, whatever the model would say.
+    const d = world({ ai: aiOf() });
+    const rd = await submit(d, { host: 'westpeek.ventures', body: SPAM, file: { bytes: PDF } });
+    const dMail = allLeads(d)[0];
+    check('spam read: an entry with a deck is never held: it is delivered with the PDF', rd.status === 200 && rd.body.deck === 'attached' && heldIn(d).length === 0 && dMail && dMail.attachments && dMail.attachments.length === 1, JSON.stringify(rd));
+
+    // 2c. The model reads a trimmed view; the held row keeps the whole entry.
+    const long = world({ ai: aiOf() });
+    const pitch = `I wanted to know your price\n${'a long description. '.repeat(100)}THE END`;
+    const extra = Object.fromEntries(Array.from({ length: 20 }, (_, i) => [`q_${i}`, `answer ${i}`]));
+    await submit(long, { host: 'westpeek.ventures', token: null, body: { ...SPAM, message: pitch, ...extra } });
+    const longRow = heldIn(long).length === 1 ? JSON.parse(long.kv.map.get(heldIn(long)[0])).fields : {};
+    check('spam read: a held row keeps a long field whole', longRow.message === pitch, `${String(longRow.message).length} of ${pitch.length}`);
+    check('spam read: a held row keeps every field, past the model\'s 14', longRow.q_19 === 'answer 19', Object.keys(longRow).join());
+    const seen = long.workerEnv.AI.calls[0] ? long.workerEnv.AI.calls[0].args.messages[1].content : '';
+    check('spam read: the model still gets the trimmed view', !seen.includes('THE END') && !seen.includes('q_19'), `${seen.length}`);
+
     // 3. A real person is delivered, on both lanes, with the model asked once.
     const c = world({ ai: aiOf() });
     const rc = await submit(c, { host: 'westpeek.ventures', token: null, body: REAL });

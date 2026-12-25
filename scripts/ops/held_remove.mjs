@@ -19,7 +19,7 @@ const args = process.argv.slice(2);
 const arg = (n) => (args.includes(n) ? String(args[args.indexOf(n) + 1] || '') : '');
 const email = arg('--email').trim().toLowerCase();
 const confirm = arg('--confirm').trim().toLowerCase();
-const wrangler = (...a) => execFileSync('npx', ['wrangler@4.151.0', 'kv', 'key', ...a, '--namespace-id', KV_ID, '--remote'], { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: 64 * 1024 * 1024 });
+const wrangler = (...a) => execFileSync('npx', ['--yes=false', 'wrangler', 'kv', 'key', ...a, '--namespace-id', KV_ID, '--remote'], { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: 64 * 1024 * 1024 });
 const store = {
   list: async (prefix) => JSON.parse(wrangler('list', '--prefix', prefix)).map((k) => k.name),
   get: async (k) => wrangler('get', k),

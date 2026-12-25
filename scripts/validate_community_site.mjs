@@ -519,6 +519,18 @@ async function checkComingCards() {
     check();
     if (!html.includes(`<meta name="description" content="${guest}`)) errors.push(`dist/episodes/${slug}/: the search description must be his description, not just the company name`);
   }
+  // A trailer naming the guest is not the episode: the card stays "Coming soon". The full episode
+  // beside an older or newer trailer still releases it, and links to the episode, not the trailer.
+  const { parseFeed } = await import("../functions/api/podcast-feed.js");
+  const rss = (type, title) => `<item><title>${title}</title><guid>${type}-${title}</guid><link>https://podcasters.spotify.com/${type}</link><itunes:episodeType>${type}</itunes:episodeType></item>`;
+  const trailerOnly = await load(parseFeed(rss("trailer", "Trailer: David Tarver") + rss("Trailer", "Coming next: Nou Ni")));
+  const both = await load(parseFeed(rss("trailer", "Trailer: David Tarver") + rss("full", "David Tarver")));
+  for (const n of [7, 8]) {
+    check();
+    if (trailerOnly.records.find((e) => e.number === n).published) errors.push(`episode ${n}: a trailer in the feed must not drop "Coming soon"`);
+  }
+  check();
+  if (both.records.find((e) => e.number === 8).listen !== "https://podcasters.spotify.com/full") errors.push("episode 8: with a trailer and the episode in the feed, the card must link to the episode");
   const live = await load([item("Meet David Tarver: a new episode"), item("Inside Nou Ni"), item("Kimberly Gant again")]);
   for (const n of [7, 8]) {
     check();

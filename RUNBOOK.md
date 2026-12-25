@@ -78,7 +78,8 @@ alone reports the TEST goal NOT TESTED (never passed), and a branch that changes
     sheet) and the sender gets 202 `sheet:"skipped"` (202, so the hourly watch does not count it lost).
     Everything else is delivered, and so is every failure: no AI binding, an old mailer without
     `/screen`, a timeout, a model error, an unreadable answer, a hold that cannot be written. A signed
-    probe is never read. No word list, no language filter. Read the held list with
+    probe is never read, and an entry with an attached deck is never held (a held row keeps no
+    file). A held row keeps every typed field whole. No word list, no language filter. Read the held list with
     `node scripts/ops/held_list.mjs [--since YYYY-MM-DD]`; a real person wrongly held is answered by hand
     from their address. When someone emails asking to be removed, also run
     `node scripts/ops/held_remove.mjs --email <address>` (looks only), then the same with
@@ -210,7 +211,7 @@ alone reports the TEST goal NOT TESTED (never passed), and a branch that changes
   Crevecoeur, 8 David Tarver). Its `synopsis` is his card description, word for word, shown on the
   `/episodes` card and the guest's page; the "Coming soon: " opening drops by itself once published. When the Spotify feed publishes an episode whose TITLE carries the guest's
   name (or one of the row's `feedNames`), the card stops saying "Coming soon" and links to Spotify, with
-  no deploy. A title with neither shows as its own feed item beside the card: add its `feedGuid` to the
+  no deploy. An item the feed marks as a trailer (`itunes:episodeType`) does not count. A title with neither shows as its own feed item beside the card: add its `feedGuid` to the
   row. The Pitch tile's "See past winners" link goes to `/pitch#winners`, which lists every row of
   `winners.json` and lands on the list (the grid fills late, so `community.js` scrolls again; checked
   in a real browser by `scripts/lib/winners_landing.mjs`). First-run: `npm run first-run -- --url <preview>`.
@@ -570,7 +571,8 @@ full why: `functions/_lib/lead-delivery.mjs`; guard: `npm run test:lead` (`scrip
   "destination address is not a verified address"). An unverified recipient answers 422
   `recipient_unverified` with the address, never 502; a real submission raises
   `cloudflare_unverified` (at most once a day, naming the address), and the probe logs it as a note.
-  Deploy it with `npm run mailer:deploy`.
+  Deploy it with `npm run mailer:deploy` (run `npm ci` first: it and the `scripts/ops` commands use the
+  wrangler pinned in `package.json` and do not download one).
 - **Channel 2, Resend (backup)**: Pages secret `RESEND_API_KEY` (vault `WP_FORMS_RESEND_API_KEY`, a
   key used only by these forms). Tried only when channel 1 did not deliver. **This key belongs to
   the forms only; rotating another product's key never touches it.** The outage began when the old
