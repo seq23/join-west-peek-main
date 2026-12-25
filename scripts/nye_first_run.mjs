@@ -3,6 +3,7 @@
  * first-run for joinwestpeek.com/nye, the 2027 goal wall, in a real browser at 390px.
  *   node scripts/nye_first_run.mjs --url https://<branch>.west-peek-community.pages.dev
  * Every host: the demo's words are on the page, the wall reads, the count matches it, nothing errors.
+ * Scooter's three edits (24 Dec 2026): his privacy line, the About link (followed) and the line under it.
  * A branch preview only: adds one TEST goal as a student with both introduction boxes ticked, sees the
  * form close, the guest's own card and the count go up, sends the "Tell us more" answers, reloads and
  * sees the count kept. The live wall is never written to.
@@ -40,6 +41,15 @@ try {
   for (const words of ["What’s your goal", "we’ll host workshops and dinners", "Learn more about West Peek"]) {
     if (!text.includes(words)) fail(`/nye is missing "${words}"`);
   }
+  if (!text.includes("We keep your contact info private and only email you when we have something that can help you.")) fail("/nye is missing the new privacy line");
+  if (/sell what you share/i.test(await page.locator("body").textContent())) fail("/nye still says the old privacy line");
+  const about = page.getByRole("link", { name: "Learn more about West Peek" });
+  if ((await about.getAttribute("href")) !== "/about") fail('"Learn more about West Peek" does not point to /about');
+  const under = await page.locator(".nye-more:has(a) + p").innerText();
+  if (under !== "West Peek is a community for the world’s top creatives, entrepreneurs and professionals to learn, partner and connect.") fail(`the line under the About link reads "${under}"`);
+  const [history] = await Promise.all([page.waitForNavigation(), about.click()]);
+  if (history.status() !== 200 || new URL(page.url()).pathname.replace(/\/$/, "") !== "/about") fail(`the About link landed on ${page.url()} (${history.status()})`);
+  await open();
   if (/lorem|todo|coming soon/i.test(text)) fail("/nye shows a placeholder");
   if (await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth)) fail("/nye scrolls sideways at 390px");
 
