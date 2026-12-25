@@ -23,7 +23,7 @@ const say = (line, code) => { fs.mkdirSync(path.dirname(LOG), { recursive: true 
 let r;
 try {
   const cwd = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../workers/forms-mailer');
-  const out = execFileSync('npx', ['wrangler@4.151.0', 'kv', 'key', 'get', 'watch:last_run', '--namespace-id', KV_ID, '--remote'], { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
+  const out = execFileSync('npx', ['--yes=false', 'wrangler', 'kv', 'key', 'get', 'watch:last_run', '--namespace-id', KV_ID, '--remote'], { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
   r = JSON.parse(out);
 } catch (e) { say(`NAMED STOP [NO_WATCH_RUN] could not read watch:last_run: ${String((e && e.message) || e).slice(0, 120)}`, 2); }
 if (!r || Date.now() - Number(r.ran_at) > 2 * 3600000) say(`NAMED STOP [NO_WATCH_RUN] newest run ${r ? r.run_hour : 'none'}: the :25 cron has not run in 2 hours`, 2);

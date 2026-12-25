@@ -294,6 +294,8 @@
     for (var k = 0; k < items.length; k++) if (record.feedGuid && items[k].guid === record.feedGuid) return items[k];
     var names = [record.guest].concat(record.feedNames || []).map(norm).filter(Boolean);
     for (var j = 0; j < items.length; j++) {
+      // A trailer is not the episode: it never releases a card that is still coming soon.
+      if (record.liveFromFeed && items[j].type === 'trailer') continue;
       var title = ' ' + norm(items[j].title) + ' ';
       if (names.some(function (n) { return title.indexOf(' ' + n + ' ') > -1; })) return items[j];
     }

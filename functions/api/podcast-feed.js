@@ -3,7 +3,7 @@
  * read published episodes from it, so a new release doesn't need a separate email to you?").
  *
  * A browser cannot read the anchor.fm feed directly (no CORS), so this is a server-side fetch,
- * cached 15 minutes. It answers { ok, items: [{ guid, title, date, link, image, description }] },
+ * cached 15 minutes. It answers { ok, items: [{ guid, title, date, link, image, description, type }] },
  * newest first. On any failure it answers ok:false with no items, and the site shows exactly what
  * sites/community/assets/data/episodes.json says.
  *
@@ -58,6 +58,8 @@ export function parseFeed(xml) {
       link: httpsOnly(plain(tag(it, 'link'), 500)),
       image,
       description: plain(tag(it, 'description') || tag(it, 'itunes:summary')),
+      // full | trailer | bonus; a feed that does not say means full.
+      type: plain(tag(it, 'itunes:episodeType'), 20).toLowerCase() || 'full',
     });
     if (items.length >= MAX_ITEMS) break;
   }

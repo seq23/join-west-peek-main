@@ -721,7 +721,8 @@ async function handlePost({ request, env, waitUntil }) {
   // dropped replay gets, so a bot learns nothing. Anything else, and EVERY failure of the screen
   // (no mailer, an old mailer, no model, a timeout, bad JSON, a hold that could not be written),
   // delivers as before: a real person is never lost to this check. A signed probe is never read.
-  if (!isProbe && (await screenHolds(env, { host, form: formName, lane, fields }))) {
+  // Nor is an entry with an attached deck: a held row keeps no file, so a hold would lose it.
+  if (!isProbe && !deckFile && (await screenHolds(env, { host, form: formName, lane, fields }))) {
     console.error('lead held', JSON.stringify({ reason: 'spam_read', lane, form: formName, host }));
     return json({ ok: true, sheet: 'skipped' }, 202);
   }

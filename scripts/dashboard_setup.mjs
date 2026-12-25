@@ -185,8 +185,8 @@ writeFileSync(config, [
 ].join('\n'));
 const wenv = { ...process.env, CLOUDFLARE_API_TOKEN: token, CLOUDFLARE_ACCOUNT_ID: account };
 try {
-  execFileSync('npx', ['--yes', 'wrangler@4.151.0', 'deploy', '--config', config], { env: wenv, stdio: ['ignore', 'ignore', 'pipe'] });
-  execFileSync('npx', ['--yes', 'wrangler@4.151.0', 'secret', 'put', 'CRON_SECRET', '--config', config], { env: wenv, input: cronSecret, stdio: ['pipe', 'ignore', 'pipe'] });
+  execFileSync('npx', ['--yes=false', 'wrangler', 'deploy', '--config', config], { env: wenv, stdio: ['ignore', 'ignore', 'pipe'] });
+  execFileSync('npx', ['--yes=false', 'wrangler', 'secret', 'put', 'CRON_SECRET', '--config', config], { env: wenv, input: cronSecret, stdio: ['pipe', 'ignore', 'pipe'] });
 } catch (e) {
   rmSync(dir, { recursive: true, force: true });
   stop(1, `dashboard:setup env=${env} stopped deploying ${worker}: ${String(e.stderr || e.message).split('\n').filter(Boolean).slice(-2).join(' ').slice(0, 300)}; done so far: ${done.join(', ')}`);
