@@ -92,7 +92,8 @@
 .nye-add [data-form-status] { margin-top: 12px; }
 .nye .nye-add a { color: var(--nye-olive); }
 .nye-more { margin: 40px 0 0; font-weight: 700; }
-.nye .nye-more a { display: inline-flex; align-items: center; min-height: 44px; color: var(--nye-ink); }
+.nye .nye-more a { display: inline-flex; align-items: center; min-height: 44px; color: var(--nye-ink); text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 3px; }
+.nye .nye-more a:focus-visible { outline: 3px solid var(--nye-ink); outline-offset: 3px; border-radius: 4px; }
 .nye-more.nye-more__line { margin: 8px 0 0; font-weight: 400; max-width: 36em; }
 
 @media (min-width: 700px) {

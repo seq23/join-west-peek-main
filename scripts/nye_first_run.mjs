@@ -4,6 +4,7 @@
  *   node scripts/nye_first_run.mjs --url https://<branch>.west-peek-community.pages.dev
  * Every host: the demo's words are on the page, the wall reads, the count matches it, nothing errors.
  * Scooter's three edits (24 Dec 2026): his privacy line, the About link (followed) and the line under it.
+ * The About link is underlined at rest and shows a ring on keyboard focus (25 Dec 2026).
  * A branch preview only: adds one TEST goal as a student with both introduction boxes ticked, sees the
  * form close, the guest's own card and the count go up, sends the "Tell us more" answers, reloads and
  * sees the count kept. The live wall is never written to.
@@ -45,6 +46,19 @@ try {
   if (/sell what you share/i.test(await page.locator("body").textContent())) fail("/nye still says the old privacy line");
   const about = page.getByRole("link", { name: "Learn more about West Peek" });
   if ((await about.getAttribute("href")) !== "/about") fail('"Learn more about West Peek" does not point to /about');
+  // Scooter, 25 Dec 2026: the link must look clickable on a phone and show keyboard focus.
+  const look = () => about.evaluate((a) => {
+    const s = getComputedStyle(a);
+    return { line: s.textDecorationLine, outline: s.outlineStyle, width: parseFloat(s.outlineWidth), ring: s.outlineColor, ink: s.color, focus: a.matches(":focus-visible") };
+  });
+  if (!(await look()).line.includes("underline")) fail('"Learn more about West Peek" is not underlined without hover');
+  // Reach it from the keyboard: step back one control, then Tab onto it.
+  await about.focus();
+  await page.keyboard.press("Shift+Tab");
+  await page.keyboard.press("Tab");
+  const focused = await look();
+  if (!focused.focus || focused.outline !== "solid" || focused.width < 3 || focused.ring !== focused.ink) fail(`"Learn more about West Peek" shows no keyboard focus ring: ${JSON.stringify(focused)}`);
+  if (!focused.line.includes("underline")) fail('"Learn more about West Peek" loses its underline on keyboard focus');
   const under = await page.locator(".nye-more:has(a) + p").innerText();
   if (under !== "West Peek is a community for the world’s top creatives, entrepreneurs and professionals to learn, partner and connect.") fail(`the line under the About link reads "${under}"`);
   const [history] = await Promise.all([page.waitForNavigation(), about.click()]);
