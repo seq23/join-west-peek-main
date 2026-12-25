@@ -23,7 +23,7 @@ const cwd = resolve(dirname(fileURLToPath(import.meta.url)), '../../workers/form
 let set = 0;
 for (const [name, value] of Object.entries(want)) {
   try {
-    execFileSync('npx', ['wrangler@4.151.0', 'secret', 'put', name], { cwd, input: String(value).trim(), stdio: ['pipe', 'ignore', 'pipe'] });
+    execFileSync('npx', ['--yes=false', 'wrangler', 'secret', 'put', name], { cwd, input: String(value).trim(), stdio: ['pipe', 'ignore', 'pipe'] });
     set += 1;
     console.log(`set ${name}`);
   } catch (e) { console.error(`NAMED STOP [SECRET_NOT_SET] ${name}: ${String(e.stderr || e.message).slice(0, 200)}`); process.exit(9); }

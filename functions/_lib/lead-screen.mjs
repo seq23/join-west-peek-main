@@ -51,16 +51,20 @@ const SYSTEM = [
   'Answer with verdict "spam" only when you are clearly sure. When in doubt answer "real" or "unsure". confidence is how sure you are of your verdict, 0 to 1. reason is one short sentence.'
 ].join(' ');
 
-/** The text fields a person typed, trimmed and capped; hidden bot-trap and technical fields left out. */
-export function entryView(fields, skipKeys = []) {
+/**
+ * The text fields a person typed, hidden bot-trap and technical fields left out. By default trimmed
+ * and capped: that is the model's view. A held row passes `whole`: every field, every character.
+ */
+export function entryView(fields, skipKeys = [], { whole = false } = {}) {
   const skip = new Set(skipKeys.map((k) => String(k).toLowerCase()));
   const out = [];
   for (const [k, v] of Object.entries(fields || {})) {
-    if (out.length >= MAX_FIELDS) break;
+    if (!whole && out.length >= MAX_FIELDS) break;
     const key = String(k).slice(0, 40);
     const lower = key.toLowerCase();
     if (skip.has(lower) || lower.startsWith('cf-') || lower === 'email_code' || lower === 'deck_file') continue;
-    const val = (Array.isArray(v) ? v.join(', ') : String(v == null ? '' : v)).replace(/\s+/g, ' ').trim().slice(0, MAX_VALUE);
+    const text = Array.isArray(v) ? v.join(', ') : String(v == null ? '' : v);
+    const val = whole ? text.trim() : text.replace(/\s+/g, ' ').trim().slice(0, MAX_VALUE);
     if (val) out.push([key, val]);
   }
   return out;
@@ -130,7 +134,9 @@ export async function screenEntry(env, input, now = Date.now()) {
   try {
     await env.ALARMS.put(key, JSON.stringify({
       held_at: new Date(now).toISOString(), host: String(input.host || '').slice(0, 80), form: String(input.form || '').slice(0, 80),
-      lane: String(input.lane || '').slice(0, 20), confidence: read.confidence, reason: read.reason, model: SCREEN_MODEL, fields: Object.fromEntries(read.view)
+      lane: String(input.lane || '').slice(0, 20), confidence: read.confidence, reason: read.reason, model: SCREEN_MODEL,
+      // The whole entry, not the model's trimmed view: a wrongly held person must lose nothing.
+      fields: Object.fromEntries(entryView(input.fields, input.skipKeys, { whole: true }))
     }), { expirationTtl: HELD_TTL_SECONDS });
   } catch (err) {
     console.error(`OUTPUT screen hold_not_written ${String(err && err.message ? err.message : err).slice(0, 160)}`);

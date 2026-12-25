@@ -21,7 +21,7 @@
     "site-words:key": "node scripts/site_words_key.mjs",
     "site-words:setup": "node scripts/site_words_setup.mjs",
     "test:site-words": "node scripts/test_site_words.mjs",
-    "mailer:deploy": "cd workers/forms-mailer && npx wrangler@4.151.0 deploy",
+    "mailer:deploy": "cd workers/forms-mailer && npx --yes=false wrangler deploy",
     "test:lead": "node scripts/test_lead_delivery.mjs",
     "test:lead-watch": "node scripts/test_lead_watch.mjs",
     "watch:last-run": "node scripts/ops/read_watch_run.mjs",
@@ -42,7 +42,7 @@
     "e2e:table": "node scripts/e2e/table.mjs"
   },
   "engines": {
-    "node": ">=22.13"
+    "node": ">=22.19"
   },
   "devDependencies": {
     "@playwright/test": "1.62.1",
