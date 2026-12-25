@@ -193,6 +193,20 @@ function checkFaqsAndEpisodes() {
 }
 checkFaqsAndEpisodes();
 
+// /about, Scooter 25 Dec 2026: it starts at Origin (no hero, no date subheading), his two paragraphs
+// word for word, and the flyer lists follow directly (no Event History heading).
+function checkAbout(label, dir) {
+  const file = path.join(dir, "about.html");
+  if (!fs.existsSync(file)) { errors.push(`${label}: about.html is missing`); return; }
+  // The page body only: the title and meta description were not part of his ask.
+  const html = readPage(file).replace(/^[\s\S]*?<body[^>]*>/, "").replace(/ data-edit="[^"]*"/g, "");
+  check();
+  if (/The history of West Peek<\/h1>|West Peek began on Sunday|>March 22, 2020<|Event History|virtual events during the 2020 pandemic/.test(html)) errors.push(`${label}/about.html: a removed heading or paragraph is back (old hero, date subheading or Event History)`);
+  check();
+  const want = /<h1 class="wpc-section__tag" data-accent="about">Origin<\/h1>\s*<p>On Sunday, March 22, 2020, 5,000 people virtually gathered for QuarantineCon, a digital conference held the first weekend of the global pandemic where creatives, entrepreneurs and professionals came to learn, partner and connect\. We listened to medical professionals, investors and creatives, and left inspired\. We saw the power of community while building your dreams, and West Peek is the continuation of that\.<\/p>\s*<p>From there we hosted 30\+ virtual events through 2020 and early 2021, career fairs to mental health days\. Below are the community's own flyers from the time\.<\/p>\s*<div class="wpc-history-list" id="history-list"><\/div>/;
+  if (!want.test(html)) errors.push(`${label}/about.html: Origin must be the h1, then his two paragraphs word for word, then the flyer lists directly`);
+}
+
 // The homepage, Scooter 27 Nov 2026. Each rule here is his words, checked on the built page too.
 function checkHomepage(label, dir) {
   const file = path.join(dir, "index.html");
@@ -451,7 +465,9 @@ async function checkGiveTake() {
 }
 
 checkHomepage("sites", path.join(root, "sites", "community"));
+checkAbout("sites", path.join(root, "sites", "community"));
 checkHomepage("dist", path.join(root, "dist", "community"));
+checkAbout("dist", path.join(root, "dist", "community"));
 checkReducedMotion();
 checkTileChevronLane();
 await checkGiveTake();
