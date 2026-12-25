@@ -126,9 +126,8 @@ if (target === "community") {
     // community.js removes it once the feed has published the episode.
     const synopsisHtml = (ep) => ep.youtube ? esc(ep.synopsis)
       : esc(ep.synopsis).replace(/^Coming soon: /, `<span data-soon-for="${esc(ep.slug)}">Coming soon: </span>`);
-    const synopsisBlock = (ep) => ep.synopsis
-      ? `<p>${synopsisHtml(ep)}</p>`
-      : ep.youtube ? `<p class="wpc-placeholder-line">Synopsis to come; watch the episode above.</p>` : "";
+    // No synopsis yet: show nothing. Scooter, 25 Dec 01:04 CT: no "Synopsis to come" placeholder on the live site.
+    const synopsisBlock = (ep) => ep.synopsis ? `<p>${synopsisHtml(ep)}</p>` : "";
     const numberLine = (ep) => `Episode ${ep.number}${ep.youtube ? "" : `<span data-soon-for="${esc(ep.slug)}"> &middot; <span${releaseAttr(ep)} data-soon-label>${esc(soonLabel(ep))}</span></span>`}`;
     const otherEpisodeCard = (ep) =>
       `      <a class="wpc-card" href="/episodes/${esc(ep.slug)}/">${photoTag(ep, "wpc-card__photo")}<div class="wpc-card__body"><p class="wpc-card__number">${numberLine(ep)}</p><h3 class="wpc-card__name">${esc(ep.guest)}</h3>${ep.line ? `<p class="wpc-card__line">${esc(ep.line)}</p>` : ""}</div></a>`;
