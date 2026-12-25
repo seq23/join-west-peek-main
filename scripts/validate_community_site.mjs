@@ -205,6 +205,10 @@ function checkAbout(label, dir) {
   check();
   const want = /<h1 class="wpc-section__tag" data-accent="about">Origin<\/h1>\s*<p>On Sunday, March 22, 2020, 5,000 people virtually gathered for QuarantineCon, a digital conference held the first weekend of the global pandemic where creatives, entrepreneurs and professionals came to learn, partner and connect\. We listened to medical professionals, investors and creatives, and left inspired\. We saw the power of community while building your dreams, and West Peek is the continuation of that\.<\/p>\s*<p>From there we hosted 30\+ virtual events through 2020 and early 2021, career fairs to mental health days\. Below are the community's own flyers from the time\.<\/p>\s*<div class="wpc-history-list" id="history-list"><\/div>/;
   if (!want.test(html)) errors.push(`${label}/about.html: Origin must be the h1, then his two paragraphs word for word, then the flyer lists directly`);
+  // His copy says "Below are the community's own flyers": a failed load says so instead of showing nothing.
+  check();
+  const js = fs.readFileSync(path.join(dir, "assets", "community.js"), "utf8");
+  if (!/historyList\.textContent = 'The flyers could not be loaded just now\./.test(js)) errors.push(`${label}/assets/community.js: a failed flyer load leaves the /about list blank`);
 }
 
 // The homepage, Scooter 27 Nov 2026. Each rule here is his words, checked on the built page too.
