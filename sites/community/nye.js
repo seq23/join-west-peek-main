@@ -32,6 +32,7 @@
 
   var goals = []; // what the wall read returned
   var mine = []; // added from this page, newest first
+  var offered = {}; // goals this visitor has sent an offer on
   var count = null; // null = not read, so no number is shown
   var unread = false;
   var features = []; // what Network OS can save today
@@ -62,7 +63,9 @@
     body.appendChild(el('p', 'nye-card__goal', quoted(entry.goal)));
     body.appendChild(el('p', 'nye-card__label', entry.label));
     // Only a goal whose person said they are open to introductions, and only once offers can be saved.
-    if (!isMine && entry.open_to_intros && (on('offers') || preview) && dialog && dialog.showModal) {
+    if (!isMine && offered[entry.goal_id]) {
+      body.appendChild(el('p', 'nye-card__sent', 'Your offer was sent'));
+    } else if (!isMine && entry.open_to_intros && (on('offers') || preview) && dialog && dialog.showModal) {
       var button = el('button', 'wpc-btn wpc-btn--ghost nye-card__help', 'I can help with that');
       button.type = 'button';
       button.addEventListener('click', function () { openOffer(entry); });
@@ -146,7 +149,7 @@
       ));
     });
     sync();
-    // The delay lets the page finish scrolling back to the wall before the card appears.
+    // The delay lets the page finish scrolling before the card appears.
     if (fresh && mine.length) {
       cards[0].firstChild.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 900, delay: 500, fill: 'backwards' });
     }
@@ -219,7 +222,11 @@
     Array.prototype.forEach.call(dialog.querySelectorAll('[data-offer-close]'), function (b) {
       b.addEventListener('click', function () { dialog.close(); });
     });
-    dialog.addEventListener('close', function () { setTimeout(sync, 0); });
+    dialog.addEventListener('close', function () {
+      // A card redrawn after an offer took its button with it, so focus goes back to the wall.
+      if (offered[offer.elements.goal_id.value]) wall.focus({ preventScroll: true });
+      setTimeout(sync, 0);
+    });
     // Runs before forms.js sends, which is wired later: at least one way to help, and a sample says so.
     offer.addEventListener('submit', function (event) {
       var picked = offer.querySelectorAll('input[type="checkbox"]:checked').length > 0;
@@ -231,10 +238,15 @@
     });
   }
 
+  // Keeps the questions where the person is looking, under the sticky header.
+  function seeFollow(block) { follow.scrollIntoView({ behavior: calmScroll(), block: block || 'start' }); }
+
   function followStep(name) {
     Array.prototype.forEach.call(follow.querySelectorAll('[data-follow-step]'), function (step) {
       step.hidden = step.getAttribute('data-follow-step') !== name;
     });
+    // A shorter or longer step must not leave the person looking past it.
+    if (!follow.hidden) seeFollow(name === 'done' ? 'nearest' : 'start');
   }
   function followDone(text) {
     follow.querySelector('[data-follow-step="done"]').textContent = text;
@@ -245,10 +257,10 @@
     details.elements.work.focus({ preventScroll: true });
   }
 
-  // Asked a moment after the goal is in, under the wall. Without the saved goal's reference there is
-  // nothing to attach the answers to, so it is not asked at all.
+  // Asked as soon as the goal is in, above the wall. Without the saved goal's reference there is
+  // nothing to attach the answers to, so it is not asked at all (false).
   function offerFollow(ref, data) {
-    if (!follow || !details || !help || !ref) return;
+    if (!follow || !details || !help || !ref) return false;
     var first = firstName(data.get('name'));
     follow.querySelector('[data-follow-title]').textContent = 'Let\u2019s accomplish this together' + (first ? ', ' + first : '') + '.';
     [help, details].forEach(function (f) {
@@ -258,7 +270,10 @@
     details.querySelector('[data-work-label]').textContent = data.get('describe') === 'student' ? 'School' : 'Work';
     $('[data-help-sample]').hidden = on('help');
     followStep(on('help') || preview ? 'help' : 'details');
-    setTimeout(function () { follow.hidden = false; }, still && still.matches ? 200 : 3500);
+    follow.hidden = false;
+    follow.focus({ preventScroll: true });
+    seeFollow();
+    return true;
   }
 
   // "Continue" or "Finish" with nothing filled in is a skip. Both run before forms.js sends.
@@ -289,6 +304,8 @@
     if (type === 'nye_goal_help') { toDetails(); return; }
     if (type === 'nye_goal_details') { followDone('Thanks for telling us more. Your goal is on the wall.'); return; }
     if (type === 'nye_help_offer') {
+      offered[offer.elements.goal_id.value] = true;
+      render(false);
       var helper = firstName(offer.elements.name.value);
       offerDone('Thank you, ' + helper + '. Your offer is in. Scooter reads every offer first. If the person with this goal wants to connect, he\u2019ll introduce you by email.');
       return;
@@ -308,8 +325,7 @@
     added.hidden = false;
     filter.value = '';
     render(true);
-    seeWall();
-    offerFollow(event.detail.ref, data);
+    if (!offerFollow(event.detail.ref, data)) seeWall();
   });
 
   fetch(ENDPOINT, { headers: { Accept: 'application/json' } })

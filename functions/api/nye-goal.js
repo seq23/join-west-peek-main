@@ -15,7 +15,8 @@
  * Same guards as the site's other forms (functions/api/lead.js): same origin, Turnstile, honeypot,
  * the daily caps, the model's spam read. The public wall never carries an email. A goal is public
  * only when the read says 'real' AND the bot check passed; anything else is kept 'held' for a
- * partner to show. A clear spam read is not saved at all and is answered like a held one.
+ * partner to show. A clear spam read of a goal is not saved and is answered like a held one; a
+ * spam read of an offer is saved marked `suspect`, because a partner reads every offer anyway.
  */
 
 import {
@@ -245,11 +246,9 @@ export async function onRequestPost({ request, env }) {
 
   if (kind === 'offer') {
     const spam = await screenRead(env, { host, form: 'nye_help_offer', lane, fields: entry });
-    if (spam?.action === 'hold') {
-      console.error('nye offer held', JSON.stringify({ reason: 'spam_read', lane, host }));
-      return json({ ok: true }, 200);
-    }
-    const sent = await postGoal(env, { submission_id: submissionId(), host, ...entry, test: isTestInquiry(fields, request.url, env) });
+    // A partner reads every offer before it goes anywhere, so a spam read only marks it: a wrong call
+    // would otherwise lose a real offer the helper was told is in.
+    const sent = await postGoal(env, { submission_id: submissionId(), host, ...entry, suspect: spam?.action === 'hold', test: isTestInquiry(fields, request.url, env) });
     if (sent.error === 'not_open' || sent.error === 'goal_not_found') return json({ ok: false, error: 'goal_not_open' }, 409);
     if (sent.state !== 'ok') return notSaved(sent, host);
     return json({ ok: true }, 200);

@@ -48,7 +48,7 @@ His words pinned by `first-run`: the privacy line under the forms, "Learn more a
 - **Wall**: "I want to help [role]" shows one role, standing still. The wall also stands still while the offer form is
   open, under a mouse, on Pause, for a keyboard user on a card, and under reduced motion.
 - **"I can help with that"**: only on goals whose owner is open to introductions. The offer waits for a partner's
-  approval; the owner's message carries the helper's first name and note, never an email, and links to `/nye/reply`.
+  approval (a spam read only marks it `suspect`; it is still saved); once sent, the card says so; the owner's message carries the helper's first name and note, never an email, and links to `/nye/reply`.
   Nothing introduces anyone automatically: a partner sends the introduction and marks the card "Matched".
 - **The switch**: help and offers show on the live page only once the wall read carries `approved_offers`, so they
   cannot ship ahead of Network OS. A preview without it shows them with a labelled sample and saves nothing. The door

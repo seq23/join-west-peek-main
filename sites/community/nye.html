@@ -38,33 +38,7 @@
     <a class="wpc-btn" href="#add">Add your goal</a>
   </div>
 
-  <section class="wpc-section nye-wallwrap" id="wall" aria-labelledby="wall-title">
-    <div class="nye-wall" data-wall tabindex="-1">
-      <p class="wpc-section__tag" id="wall-title">The goal wall</p>
-      <h2 class="nye-count" data-count role="status" hidden></h2>
-      <p class="nye-wall__joined" data-wall-joined role="status" hidden></p>
-      <p class="nye-wall__offers" data-wall-offers hidden></p>
-      <div class="nye-wall__tools">
-        <label class="nye-filter">I want to help
-          <select data-wall-filter>
-            <option value="">anyone</option>
-            <option value="student">students</option>
-            <option value="creative">creatives</option>
-            <option value="entrepreneur">entrepreneurs</option>
-            <option value="professional">professionals</option>
-            <option value="investor">investors</option>
-          </select>
-        </label>
-        <button class="nye-wall__pause" type="button" data-wall-pause aria-label="Pause goal motion" aria-pressed="false" hidden>Pause</button>
-      </div>
-      <div class="nye-wall__stage" data-wall-stage>
-        <ul class="nye-wall__list" data-wall-list aria-label="Goals on the wall"></ul>
-        <p class="nye-wall__note" data-wall-note role="status" hidden></p>
-      </div>
-    </div>
-  </section>
-
-  <!-- Shown a moment after a goal is in: every field here is optional and none of it is ever on the wall. -->
+  <!-- Shown as soon as a goal is in, above the wall, where the page scrolls to: every field here is optional and none of it is ever on the wall. -->
   <section class="wpc-section nye-follow" data-follow aria-labelledby="follow-title" tabindex="-1" hidden>
     <h2 id="follow-title" data-follow-title>Let&rsquo;s accomplish this together.</h2>
 
@@ -114,6 +88,32 @@
     </div>
 
     <p data-follow-step="done" role="status" hidden></p>
+  </section>
+
+  <section class="wpc-section nye-wallwrap" id="wall" aria-labelledby="wall-title">
+    <div class="nye-wall" data-wall tabindex="-1">
+      <p class="wpc-section__tag" id="wall-title">The goal wall</p>
+      <h2 class="nye-count" data-count role="status" hidden></h2>
+      <p class="nye-wall__joined" data-wall-joined role="status" hidden></p>
+      <p class="nye-wall__offers" data-wall-offers hidden></p>
+      <div class="nye-wall__tools">
+        <label class="nye-filter">I want to help
+          <select data-wall-filter>
+            <option value="">anyone</option>
+            <option value="student">students</option>
+            <option value="creative">creatives</option>
+            <option value="entrepreneur">entrepreneurs</option>
+            <option value="professional">professionals</option>
+            <option value="investor">investors</option>
+          </select>
+        </label>
+        <button class="nye-wall__pause" type="button" data-wall-pause aria-label="Pause goal motion" aria-pressed="false" hidden>Pause</button>
+      </div>
+      <div class="nye-wall__stage" data-wall-stage>
+        <ul class="nye-wall__list" data-wall-list aria-label="Goals on the wall"></ul>
+        <p class="nye-wall__note" data-wall-note role="status" hidden></p>
+      </div>
+    </div>
   </section>
 
   <div class="wpc-section nye-join">

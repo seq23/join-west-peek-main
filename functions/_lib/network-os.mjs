@@ -37,7 +37,8 @@
  *   POST .../goals-2027  { kind: "wants", submission_id, email, wants: ["workshop" | "mastermind" |
  *        "dinner" | "pitch"], topic }  -> { ok }, saved on that goal only when submission_id and email match
  *   POST .../goals-2027  { kind: "offer", submission_id, host, goal_id, ways: ["intro" | "feedback" |
- *        "call" | "advice"], note, name, email, test } -> { ok }, saved WAITING for a partner's approval;
+ *        "call" | "advice"], note, name, email, suspect, test } -> { ok }, saved WAITING for a partner's approval
+ *        (suspect: the spam read doubted it; show that beside Approve, never drop it);
  *        refused 404 goal_not_found, 409 not_open (owner not open to introductions)
  *   POST .../goals-2027  { kind: "reply", token, answer: "yes" | "not_now" } -> { ok }; 404 unknown token,
  *        409 already_answered

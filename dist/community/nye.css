@@ -48,6 +48,10 @@
 .nye-wall--still .nye-wall__list { position: relative; inset: auto; -webkit-mask-image: none; mask-image: none; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(240px, 100%), 1fr)); gap: 16px; align-items: start; }
 .nye-wall--still .nye-card { position: static; }
 
+/* The questions sit above the wall (hidden until a goal is in): tighter, so they fit on one screen. */
+.nye .wpc-section.nye-follow { padding-top: 2.5rem; padding-bottom: 2.5rem; }
+.nye .nye-follow[hidden] + .nye-wallwrap { border-top: 0; }
+.nye .nye-card__sent { margin: .75rem 0 0; font-size: .85rem; font-weight: 700; color: var(--nye-olive); }
 .nye .nye-follow > div, .nye .nye-follow > p, .nye .nye-follow > h2 { max-width: 34rem; }
 .nye .wpc-form input:not([type="checkbox"]), .nye .wpc-form select, .nye .wpc-form textarea { font-size: 16px; background-color: #fff; }
 .nye .wpc-form textarea { min-height: 80px; }

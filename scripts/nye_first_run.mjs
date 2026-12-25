@@ -117,20 +117,43 @@ try {
   if (await page.getByRole("button", { name: "Not now" }).isVisible()) fail("/nye/reply offers an answer with no token");
   await open();
 
+  // His item 1: the greeting and the questions are on screen as soon as the goal is in, not below the fold.
+  const seesQuestions = async (p, size) => {
+    await p.getByRole("heading", { name: "Let’s accomplish this together, TEST." }).waitFor({ timeout: 20000 });
+    await p.waitForFunction(() => {
+      const inside = (el) => { const r = el && el.getBoundingClientRect(); return !!r && r.height > 0 && r.top >= 0 && r.bottom <= window.innerHeight; };
+      return inside(document.querySelector("[data-follow-title]")) && inside(document.querySelector('input[name="help_workshop"]')?.closest("label"));
+    }, null, { timeout: 8000 }).catch(() => fail(`at ${size}, "Let’s accomplish this together" and the first choice are not on screen after a goal is added`));
+  };
+  const addGoal = async (p, goal, stamp) => {
+    await p.fill("#nye-name", "TEST First Run");
+    await p.fill("#nye-email", `first-run-nye-${stamp}@example.test`);
+    await p.fill("#nye-city", "Brooklyn");
+    await p.selectOption("#nye-describe", "student");
+    await p.fill("#nye-goal", goal);
+    await p.check('input[name="intro_opt_in"]');
+    await p.check('input[name="offer_opt_in"]');
+    await p.getByRole("button", { name: "Add your goal to the wall" }).click();
+  };
+
   if (preview) {
+    // A laptop screen. The save is answered here, so this second walk writes nothing anywhere.
+    const laptop = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+    laptop.on("pageerror", (e) => errors.push(e.message));
+    await laptop.route("**/api/nye-goal*", (route) => route.request().method() === "POST"
+      ? route.fulfill({ json: { ok: true, ref: "sub_firstrunlaptop0000", wall_status: "held" } })
+      : route.continue());
+    await laptop.goto(`${base}/nye`);
+    await addGoal(laptop, "TEST goal: laptop screen check", "laptop");
+    await seesQuestions(laptop, "1280x800");
+    await laptop.close();
+
     const stamp = Date.now().toString(36);
     const goal = `TEST goal ${stamp}: first-run check`;
-    await page.fill("#nye-name", "TEST First Run");
-    await page.fill("#nye-email", `first-run-nye-${stamp}@example.test`);
-    await page.fill("#nye-city", "Brooklyn");
-    await page.selectOption("#nye-describe", "student");
-    await page.fill("#nye-goal", goal);
-    await page.check('input[name="intro_opt_in"]');
-    await page.check('input[name="offer_opt_in"]');
     // The bot check renders on the form and mints its token on submit.
     const [res] = await Promise.all([
       page.waitForResponse((r) => r.url().includes("/api/nye-goal") && r.request().method() === "POST", { timeout: 60000 }),
-      page.getByRole("button", { name: "Add your goal to the wall" }).click()
+      addGoal(page, goal, stamp)
     ]);
     const saved = await res.json();
     if (res.status() !== 200 || saved.ok !== true) fail(`the TEST goal was not saved: ${res.status()} ${JSON.stringify(saved)}`);
@@ -140,8 +163,8 @@ try {
     await page.locator("[data-added]").waitFor({ timeout: 10000 });
     if (await page.locator("#nye-goal").isVisible()) fail("the goal form stayed open after the goal was added");
 
-    // "What would help most" comes a few seconds later, then the LinkedIn step.
-    await page.getByRole("heading", { name: "Let’s accomplish this together, TEST." }).waitFor({ timeout: 20000 });
+    // "What would help most" is on screen at once, then the LinkedIn step.
+    await seesQuestions(page, "390x844");
     await page.getByText("What would help most with yours?").waitFor({ timeout: 10000 });
     await page.getByLabel("A workshop on it").check();
     await page.getByLabel("Pitching it at a competition").check();
@@ -169,6 +192,22 @@ try {
     const after = await open();
     if (after < before + 1) fail(`the count was not kept after a reload: ${before} then ${after}`);
     await shows(after);
+    // Once Network OS saves offers: one TEST offer on this run's own TEST goal, and the card says it went.
+    if (wall.features.includes("offers") && saved.wall_status === "shown") {
+      await page.selectOption("[data-wall-filter]", "student");
+      const mineCard = page.locator(".nye-card", { hasText: goal });
+      await mineCard.getByRole("button", { name: "I can help with that" }).click();
+      await page.getByLabel("Offer advice").check();
+      await page.fill("#nye-offer-name", "TEST Helper");
+      await page.fill("#nye-offer-email", `first-run-offer-${stamp}@example.test`);
+      const [offered] = await Promise.all([
+        page.waitForResponse((r) => r.url().includes("/api/nye-goal") && r.request().method() === "POST", { timeout: 60000 }),
+        page.getByRole("button", { name: "Send my offer" }).click()
+      ]);
+      if (offered.status() !== 200 || (await offered.json()).ok !== true) fail(`the TEST offer was not saved: ${offered.status()}`);
+      await page.getByRole("button", { name: "Back to the wall" }).click();
+      await mineCard.getByText("Your offer was sent").waitFor({ timeout: 5000 });
+    }
     console.log(`  TEST goal ${saved.ref} and its details saved (${saved.wall_status}); count ${before} -> ${after} after reload`);
   }
   if (errors.length) fail(`page errors: ${errors.join(" | ")}`);

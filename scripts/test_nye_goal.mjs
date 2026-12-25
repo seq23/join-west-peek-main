@@ -158,10 +158,14 @@ test('an offer goes to the door with its ways; contact details, no way and the s
   }
 });
 
-test('an offer is held on a spam read, and never reported saved when the door did not save it', async () => {
+test('a spam read only marks an offer for the partner, and it is never reported saved when the door did not save it', async () => {
   const spam = world({ read: 'spam' });
   assert.equal((await post(spam, OFFER)).status, 200);
-  assert.equal(spam.posts.length, 0);
+  assert.equal(spam.posts.length, 1);
+  assert.equal(spam.posts[0].suspect, true);
+  const clean = world();
+  await post(clean, OFFER);
+  assert.equal(clean.posts[0].suspect, false);
   assert.equal((await post(world({ door: 'down' }), OFFER)).status, 503);
   assert.equal((await post(world({ bot: 'failed' }), OFFER)).status, 400);
   assert.equal((await post(world({ quota: false }), OFFER)).status, 429);
