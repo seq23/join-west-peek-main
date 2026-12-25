@@ -39,9 +39,21 @@ try {
   const before = await open();
   await shows(before);
   const text = await page.locator("body").innerText();
-  for (const words of ["What’s your goal", "we’ll host workshops and dinners", "Learn more about West Peek"]) {
+  for (const words of ["What’s your goal", "Learn more about West Peek"]) {
     if (!text.includes(words)) fail(`/nye is missing "${words}"`);
   }
+  // Scooter's letter under "How this works" (his email of 25 Dec 2026), word for word, "West Peek" in bold.
+  const letter = await page.locator(".nye-story").evaluate((s) => [...s.querySelectorAll("p")].map((p) => p.innerText.trim()));
+  const written = [
+    "In 2027, I want to help more talented people accomplish their goals through the community I’ve been building called West Peek.",
+    "Share one goal you want help with. It goes up anonymously next to everyone else’s, and if you’re open to helping someone else with theirs, tell me that too.",
+    "Throughout the year I’ll host workshops and dinners, and even make introductions when there’s a fit where people can help you.",
+    "- scooter"
+  ];
+  if (JSON.stringify(letter) !== JSON.stringify(written)) fail(`the "How this works" letter reads ${JSON.stringify(letter)}`);
+  if ((await page.getByRole("heading", { name: "How this works" }).count()) !== 1) fail('/nye lost the heading "How this works"');
+  const bold = page.locator(".nye-story p").first().locator("strong");
+  if ((await bold.count()) !== 1 || (await bold.innerText()) !== "West Peek" || Number(await bold.evaluate((el) => getComputedStyle(el).fontWeight)) < 600) fail('"West Peek" is not bold in the first paragraph');
   if (!text.includes("We keep your contact info private and only email you when we have something that can help you.")) fail("/nye is missing the new privacy line");
   if (/sell what you share/i.test(await page.locator("body").textContent())) fail("/nye still says the old privacy line");
   const about = page.getByRole("link", { name: "Learn more about West Peek" });
