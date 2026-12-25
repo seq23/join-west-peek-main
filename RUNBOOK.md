@@ -33,7 +33,8 @@ where is declared in `shared/forms-register.json` and enforced by rule FORM-10.
 `sites/community/nye.{html,css,js}`, saved through `functions/api/nye-goal.js` to Network OS (`goals_2027` and the
 member's contact row; never the sheet door of `/api/lead`, so no partner email). Scooter's reference for the words
 and layout: https://files.instinct.com/uo4sajpg8wuc-west-peek-2027-goals-demo as updated by his email of 24 Dec 2026.
-The count is the wall's heading. Five roles (creative, entrepreneur, professional, student, investor) and two
+His 24 Dec late edits (also pinned by `first-run`): the privacy line under both forms, "Learn more about West Peek"
+going to `/about`, and the one-line description of West Peek under it. The count is the wall's heading. Five roles (creative, entrepreneur, professional, student, investor) and two
 introduction boxes (receive help, offer help). There is no wall name: a card shows the goal, the role and the city,
 so the city and goal fields refuse contact details. After a goal is added the form closes, the guest's card floats
 in, and an optional "Tell us more" panel (work or school, LinkedIn, Instagram, website; never shown) posts to the
