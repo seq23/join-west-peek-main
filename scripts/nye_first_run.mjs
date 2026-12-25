@@ -5,6 +5,8 @@
  * Every host: the demo's words are on the page, the wall reads, the count matches it, nothing errors.
  * Scooter's three edits (24 Dec 2026): his privacy line, the About link (followed) and the line under it.
  * The About link is underlined at rest and shows a ring on keyboard focus (25 Dec 2026).
+ * Scooter's next version (25 Dec 2026): the role filter, "I can help with that", the wall standing still
+ * for both, /nye/reply, and on a preview "What would help most with yours?" before the LinkedIn step.
  * A branch preview only: adds one TEST goal as a student with both introduction boxes ticked, sees the
  * form close, the guest's own card and the count go up, sends the "Tell us more" answers, reloads and
  * sees the count kept. The live wall is never written to.
@@ -14,7 +16,8 @@ import { chromium } from "@playwright/test";
 const at = process.argv.indexOf("--url");
 const base = new URL(at > 0 ? process.argv[at + 1] : process.env.FIRST_RUN_URL || "").origin;
 const host = new URL(base).hostname;
-const preview = host.endsWith(".west-peek-community.pages.dev");
+// A branch preview, or a local server: the only places a TEST goal is ever added.
+const preview = host.endsWith(".west-peek-community.pages.dev") || host === "localhost";
 const fail = (what) => { throw new Error(what); };
 
 const browser = await chromium.launch();
@@ -22,6 +25,7 @@ try {
   const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
   const errors = [];
   page.on("pageerror", (e) => errors.push(e.message));
+  let wall;
   const open = async () => {
     const [res] = await Promise.all([
       page.waitForResponse((r) => r.url().endsWith("/api/nye-goal") && r.request().method() === "GET", { timeout: 30000 }),
@@ -29,6 +33,7 @@ try {
     ]);
     const body = await res.json();
     if (res.status() !== 200 || body.ok !== true) fail(`the wall did not read: ${res.status()} ${JSON.stringify(body)}`);
+    wall = body;
     return body.count;
   };
   const shows = async (n) => {
@@ -54,7 +59,7 @@ try {
   if ((await page.getByRole("heading", { name: "How this works" }).count()) !== 1) fail('/nye lost the heading "How this works"');
   const bold = page.locator(".nye-story p").first().locator("strong");
   if ((await bold.count()) !== 1 || (await bold.innerText()) !== "West Peek" || Number(await bold.evaluate((el) => getComputedStyle(el).fontWeight)) < 600) fail('"West Peek" is not bold in the first paragraph');
-  if (!text.includes("We keep your contact info private and only email you when we have something that can help you.")) fail("/nye is missing the new privacy line");
+  if (!text.includes("We keep your contact info private and only email you when we have something that can help you, like an invite to a West Peek event or small group built around goals like yours.")) fail("/nye is missing the new privacy line");
   if (/sell what you share/i.test(await page.locator("body").textContent())) fail("/nye still says the old privacy line");
   const about = page.getByRole("link", { name: "Learn more about West Peek" });
   if ((await about.getAttribute("href")) !== "/about") fail('"Learn more about West Peek" does not point to /about');
@@ -79,6 +84,39 @@ try {
   if (/lorem|todo|coming soon/i.test(text)) fail("/nye shows a placeholder");
   if (await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth)) fail("/nye scrolls sideways at 390px");
 
+  // The wall filter shows only the role picked, and nothing moves while it is filtered.
+  for (const role of ["student", "creative", "entrepreneur", "professional", "investor"]) {
+    await page.selectOption("[data-wall-filter]", role);
+    const labels = await page.locator(".nye-card__label").allInnerTexts();
+    const wanted = new RegExp(`^An? ${role} in `);
+    if (labels.some((l) => !wanted.test(l))) fail(`filtered to ${role}, the wall shows ${JSON.stringify(labels)}`);
+    if (!labels.length && !(await page.locator("[data-wall-note]").isVisible())) fail(`filtered to ${role}, an empty wall says nothing`);
+    const running = await page.locator("[data-wall-list]").evaluate((l) => l.getAnimations({ subtree: true }).filter((a) => a.playState === "running" && a.effect.getTiming().iterations === Infinity).length);
+    if (running) fail(`filtered to ${role}, ${running} cards are still moving`);
+  }
+  await page.selectOption("[data-wall-filter]", "");
+  await page.locator("[data-wall-filter]").blur();
+  // "I can help with that": opens, holds the wall still, asks for a way to help. Nothing is sent.
+  const offerButton = page.getByRole("button", { name: "I can help with that" }).first();
+  if (await offerButton.count()) {
+    await offerButton.dispatchEvent("click");
+    await page.getByRole("heading", { name: "How do you want to help?" }).waitFor({ timeout: 5000 });
+    const moving = await page.locator("[data-wall-list]").evaluate((l) => l.getAnimations({ subtree: true }).filter((a) => a.playState === "running" && a.effect.getTiming().iterations === Infinity).length);
+    if (moving) fail("the wall kept moving while someone was responding to a goal");
+    await page.fill("#nye-offer-name", "TEST Helper");
+    await page.fill("#nye-offer-email", "first-run-offer@example.test");
+    await page.getByRole("button", { name: "Send my offer" }).click();
+    await page.getByText("Pick at least one way you can help.").waitFor({ timeout: 5000 });
+    await page.getByRole("button", { name: "Cancel" }).click();
+    if (await page.locator("[data-offer]").isVisible()) fail("the offer form did not close");
+  }
+  // The goal owner's page with no token says so, in words, and offers no button.
+  const bare = await page.goto(`${base}/nye/reply`);
+  if (bare.status() !== 200) fail(`/nye/reply answered ${bare.status()}`);
+  await page.getByText("This link is not complete or is no longer open.").waitFor({ timeout: 10000 });
+  if (await page.getByRole("button", { name: "Not now" }).isVisible()) fail("/nye/reply offers an answer with no token");
+  await open();
+
   if (preview) {
     const stamp = Date.now().toString(36);
     const goal = `TEST goal ${stamp}: first-run check`;
@@ -91,7 +129,7 @@ try {
     await page.check('input[name="offer_opt_in"]');
     // The bot check renders on the form and mints its token on submit.
     const [res] = await Promise.all([
-      page.waitForResponse((r) => r.url().endsWith("/api/nye-goal") && r.request().method() === "POST", { timeout: 60000 }),
+      page.waitForResponse((r) => r.url().includes("/api/nye-goal") && r.request().method() === "POST", { timeout: 60000 }),
       page.getByRole("button", { name: "Add your goal to the wall" }).click()
     ]);
     const saved = await res.json();
@@ -102,15 +140,27 @@ try {
     await page.locator("[data-added]").waitFor({ timeout: 10000 });
     if (await page.locator("#nye-goal").isVisible()) fail("the goal form stayed open after the goal was added");
 
-    // "Tell us more" is offered a few seconds later.
-    await page.getByRole("button", { name: "Tell us more" }).click({ timeout: 20000 });
+    // "What would help most" comes a few seconds later, then the LinkedIn step.
+    await page.getByRole("heading", { name: "Let’s accomplish this together, TEST." }).waitFor({ timeout: 20000 });
+    await page.getByText("What would help most with yours?").waitFor({ timeout: 10000 });
+    await page.getByLabel("A workshop on it").check();
+    await page.getByLabel("Pitching it at a competition").check();
+    await page.fill("#nye-topic", "TEST topic");
+    const helpSaves = wall.features.includes("help");
+    const helped = helpSaves ? page.waitForResponse((r) => r.url().includes("/api/nye-goal") && r.request().method() === "POST", { timeout: 60000 }) : null;
+    await page.getByRole("button", { name: "Continue" }).click();
+    if (helped) {
+      const res2 = await helped;
+      if (res2.status() !== 200 || (await res2.json()).ok !== true) fail(`the TEST "what would help" answers were not saved: ${res2.status()}`);
+    }
+    await page.locator("[data-work-label]").waitFor({ timeout: 10000 });
     if ((await page.locator("[data-work-label]").innerText()) !== "School") fail('a student is not asked for "School"');
     await page.fill("#nye-work", "TEST School");
     await page.fill("#nye-linkedin", "linkedin.com/in/test-first-run");
     await page.fill("#nye-instagram", "@test_first_run");
     await page.fill("#nye-website", "example.test");
     const [more] = await Promise.all([
-      page.waitForResponse((r) => r.url().endsWith("/api/nye-goal") && r.request().method() === "POST", { timeout: 60000 }),
+      page.waitForResponse((r) => r.url().includes("/api/nye-goal") && r.request().method() === "POST", { timeout: 60000 }),
       page.getByRole("button", { name: "Finish" }).click()
     ]);
     const added = await more.json();

@@ -66,8 +66,8 @@ const LEAD_HANDLER = path.join(root, 'functions', 'api', 'lead.js');
 const SHARED_HANDLER = path.join(root, 'shared', 'assets', 'js', 'forms.js');
 const FORMS_REGISTER = path.join(root, 'shared', 'forms-register.json');
 // Forms that reach the contacts tab through their own handler and a Network OS door, not /api/lead.
-const NYE_DOOR = { action: '/api/nye-goal', handler: 'functions/api/nye-goal.js', call: 'postGoal(' };
-const NETWORK_OS_DOOR_FORMS = { nye_goal_2027: NYE_DOOR, nye_goal_details: NYE_DOOR };
+const NYE_DOOR = { action: '/api/nye-goal?form=1', handler: 'functions/api/nye-goal.js', call: 'postGoal(' };
+const NETWORK_OS_DOOR_FORMS = { nye_goal_2027: NYE_DOOR, nye_goal_details: NYE_DOOR, nye_goal_help: NYE_DOOR };
 
 /** The env var names the sites use to reach the Network OS intake door. */
 const INTAKE_URL_VAR = 'WP_NETWORK_OS_INTAKE_URL';

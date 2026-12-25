@@ -99,6 +99,30 @@
     {
       "repo": "join-west-peek-main",
       "site": "community",
+      "file": "sites/community/nye.html",
+      "form": "nye_goal_help",
+      "host": "joinwestpeek.com",
+      "description": "Optional 'What would help most with yours?' and a workshop or podcast topic, after a saved 2027 goal",
+      "destination": "sheet",
+      "via": "functions/api/nye-goal.js -> west-peek-network-os /api/intake/goals-2027 (kind wants: on that guest's own goal, read in Network OS > 2027 Goals)",
+      "note": "Scooter, 25 Dec 2026: 'Save the answers with each person, somewhere I can see them.' Shown on the live page only once Network OS reports it can save them."
+    },
+    {
+      "repo": "join-west-peek-main",
+      "site": "community",
+      "file": "sites/community/nye.html",
+      "form": "nye_help_offer",
+      "host": "joinwestpeek.com",
+      "description": "'I can help with that' on a 2027 goal: how, an optional note, the helper's name and email",
+      "destination": "intake_queue",
+      "via": "functions/api/nye-goal.js -> west-peek-network-os /api/intake/goals-2027/offers (waits for a partner's approval)",
+      "reason": "Scooter, 25 Dec 2026: 'I approve each offer first.' No email address ever reaches the goal owner and no introduction is sent automatically.",
+      "named_by": "Scooter",
+      "date": "2026-12-25"
+    },
+    {
+      "repo": "join-west-peek-main",
+      "site": "community",
       "file": "sites/community/give-and-take.html",
       "form": "give_and_take_ask",
       "host": "joinwestpeek.com",

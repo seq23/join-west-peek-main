@@ -30,20 +30,33 @@ where is declared in `shared/forms-register.json` and enforced by rule FORM-10.
 
 ## The 2027 goal wall (joinwestpeek.com/nye)
 
-`sites/community/nye.{html,css,js}`, saved through `functions/api/nye-goal.js` to Network OS (`goals_2027` and the
-member's contact row; never the sheet door of `/api/lead`, so no partner email). Scooter's reference for the words
-and layout: https://files.instinct.com/uo4sajpg8wuc-west-peek-2027-goals-demo as updated by his email of 24 Dec 2026.
-His 24 Dec late edits (also pinned by `first-run`): the privacy line under both forms, "Learn more about West Peek"
-going to `/about` (underlined at rest and ringed on keyboard focus, 25 Dec 2026, also checked by `first-run`), and the one-line description of West Peek under it. The words under "How this works" are his
-letter of 25 Dec 2026, verbatim, with "West Peek" in bold in the first paragraph (pinned by `first-run`). The count is the wall's heading. Five roles (creative, entrepreneur, professional, student, investor) and two
-introduction boxes (receive help, offer help). There is no wall name: a card shows the goal, the role and the city,
-so the city and goal fields refuse contact details. After a goal is added the form closes, the guest's card floats
-in, and an optional "Tell us more" panel (work or school, LinkedIn, Instagram, website; never shown) posts to the
-same route and is stored in `goals_2027_extras`, only when the goal's reference and email both match.
-Network OS must be deployed with those roles, the second box and the details door (west-peek-network-os PR #42)
-before this page goes live.
+`sites/community/nye.{html,css,js}` and the goal owner's page `sites/community/nye/reply.{html,js}`, saved through
+`functions/api/nye-goal.js` to Network OS (`goals_2027` and the member's contact row; never the sheet door of
+`/api/lead`, so no partner email). Scooter's references: the demo
+https://files.instinct.com/uo4sajpg8wuc-west-peek-2027-goals-demo as updated by his email of 24 Dec 2026, and for the
+next version https://files.instinct.com/8e7i6uqsgr9x-what-happens-after-you-share-a ("for how it works, not for how it
+looks"; open it in a real browser, a plain fetch is empty). Both demos render inside a frame.
+His words pinned by `first-run`: the privacy line under the forms, "Learn more about West Peek" going to `/about`
+(underlined at rest, ringed on keyboard focus), the one-line description under it, and his "How this works" letter.
+
+- **Design** (Scooter, 25 Dec 2026): the main site's header, footer, type, spacing, buttons and fields
+  (`assets/community.css`); `nye.css` only sets this page's colours on those variables. No rounded panel, curved lines
+  or floating-card effects.
+- **After a goal**: "Let’s accomplish this together, [first name]." with "What would help most with yours?" (four
+  boxes and an optional workshop or podcast topic; Continue or Skip), then the optional work / LinkedIn / Instagram /
+  website step, stored only when the goal's reference and email both match.
+- **Wall**: "I want to help [role]" shows one role, standing still. The wall also stands still while the offer form is
+  open, under a mouse, on Pause, for a keyboard user on a card, and under reduced motion.
+- **"I can help with that"**: only on goals whose owner is open to introductions. The offer waits for a partner's
+  approval; the owner's message carries the helper's first name and note, never an email, and links to `/nye/reply`.
+  Nothing introduces anyone automatically: a partner sends the introduction and marks the card "Matched".
+- **The switch**: help and offers show on the live page only once the wall read carries `approved_offers`, so they
+  cannot ship ahead of Network OS. A preview without it shows them with a labelled sample and saves nothing. The door
+  contract is at the top of `functions/_lib/network-os.mjs`.
+
 Proof: `npm run test:nye-goal`; `node scripts/nye_first_run.mjs --url <preview>` (also run by
-`npm run first-run`: a real browser; a TEST goal and its details on branch previews only).
+`npm run first-run`: a real browser; a TEST goal and its details on branch previews and localhost only). An
+end-to-end preview needs `npm run network-os:link-preview` pointed at the Network OS branch preview.
 
 ## Standing rules (owners' decisions, dated)
 - **No navigation between the three properties** (Scooter, 20 Sep 2026). Ventures pages may not link

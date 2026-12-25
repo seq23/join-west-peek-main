@@ -2,7 +2,9 @@
 /**
  * test:nye-goal: drives functions/api/nye-goal.js (the /nye goal wall) with a fake Turnstile, a fake
  * forms mailer and a fake Network OS door. Proves:
- *   - the public wall never carries an email, only goal_id, goal and label;
+ *   - the public wall never carries an email or a name, only named fields;
+ *   - "what would help", "I can help with that" and the owner's reply refuse bad input, carry no
+ *     contact details to the owner, and never report a save the door did not confirm;
  *   - a wall that cannot be read says so (503, no count), never "0 goals";
  *   - a goal is public only when the spam read says 'real' AND the bot check passed; no model, a
  *     failed model or an unreachable bot check all keep it held;
@@ -74,17 +76,124 @@ function get(w, host = HOST) {
     .then(async (r) => ({ status: r.status, body: await r.json() }));
 }
 
+/** The door answers `reply`; the bot check still passes. */
+function wrapDoor(reply) {
+  const inner = globalThis.fetch;
+  return async (url, init) => (new URL(url).hostname === 'challenges.cloudflare.com' ? inner(url, init) : reply());
+}
+
 const cases = [];
 const test = (name, fn) => cases.push([name, fn]);
 
-test('the wall carries goal_id, goal and label only, never an email or a name', async () => {
+test('the wall carries named fields only, never an email or a name', async () => {
   const w = world();
   const r = await get(w);
   assert.equal(r.status, 200);
-  assert.deepEqual(r.body.goals, [{ goal_id: 'g1', goal: 'Ship it', label: 'A creative in Atlanta' }]);
+  assert.deepEqual(r.body.goals, [{ goal_id: 'g1', goal: 'Ship it', label: 'A creative in Atlanta', role: 'creative', open_to_intros: false, matched: false }]);
   assert.equal(r.body.count, 1);
   assert.equal(r.body.turnstile_site_key, 'site-key');
   assert.ok(!JSON.stringify(r.body).includes('@'));
+});
+
+const WALL = { ok: true, count: 1, goals: [{ goal_id: 'goal_1', goal: 'Ship it', label: 'A student in Memphis', open_to_intros: true, helper_email: 'leak@gmail.com' }] };
+const WANTS = { kind: 'wants', ref: 'sub_0123456789ab', email: 'ada@gmail.com', help_workshop: 'yes', help_pitch: 'yes', topic: 'Funding a film' };
+const OFFER = { kind: 'offer', goal_id: 'goal_1', how_intro: 'yes', how_advice: 'yes', note: 'I have done this', name: 'Sam Helper', email: 'sam@gmail.com' };
+const TOKEN = 'tok_0123456789abcdef';
+
+test('help and offers stay off until Network OS counts approved offers', async () => {
+  const off = await get(world({ wall: WALL }));
+  assert.deepEqual(off.body.features, []);
+  assert.equal('approved_offers' in off.body, false);
+  const on = await get(world({ wall: { ...WALL, approved_offers: 2, matches: 1 } }));
+  assert.deepEqual(on.body.features, ['help', 'offers']);
+  assert.equal(on.body.approved_offers, 2);
+  assert.equal(on.body.matches, 1);
+  assert.equal(on.body.goals[0].role, 'student');
+  assert.ok(!JSON.stringify(on.body).includes('@'));
+});
+
+test('a number the door sent wrong is left out, never shown as 0', async () => {
+  const r = await get(world({ wall: { ...WALL, approved_offers: -1, matches: 'two' } }));
+  assert.equal('approved_offers' in r.body, false);
+  assert.equal('matches' in r.body, false);
+});
+
+test('only a preview without the Network OS side gets the labelled sample card', async () => {
+  assert.equal((await get(world({ wall: WALL }))).body.goals.some((g) => g.sample), false);
+  assert.equal((await get(world({ wall: WALL }), PREVIEW)).body.goals[0].sample, true);
+  assert.equal((await get(world({ wall: { ...WALL, approved_offers: 0 } }), PREVIEW)).body.goals.some((g) => g.sample), false);
+});
+
+test('?form=1 answers the bot-check key without reading the wall', async () => {
+  const w = world();
+  const r = await onRequestGet({ request: new Request(`https://${HOST}/api/nye-goal?form=1`), env: w.env });
+  assert.deepEqual(await r.json(), { ok: true, turnstile_site_key: 'site-key' });
+  assert.equal(w.gets.length, 0);
+});
+
+test('"what would help" is saved on the sender\'s own goal, and refused when empty or unaddressed', async () => {
+  const w = world();
+  assert.equal((await post(w, WANTS)).status, 200);
+  assert.deepEqual(w.posts[0], { kind: 'wants', submission_id: WANTS.ref, email: WANTS.email, wants: ['workshop', 'pitch'], topic: 'Funding a film' });
+  for (const bad of [{ help_workshop: '', help_pitch: '', topic: '' }, { ref: 'nope' }, { email: 'x' }, { topic: 'a'.repeat(301) }]) {
+    const n = world();
+    assert.equal((await post(n, { ...WANTS, ...bad })).status, 422);
+    assert.equal(n.posts.length, 0);
+  }
+});
+
+test('an offer goes to the door with its ways; contact details, no way and the sample are refused', async () => {
+  const w = world();
+  assert.equal((await post(w, OFFER)).status, 200);
+  const sent = w.posts[0];
+  assert.equal(sent.kind, 'offer');
+  assert.deepEqual(sent.ways, ['intro', 'advice']);
+  assert.equal(sent.goal_id, 'goal_1');
+  assert.equal(sent.name, 'Sam Helper');
+  assert.match(sent.submission_id, /^sub_/);
+  for (const bad of [{ note: 'write me at sam@gmail.com' }, { note: 'call 404 555 0100' }, { name: 'https://sam.example' }, { how_intro: '', how_advice: '' }, { goal_id: 'sample' }, { name: '' }, { email: 'sam' }]) {
+    const n = world();
+    assert.equal((await post(n, { ...OFFER, ...bad })).status, 422, JSON.stringify(bad));
+    assert.equal(n.posts.length, 0);
+  }
+});
+
+test('an offer is held on a spam read, and never reported saved when the door did not save it', async () => {
+  const spam = world({ read: 'spam' });
+  assert.equal((await post(spam, OFFER)).status, 200);
+  assert.equal(spam.posts.length, 0);
+  assert.equal((await post(world({ door: 'down' }), OFFER)).status, 503);
+  assert.equal((await post(world({ bot: 'failed' }), OFFER)).status, 400);
+  assert.equal((await post(world({ quota: false }), OFFER)).status, 429);
+  const closed = world();
+  globalThis.fetch = wrapDoor(() => Response.json({ ok: false, error: 'not_open' }, { status: 409 }));
+  const r = await post(closed, OFFER);
+  assert.equal(r.status, 409);
+  assert.equal(r.body.error, 'goal_not_open');
+});
+
+test('the owner\'s reply needs the token and a real answer, with no bot check, and tells the truth', async () => {
+  const w = world();
+  const yes = await post(w, { kind: 'reply', token: TOKEN, answer: 'yes' }, { token: '' });
+  assert.deepEqual([yes.status, yes.body], [200, { ok: true, answer: 'yes' }]);
+  assert.deepEqual(w.posts[0], { kind: 'reply', token: TOKEN, answer: 'yes' });
+  for (const [fields, status] of [[{ token: 'short', answer: 'yes' }, 404], [{ token: TOKEN, answer: 'maybe' }, 422]]) {
+    const n = world();
+    assert.equal((await post(n, { kind: 'reply', ...fields })).status, status);
+    assert.equal(n.posts.length, 0);
+  }
+  assert.equal((await post(world({ door: 'down' }), { kind: 'reply', token: TOKEN, answer: 'yes' })).status, 503);
+  for (const [code, status, error] of [['offer_not_found', 404, 'offer_not_found'], ['already_answered', 409, 'already_answered']]) {
+    const n = world();
+    globalThis.fetch = wrapDoor(() => Response.json({ ok: false, error: code }, { status }));
+    const r = await post(n, { kind: 'reply', token: TOKEN, answer: 'not_now' });
+    assert.deepEqual([r.status, r.body.error], [status, error]);
+  }
+  assert.equal((await post(world(), { kind: 'reply', token: TOKEN, answer: 'yes' }, { origin: 'https://evil.example' })).status, 202);
+  const capped = world({ quota: false });
+  assert.equal((await post(capped, { kind: 'reply', token: TOKEN, answer: 'yes' })).status, 429);
+  assert.equal(capped.posts.length, 0);
+  for (const form of ['nye_goal_help', 'nye_help_offer']) assert.equal(writesToSheet(HOST, form), false, form);
 });
 
 // The site keeps no copy of a form answer: the handler has no store to write one to.

@@ -354,6 +354,8 @@
     if (code === 'invalid_city') return 'Enter a city name without contact details, so nothing was sent yet.';
     if (code === 'contact_in_goal') return 'Try a short goal without links or contact details, so nothing was sent yet.';
     if (code === 'rate_limited') return 'We have had too many messages from this connection today, so nothing was sent.';
+    if (code === 'contact_in_offer') return 'Leave links and contact details out of your name and note, so nothing was sent yet.';
+    if (code === 'goal_not_open') return 'That goal is not taking offers any more, so nothing was sent.';
     // Give and Take (joinwestpeek.com, 27 Nov 2026).
     if (code === 'missing_name') return 'Add your name, so nothing was sent yet.';
     if (code === 'missing_ask') return 'Write the one thing you need help with, so nothing was sent yet.';
