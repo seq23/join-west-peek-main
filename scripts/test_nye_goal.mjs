@@ -17,7 +17,8 @@ import { writesToSheet } from '../functions/api/lead.js';
 
 const HOST = 'joinwestpeek.com';
 const PREVIEW = 'nye-2027-goals.west-peek-community.pages.dev';
-const GUEST = { name: 'Ada Guest', email: 'ada@gmail.com', city: 'Atlanta', describe: 'creative', goal: 'Finish the record', wall_name: '' };
+const GUEST = { name: 'Ada Guest', email: 'ada@gmail.com', city: 'Atlanta', describe: 'creative', goal: 'Finish the record' };
+const DETAILS = { kind: 'details', ref: 'sub_0123456789ab', email: 'ada@gmail.com', work: 'Producer', linkedin: '', instagram: '', website: '' };
 
 const env = () => ({
   TURNSTILE_SITE_KEY: 'site-key',
@@ -139,11 +140,105 @@ test('real read and a passed bot check: shown, saved, and no email in the answer
   assert.equal(w.posts[0].test, false);
 });
 
-test('the chosen wall name is the label, and intro opt-in is off unless ticked', async () => {
+test('each introduction box is off unless ticked, and each is stored by its own name', async () => {
+  const none = world();
+  await post(none);
+  assert.deepEqual([none.posts[0].intro_opt_in, none.posts[0].offer_help], [false, false]);
+  const meet = world();
+  await post(meet, { intro_opt_in: 'yes' });
+  assert.deepEqual([meet.posts[0].intro_opt_in, meet.posts[0].offer_help], [true, false]);
+  const help = world();
+  await post(help, { offer_opt_in: 'yes' });
+  assert.deepEqual([help.posts[0].intro_opt_in, help.posts[0].offer_help], [false, true]);
+});
+
+test('a wall name sent by an old page is dropped: the label is always role and city', async () => {
   const w = world();
   const r = await post(w, { wall_name: 'Ada G.' });
-  assert.equal(r.body.card.label, 'Ada G.');
-  assert.equal(w.posts[0].intro_opt_in, false);
+  assert.equal(r.body.card.label, 'A creative in Atlanta');
+  assert.equal('wall_name' in w.posts[0], false);
+});
+
+test('all five roles are taken and read as the wall words them', async () => {
+  const roles = [['creative', 'A creative'], ['entrepreneur', 'An entrepreneur'], ['professional', 'A professional'], ['student', 'A student'], ['investor', 'An investor']];
+  for (const [describe, words] of roles) {
+    const w = world();
+    const r = await post(w, { describe });
+    assert.equal(r.status, 200, describe);
+    assert.equal(r.body.card.label, `${words} in Atlanta`);
+    assert.equal(w.posts[0].describe, describe);
+  }
+});
+
+test('contact details cannot reach the wall through the city or the goal', async () => {
+  const w = world();
+  for (const city of ['ada@gmail.com', 'Atlanta 404-555-0100', 'http://ada.example', 'Atlanta @adaguest']) {
+    const r = await post(w, { city });
+    assert.deepEqual([r.status, r.body.error, r.body.field], [422, 'invalid_city', 'city'], city);
+  }
+  for (const goal of ['Email me at ada@gmail.com', 'Text 404 555 0100', 'See https://ada.example', 'Follow @adaguest']) {
+    const r = await post(w, { goal });
+    assert.deepEqual([r.status, r.body.error, r.body.field], [422, 'contact_in_goal', 'goal'], goal);
+  }
+  assert.equal(w.posts.length, 0);
+  for (const city of ['St. Louis', 'Washington, D.C.', 'São Paulo', "Coeur d'Alene", 'Winston-Salem']) {
+    assert.equal((await post(world(), { city })).status, 200, city);
+  }
+  assert.equal((await post(world(), { goal: 'Run 1000 miles by 2027' })).status, 200);
+});
+
+test('a saved goal answers with its own reference, and a held spam read looks the same', async () => {
+  const saved = world();
+  const a = await post(saved);
+  assert.match(a.body.ref, /^sub_[\w-]{8,80}$/);
+  assert.equal(a.body.ref, saved.posts[0].submission_id);
+  const b = await post(world({ read: 'spam' }));
+  assert.match(b.body.ref, /^sub_[\w-]{8,80}$/);
+  assert.deepEqual(Object.keys(a.body).sort(), Object.keys(b.body).sort());
+});
+
+test('"Tell us more" sends only the answers, the reference and the email to the door', async () => {
+  const w = world();
+  const r = await post(w, { ...DETAILS, linkedin: 'linkedin.com/in/ada', instagram: '@ada', website: 'ada.example' });
+  assert.equal(r.status, 200);
+  assert.deepEqual(r.body, { ok: true });
+  assert.deepEqual(w.posts, [{ kind: 'details', submission_id: 'sub_0123456789ab', email: 'ada@gmail.com', work: 'Producer', linkedin: 'linkedin.com/in/ada', instagram: '@ada', website: 'ada.example' }]);
+});
+
+test('"Tell us more" with nothing filled, no reference, a bad email or a long answer is never posted', async () => {
+  const w = world();
+  for (const [fields, error] of [
+    [{ work: '' }, 'missing_field'],
+    [{ ref: '' }, 'missing_field'],
+    [{ ref: 'sub_1' }, 'missing_field'],
+    [{ email: 'nope' }, 'invalid_email'],
+    [{ work: 'x'.repeat(121) }, 'too_long'],
+    [{ linkedin: 'x'.repeat(241) }, 'too_long'],
+    [{ instagram: 'x'.repeat(61) }, 'too_long'],
+    [{ website: 'x'.repeat(241) }, 'too_long']
+  ]) {
+    const r = await post(w, { ...DETAILS, ...fields });
+    assert.deepEqual([r.status, r.body.error], [422, error], JSON.stringify(fields).slice(0, 40));
+  }
+  assert.equal(w.posts.length, 0);
+  assert.equal((await post(w, { ...DETAILS, work: 'x'.repeat(120) })).status, 200);
+});
+
+test('a checked "Tell us more" is not counted against the daily cap; an unchecked one is', async () => {
+  const checked = world({ quota: false });
+  assert.equal((await post(checked, DETAILS)).status, 200);
+  const unchecked = world({ quota: false });
+  assert.equal((await post(unchecked, DETAILS, { token: '' })).status, 429);
+  assert.equal(unchecked.posts.length, 0);
+});
+
+test('"Tell us more" that the door did not add is a failure, never a success', async () => {
+  for (const down of [true, false]) {
+    const w = world({ door: down ? 'down' : 'ok' });
+    if (!down) delete w.env.WP_NETWORK_OS_INTAKE_SECRET;
+    const r = await post(w, DETAILS);
+    assert.deepEqual([r.status, r.body.ok, r.body.error], [503, false, 'not_saved']);
+  }
 });
 
 test('anything short of a real read is saved held', async () => {
@@ -243,6 +338,7 @@ test('TEST entries and preview entries are marked test', async () => {
 
 test('/api/lead never writes a goal-wall guest to the contacts tab', async () => {
   assert.equal(writesToSheet(HOST, 'nye_goal_2027'), false);
+  assert.equal(writesToSheet(HOST, 'nye_goal_details'), false);
 });
 
 const realFetch = globalThis.fetch;

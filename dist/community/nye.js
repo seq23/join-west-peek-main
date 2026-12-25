@@ -5,15 +5,22 @@
   var ENDPOINT = '/api/nye-goal';
   var SPEED = 30; // px a second
   var GAP = 24;
-  var DESCRIPTORS = { creative: 'A creative', entrepreneur: 'An entrepreneur', professional: 'A professional', 'community member': 'A community member' };
+  var DESCRIPTORS = { creative: 'A creative', entrepreneur: 'An entrepreneur', professional: 'A professional', student: 'A student', investor: 'An investor' };
 
   var wall = document.querySelector('[data-wall]');
   if (!wall) return;
+  var stage = wall.querySelector('[data-wall-stage]');
+  var joined = wall.querySelector('[data-wall-joined]');
   var list = wall.querySelector('[data-wall-list]');
   var note = wall.querySelector('[data-wall-note]');
   var pause = wall.querySelector('[data-wall-pause]');
   var countLine = document.querySelector('[data-count]');
-  var form = document.querySelector('form[action="' + ENDPOINT + '"]');
+  // Two forms post to the same door (the goal, then the optional details), so each is found by its name.
+  var lead = document.querySelector('input[name="lead_type"][value="nye_goal_2027"]');
+  var form = lead && lead.form;
+  var details = document.getElementById('nye-details');
+  var follow = document.querySelector('[data-follow]');
+  var added = document.querySelector('[data-added]');
   var still = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)');
 
   var goals = []; // what the wall read returned
@@ -72,8 +79,8 @@
       cards.forEach(function (c) { c.removeAttribute('style'); });
       return;
     }
-    var width = wall.clientWidth;
-    var height = wall.clientHeight;
+    var width = stage.clientWidth;
+    var height = stage.clientHeight;
     laidOutWidth = width;
     var lanes = width < 520 ? 1 : 2;
     var cardWidth = lanes === 1 ? Math.round(width * 0.84) : Math.floor((width - (lanes + 1) * 16) / lanes);
@@ -83,17 +90,20 @@
       var lane = index % lanes;
       var spare = width - cardWidth;
       var left = lanes === 1 ? Math.round(spare * [0.5, 0.15, 0.85][index % 3]) : 16 + lane * (cardWidth + 16);
+      var featured = mine.length > 0 && index === 0;
+      if (featured) left = Math.round(spare / 2);
       c.style.width = cardWidth + 'px';
       c.style.left = left + 'px';
       var spot = { card: c, offset: ends[lane], height: c.offsetHeight };
       ends[lane] += spot.height + GAP;
+      if (featured) for (var l = 0; l < lanes; l += 1) ends[l] = ends[lane];
       return spot;
     });
     var tallest = Math.max.apply(null, placed.map(function (p) { return p.height; }));
     var travel = Math.max.apply(null, ends.concat(height + tallest + GAP));
-    var lead = mine.length ? placed[0].height + 50 : Math.round(height * 0.8);
+    var head = mine.length ? Math.round((height + placed[0].height) / 2) : Math.round(height * 0.8);
     placed.forEach(function (p) {
-      var done = (((lead - p.offset) % travel) + travel) % travel;
+      var done = (((head - p.offset) % travel) + travel) % travel;
       var run = p.card.animate(
         [{ transform: 'translateY(0)' }, { transform: 'translateY(' + -travel + 'px)' }],
         { duration: (travel / SPEED) * 1000, delay: -(done / SPEED) * 1000, iterations: Infinity }
@@ -101,7 +111,13 @@
       if (paused) run.pause();
       moving.push(run);
     });
-    if (fresh && mine.length) cards[0].firstChild.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 900 });
+    // The delay lets the page finish scrolling back to the wall before the card floats in.
+    if (fresh && mine.length) {
+      cards[0].firstChild.animate(
+        [{ opacity: 0, transform: 'translateY(120px)' }, { opacity: 1, transform: 'translateY(0)' }],
+        { duration: 900, delay: 500, easing: 'ease-out', fill: 'backwards' }
+      );
+    }
   }
 
   function render(fresh) {
@@ -122,21 +138,81 @@
   });
 
   // A phone's address bar resizes the window while scrolling: only a new width moves the cards.
-  window.addEventListener('resize', function () { if (wall.clientWidth !== laidOutWidth) layout(false); });
+  window.addEventListener('resize', function () { if (stage.clientWidth !== laidOutWidth) layout(false); });
   if (still && still.addEventListener) still.addEventListener('change', function () { layout(false); });
   if (document.fonts && document.fonts.ready) document.fonts.ready.then(function () { layout(false); });
 
   function oneLine(value) { return String(value || '').replace(/\s+/g, ' ').trim(); }
 
+  function calmScroll() { return still && still.matches ? 'auto' : 'smooth'; }
+  function seeWall() {
+    wall.focus({ preventScroll: true });
+    wall.scrollIntoView({ behavior: calmScroll(), block: 'center' });
+  }
+
+  function followStep(name) {
+    Array.prototype.forEach.call(follow.querySelectorAll('[data-follow-step]'), function (step) {
+      step.hidden = step.getAttribute('data-follow-step') !== name;
+    });
+  }
+  function followDone(text) {
+    follow.querySelector('[data-follow-step="done"]').textContent = text;
+    followStep('done');
+  }
+
+  // Asked a moment after the goal is in, under the wall. Without the saved goal's reference there is
+  // nothing to attach the answers to, so it is not asked at all.
+  function offerFollow(ref, data) {
+    if (!follow || !details || !ref) return;
+    var first = oneLine(data.get('name')).split(' ')[0];
+    var title = follow.querySelector('[data-follow-title]');
+    title.textContent = 'Let\u2019s accomplish your goals together' + (first ? ', ' + first : '');
+    details.elements.ref.value = ref;
+    details.elements.email.value = oneLine(data.get('email'));
+    details.querySelector('[data-work-label]').textContent = data.get('describe') === 'student' ? 'School' : 'Work';
+    setTimeout(function () { follow.hidden = false; }, still && still.matches ? 200 : 3500);
+  }
+
+  if (follow && details) {
+    follow.querySelector('[data-follow-more]').addEventListener('click', function () {
+      followStep('details');
+      details.elements.work.focus();
+    });
+    Array.prototype.forEach.call(follow.querySelectorAll('[data-follow-skip]'), function (button) {
+      button.addEventListener('click', function () { followDone('Your goal is on the wall.'); });
+    });
+    // "Finish" with nothing typed is a skip. This runs before forms.js sends, which is wired later.
+    details.addEventListener('submit', function (event) {
+      var typed = ['work', 'linkedin', 'instagram', 'website'].some(function (n) { return oneLine(details.elements[n].value); });
+      if (typed) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      followDone('Your goal is on the wall.');
+    });
+  }
+  var see = document.querySelector('[data-see-wall]');
+  if (see) see.addEventListener('click', seeWall);
+
   // forms.js announces a confirmed submit before it clears the form, so the words are still there.
   document.addEventListener('westpeek:form-success', function (event) {
-    if (!form || !event.detail || event.detail.lead_type !== 'nye_goal_2027') return;
+    var type = event.detail && event.detail.lead_type;
+    if (type === 'nye_goal_details') { followDone('Thanks for telling us more. Your goal is on the wall.'); return; }
+    if (!form || type !== 'nye_goal_2027') return;
     var data = new FormData(form);
     var city = oneLine(data.get('city'));
-    var who = DESCRIPTORS[oneLine(data.get('describe')).toLowerCase()] || DESCRIPTORS['community member'];
-    mine.unshift({ goal: oneLine(data.get('goal')), label: oneLine(data.get('wall_name')) || who + ' in ' + city });
+    var who = DESCRIPTORS[oneLine(data.get('describe')).toLowerCase()] || 'A community member';
+    mine.unshift({ goal: oneLine(data.get('goal')), label: who + ' in ' + city });
+    var lines = ['Your goal joined the wall.'];
+    if (data.get('intro_opt_in') === 'yes') lines.push('You opted in to receiving help.');
+    if (data.get('offer_opt_in') === 'yes') lines.push('You opted in to offering help.');
+    joined.textContent = lines.join(' ');
+    joined.hidden = false;
+    // The form closes: one goal, then back to the wall.
+    form.hidden = true;
+    added.hidden = false;
     render(true);
-    wall.scrollIntoView({ behavior: still && still.matches ? 'auto' : 'smooth', block: 'center' });
+    seeWall();
+    offerFollow(event.detail.ref, data);
   });
 
   fetch(ENDPOINT, { headers: { Accept: 'application/json' } })

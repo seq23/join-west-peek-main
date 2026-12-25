@@ -3,8 +3,9 @@
  * first-run for joinwestpeek.com/nye, the 2027 goal wall, in a real browser at 390px.
  *   node scripts/nye_first_run.mjs --url https://<branch>.west-peek-community.pages.dev
  * Every host: the demo's words are on the page, the wall reads, the count matches it, nothing errors.
- * A branch preview only: adds one TEST goal, sees its card and the count go up, reloads and sees the
- * count kept. The live wall is never written to.
+ * A branch preview only: adds one TEST goal as a student with both introduction boxes ticked, sees the
+ * form close, the guest's own card and the count go up, sends the "Tell us more" answers, reloads and
+ * sees the count kept. The live wall is never written to.
  */
 import { chromium } from "@playwright/test";
 
@@ -48,8 +49,10 @@ try {
     await page.fill("#nye-name", "TEST First Run");
     await page.fill("#nye-email", `first-run-nye-${stamp}@example.test`);
     await page.fill("#nye-city", "Brooklyn");
-    await page.selectOption("#nye-describe", "creative");
+    await page.selectOption("#nye-describe", "student");
     await page.fill("#nye-goal", goal);
+    await page.check('input[name="intro_opt_in"]');
+    await page.check('input[name="offer_opt_in"]');
     // The bot check renders on the form and mints its token on submit.
     const [res] = await Promise.all([
       page.waitForResponse((r) => r.url().endsWith("/api/nye-goal") && r.request().method() === "POST", { timeout: 60000 }),
@@ -57,12 +60,30 @@ try {
     ]);
     const saved = await res.json();
     if (res.status() !== 200 || saved.ok !== true) fail(`the TEST goal was not saved: ${res.status()} ${JSON.stringify(saved)}`);
-    await page.locator(".nye-card--mine", { hasText: goal }).waitFor({ timeout: 10000 });
+    await page.locator(".nye-card--mine", { hasText: goal }).filter({ hasText: "A student in Brooklyn" }).waitFor({ timeout: 10000 });
     await shows(before + 1);
+    await page.getByText("Your goal joined the wall. You opted in to receiving help. You opted in to offering help.").waitFor({ timeout: 10000 });
+    await page.locator("[data-added]").waitFor({ timeout: 10000 });
+    if (await page.locator("#nye-goal").isVisible()) fail("the goal form stayed open after the goal was added");
+
+    // "Tell us more" is offered a few seconds later.
+    await page.getByRole("button", { name: "Tell us more" }).click({ timeout: 20000 });
+    if ((await page.locator("[data-work-label]").innerText()) !== "School") fail('a student is not asked for "School"');
+    await page.fill("#nye-work", "TEST School");
+    await page.fill("#nye-linkedin", "linkedin.com/in/test-first-run");
+    await page.fill("#nye-instagram", "@test_first_run");
+    await page.fill("#nye-website", "example.test");
+    const [more] = await Promise.all([
+      page.waitForResponse((r) => r.url().endsWith("/api/nye-goal") && r.request().method() === "POST", { timeout: 60000 }),
+      page.getByRole("button", { name: "Finish" }).click()
+    ]);
+    const added = await more.json();
+    if (more.status() !== 200 || added.ok !== true) fail(`the TEST details were not saved: ${more.status()} ${JSON.stringify(added)}`);
+    await page.getByText("Thanks for telling us more. Your goal is on the wall.").waitFor({ timeout: 10000 });
     const after = await open();
     if (after < before + 1) fail(`the count was not kept after a reload: ${before} then ${after}`);
     await shows(after);
-    console.log(`  TEST goal saved (${saved.wall_status}); count ${before} -> ${after} after reload`);
+    console.log(`  TEST goal ${saved.ref} and its details saved (${saved.wall_status}); count ${before} -> ${after} after reload`);
   }
   if (errors.length) fail(`page errors: ${errors.join(" | ")}`);
   console.log(`FIRST_RUN OK /nye on ${host}${preview ? " with a TEST goal" : " (read only)"}`);

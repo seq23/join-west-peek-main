@@ -147,13 +147,16 @@
    * The signal carries the form's lead_type and nothing else - never a field
    * value - and a failure never sends it.
    */
-  function announceSuccess(form) {
+  function announceSuccess(form, body) {
     try {
       if (typeof document === 'undefined' || typeof document.dispatchEvent !== 'function') return;
       if (typeof CustomEvent !== 'function') return;
       var input = form.querySelector('input[name="lead_type"], input[name="lead_source"]');
-      var leadType = input ? String(input.value || '') : '';
-      document.dispatchEvent(new CustomEvent('westpeek:form-success', { detail: { lead_type: leadType } }));
+      var detail = { lead_type: input ? String(input.value || '') : '' };
+      // Which form on the page it was, and the server's reference for what it saved, when it gave one.
+      if (form.id) detail.form_id = String(form.id);
+      if (body && typeof body.ref === 'string') detail.ref = body.ref;
+      document.dispatchEvent(new CustomEvent('westpeek:form-success', { detail: detail }));
     } catch (e) { /* analytics must never break a confirmed submission */ }
   }
 
@@ -347,6 +350,9 @@
     if (code === 'deck_file_invalid') return 'That file is not a PDF, so nothing was sent. Attach the deck as a PDF, or leave it off.';
     if (code === 'deck_file_too_large') return 'That file is over 10 MB, so nothing was sent. Attach a smaller PDF, or leave it off.';
     if (code === 'invalid_email') return 'That email address does not look right, so nothing was sent.';
+    // The 2027 goal wall (joinwestpeek.com/nye): the wall shows goal and city, so neither takes contact details.
+    if (code === 'invalid_city') return 'Enter a city name without contact details, so nothing was sent yet.';
+    if (code === 'contact_in_goal') return 'Try a short goal without links or contact details, so nothing was sent yet.';
     if (code === 'rate_limited') return 'We have had too many messages from this connection today, so nothing was sent.';
     // Give and Take (joinwestpeek.com, 27 Nov 2026).
     if (code === 'missing_name') return 'Add your name, so nothing was sent yet.';
@@ -447,7 +453,7 @@
               // The single guard. Everything above this line is presentation.
               if (response.ok && body && body.ok === true) {
                 setSuccess(form, body.deck === 'not_attached');
-                announceSuccess(form);
+                announceSuccess(form, body);
                 form.reset();
               } else {
                 setError(form, errorLead(body));

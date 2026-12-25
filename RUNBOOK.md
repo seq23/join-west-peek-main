@@ -32,11 +32,16 @@ where is declared in `shared/forms-register.json` and enforced by rule FORM-10.
 
 `sites/community/nye.{html,css,js}`, saved through `functions/api/nye-goal.js` to Network OS (`goals_2027` and the
 member's contact row; never the sheet door of `/api/lead`, so no partner email). Scooter's reference for the words
-and layout: https://files.instinct.com/uo4sajpg8wuc-west-peek-2027-goals-demo. The wall keeps a count UNDERNEATH
-(his words). Network OS keeps only creative, entrepreneur, professional and community member, and one introductions
-box: the demo's Student, Investor and second box need the Network OS door to store them first.
-Proof: `npm run test:nye-goal`; `npm run first-run -- --url <preview>` (runs `scripts/nye_first_run.mjs`: a real
-browser; a TEST goal on branch previews only).
+and layout: https://files.instinct.com/uo4sajpg8wuc-west-peek-2027-goals-demo as updated by his email of 24 Dec 2026.
+The count is the wall's heading. Five roles (creative, entrepreneur, professional, student, investor) and two
+introduction boxes (receive help, offer help). There is no wall name: a card shows the goal, the role and the city,
+so the city and goal fields refuse contact details. After a goal is added the form closes, the guest's card floats
+in, and an optional "Tell us more" panel (work or school, LinkedIn, Instagram, website; never shown) posts to the
+same route and is stored in `goals_2027_extras`, only when the goal's reference and email both match.
+Network OS must be deployed with those roles, the second box and the details door (west-peek-network-os PR #42)
+before this page goes live.
+Proof: `npm run test:nye-goal`; `node scripts/nye_first_run.mjs --url <preview>` (also run by
+`npm run first-run`: a real browser; a TEST goal and its details on branch previews only).
 
 ## Standing rules (owners' decisions, dated)
 - **No navigation between the three properties** (Scooter, 20 Sep 2026). Ventures pages may not link
