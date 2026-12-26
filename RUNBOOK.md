@@ -50,6 +50,9 @@ His words pinned by `first-run`: the privacy line under the forms, "Learn more a
   marks it Matched. No offer approval, no message to the owner, no offer or match totals, no automated intro emails.
 - **Coming back**: the reference, email, first name and goal are kept in the browser only (`localStorage` `wp-nye-me`);
   "Not you? Add your own goal" clears it. A new device fills the form again.
+  A remembered guest is never asked to "Add your goal" again: the top button becomes "See who you can help" for a
+  guest open to helping and is gone otherwise; "Tell us more about your goal" stays under the form's place until
+  the second step is saved (skipping or closing the pop-up keeps it).
 - The new steps and offers show on the live page only once the wall read carries `helping: true`, so they cannot ship
   ahead of the Network OS side. Contract: the header of `functions/_lib/network-os.mjs`.
 

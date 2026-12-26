@@ -42,8 +42,9 @@
   var laidOutWidth = 0;
   var loaded = false;
   var helping = false; // Network OS can save answers and offers
-  var me = remembered(); // { ref, email, first, goal, label, open, offered: [goal_id] }
+  var me = remembered(); // { ref, email, first, goal, label, open, told, offered: [goal_id] }
   var sending = null; // the card an offer is being sent for
+  var addedLine = ''; // said under the added goal whatever buttons show; empty once there is nothing to add
 
   function el(tag, className, text) {
     var node = document.createElement(tag);
@@ -193,11 +194,23 @@
   }
 
   // "See who you can help" is offered only to a guest who said they are open to helping.
-  function canHelp() { return !!(helping && me && me.open); }
+  function canHelp() { return !!(helping && me && me.ref && me.open); }
   function showHelpButtons() {
     each('[data-browse-open]', function (button) { button.hidden = !canHelp(); });
     each('[data-done-back]', function (button) { button.hidden = canHelp(); });
     say('[data-done-line]', canHelp() ? 'Now, someone up there could use you.' : 'Thanks for putting it out there.');
+    // A guest with a goal is led to helping, never asked to add one again.
+    document.querySelector('[data-add-link]').hidden = !!me;
+    // Under the form's place the questions stay one tap away until they are saved.
+    var toTell = !!(me && me.ref && !me.told);
+    var tell = added.querySelector('[data-tell-more]');
+    var see = added.querySelector('[data-added-browse]');
+    tell.hidden = !toTell;
+    see.className = toTell ? 'nye-link nye-under' : 'nye-btn';
+    see.textContent = (toTell ? 'Or see' : 'See') + ' who you can help \u2192';
+    var line = added.querySelector('[data-added-line]');
+    line.hidden = !addedLine && (toTell || canHelp());
+    line.textContent = addedLine || 'Thanks for putting it out there.';
   }
 
   function fillMine() {
@@ -258,11 +271,11 @@
 
   // The block in the form's place once this browser has a goal on the wall.
   function showAdded(title, line, returning) {
+    addedLine = line;
     form.hidden = true;
     added.hidden = false;
     document.getElementById('add-title').hidden = true;
     say('[data-added-title]', title);
-    say('[data-added-line]', line);
     document.querySelector('[data-forget]').hidden = !returning;
     showHelpButtons();
   }
@@ -273,6 +286,7 @@
     added.hidden = true;
     form.hidden = false;
     document.getElementById('add-title').hidden = false;
+    showHelpButtons();
     render(false);
   }
   document.querySelector('[data-forget]').addEventListener('click', function () {
@@ -357,7 +371,11 @@
   document.addEventListener('westpeek:form-success', function (event) {
     var type = event.detail && event.detail.lead_type;
     if (type === 'nye_goal_help') { toDetails(); return; }
-    if (type === 'nye_goal_details') { toDone(); return; }
+    if (type === 'nye_goal_details') {
+      if (me) { me.told = true; if (me.ref) remember(); }
+      toDone();
+      return;
+    }
     if (type === 'nye_help_offer') {
       var target = sending;
       sending = null;
@@ -382,7 +400,7 @@
     // Without the saved goal's reference there is nothing to attach answers or offers to.
     if (ref) remember();
     var waiting = event.detail.wall_status === 'held';
-    showAdded(waiting ? 'Your goal is in.' : 'Your goal is on the wall.', waiting ? 'It will show on the wall after a quick look.' : 'Thanks for putting it out there.', false);
+    showAdded(waiting ? 'Your goal is in.' : 'Your goal is on the wall.', waiting ? 'It will show on the wall after a quick look.' : '', false);
     render(true);
     if (!ref) return;
     fillMine();
@@ -412,6 +430,7 @@
   if (me) {
     if (!Array.isArray(me.offered)) me.offered = [];
     showAdded('Welcome back' + (me.first ? ', ' + me.first : '') + '.', 'We have your goal.', true);
+    fillMine();
   }
 
   fetch(ENDPOINT, { headers: { Accept: 'application/json' } })

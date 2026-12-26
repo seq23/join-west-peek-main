@@ -117,7 +117,17 @@ try {
     await pop.getByRole("heading", { name: /(on the wall|goal is in)/ }).waitFor({ timeout: 20000 });
     if (await running()) fail("the wall kept moving behind the pop-up");
     await pop.getByRole("button", { name: "Or see who you can help" }).waitFor({ timeout: 10000 });
-    await pop.getByRole("button", { name: "Tell us more about your goal" }).click();
+    // Closing the pop-up never loses the questions, and the top button now leads to helping.
+    await page.keyboard.press("Escape");
+    const block = page.locator("[data-added]");
+    const hero = page.locator(".nye-hero");
+    await block.getByRole("button", { name: "Or see who you can help" }).waitFor({ timeout: 5000 });
+    if (await hero.getByRole("link", { name: "Add your goal" }).isVisible()) fail('the top button still says "Add your goal" after a goal is added');
+    await hero.getByRole("button", { name: "See who you can help" }).waitFor({ timeout: 5000 });
+    await block.getByRole("button", { name: "Tell us more about your goal" }).click();
+    await pop.getByRole("button", { name: "Skip" }).waitFor({ timeout: 5000 });
+    await page.keyboard.press("Escape");
+    await block.getByRole("button", { name: "Tell us more about your goal" }).click();
     await pop.getByRole("heading", { name: "Let’s accomplish this together, TEST." }).waitFor({ timeout: 10000 });
     if (await page.locator("#nye-topic").count()) fail("the suggest-a-topic box is still there");
     await pop.getByLabel("A workshop on it").check();
@@ -144,6 +154,7 @@ try {
     await saves(third, "details");
     await pop.getByRole("heading", { name: "Got it, TEST. Thank you." }).waitFor({ timeout: 10000 });
 
+    if (await block.locator("[data-tell-more]").isVisible()) fail("the questions are still offered after they were saved");
     await pop.getByRole("button", { name: "See who you can help" }).click();
     await page.getByRole("heading", { name: "Who can you help, TEST?" }).waitFor({ timeout: 10000 });
     if (await page.locator(".nye-grid", { hasText: goal }).count()) fail("the guest is offered their own goal");
@@ -175,7 +186,9 @@ try {
     if (saved.wall_status === "shown" && after < before + 1) fail(`the count was not kept after a reload: ${before} then ${after}`);
     await page.getByRole("heading", { name: "Welcome back, TEST." }).waitFor({ timeout: 10000 });
     if (await page.locator("#nye-goal").isVisible()) fail("a returning guest is asked to fill the form again");
-    await page.getByRole("button", { name: "See who you can help" }).click();
+    if (await hero.getByRole("link", { name: "Add your goal" }).isVisible()) fail('a returning guest is asked to "Add your goal"');
+    if (await block.locator("[data-tell-more]").isVisible()) fail("a returning guest who saved answers is asked again");
+    await hero.getByRole("button", { name: "See who you can help" }).click();
     await page.getByRole("heading", { name: "Who can you help, TEST?" }).waitFor({ timeout: 10000 });
     // The wall now carries this guest's own goal: it is still not theirs to help with.
     await page.locator(".nye-grid .nye-tile").first().waitFor({ timeout: 10000 });
@@ -183,6 +196,26 @@ try {
     await page.goBack();
     await page.getByRole("button", { name: "Not you? Add your own goal" }).click();
     await page.locator("#nye-goal").waitFor({ timeout: 5000 });
+    await hero.getByRole("link", { name: "Add your goal" }).waitFor({ timeout: 5000 });
+
+    // A guest not open to helping: the questions stay reachable, no helping list, no second "Add your goal".
+    await page.fill("#nye-name", "TEST Closed");
+    await page.fill("#nye-email", `first-run-nye-closed-${stamp}@example.test`);
+    await page.fill("#nye-city", "Brooklyn");
+    await page.fill("#nye-goal", `TEST goal ${stamp}: not open to helping`);
+    const shut = posted();
+    await page.getByRole("button", { name: "Add your goal to the wall" }).click();
+    await saves(shut, "second goal");
+    await pop.getByRole("heading", { name: /(on the wall|goal is in)/ }).waitFor({ timeout: 20000 });
+    await page.keyboard.press("Escape");
+    const reachable = async (when) => {
+      await block.getByRole("button", { name: "Tell us more about your goal" }).waitFor({ timeout: 10000 });
+      if (await hero.getByRole("link", { name: "Add your goal" }).isVisible()) fail(`${when}: "Add your goal" still shows`);
+      if (await page.getByRole("button", { name: /see who you can help/i }).count()) fail(`${when}: a guest not open to helping is offered the list`);
+    };
+    await reachable("after adding");
+    await open();
+    await reachable("on return");
     console.log(`  TEST goal ${saved.ref} and its answers saved (${saved.wall_status}); count ${before} -> ${after} after reload`);
   }
   if (errors.length) fail(`page errors: ${errors.join(" | ")}`);
