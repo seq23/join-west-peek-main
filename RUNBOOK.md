@@ -63,7 +63,8 @@ Proof: `npm run test:nye-goal`; `node scripts/nye_first_run.mjs --url <preview>`
   - no token, or siteverify unreachable/erroring → the **unchecked lane**: delivered, but any file is
     never read or attached (`deck:"not_attached"`, the email and the thank-you panel say so);
   - **daily caps** (America/Chicago day) in the forms-mailer Worker's existing KV (`ALARMS`), via
-    `POST /quota`: unchecked 3 per IP and 25 site-wide; any lane 10 per IP and 60 checked site-wide.
+    `POST /quota`: unchecked 3 per IP and 25 site-wide; any lane 150 per IP and 500 checked site-wide
+    (raised 26 Dec 2026 from 10 and 60: a party shares one wifi, and the goal wall is made for one).
     Over → 429 `rate_limited`, nothing sent. IPs are stored only as a short SHA-256 hash, keys expire
     after 2 days. **A count that cannot be read** (KV down, no mailer) → an unchecked lead is refused
     503 `try_again` with a retry message; a checked lead is still delivered and `count_unreadable` alarms;

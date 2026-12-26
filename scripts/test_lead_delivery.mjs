@@ -342,7 +342,8 @@ try {
     }
   }
 
-  // 12. Daily caps. Unchecked: 3 per IP, then refused 429 with nothing sent. Any lane: 10 per IP.
+  // 12. Daily caps. Unchecked: 3 per IP, then refused 429 with nothing sent. Any lane: 150 per IP, so a party
+  //     on one wifi gets through (26 Dec 2026).
   //     Site-wide unchecked: 25. A refused submission is not counted.
   {
     const w = world();
@@ -353,9 +354,14 @@ try {
     check('unchecked per-IP cap: only 3 leads sent', allLeads(w).length === 3, `${allLeads(w).length}`);
     const checked = await submit(w, { ip });
     check('a checked lead from the same IP still gets through', checked.status === 200 && checked.body.lane === 'checked', JSON.stringify(checked.body));
-    for (let i = 0; i < 6; i += 1) await submit(w, { ip });
-    const eleventh = await submit(w, { ip });
-    check('any-lane per-IP cap: the 11th from one IP refused 429', eleventh.status === 429 && eleventh.body.error === 'rate_limited', JSON.stringify(eleventh.body));
+    const room = [];
+    for (let i = 0; i < 100; i += 1) room.push((await submit(w, { ip })).status);
+    check('a party on one wifi: 100 more checked guests from one IP all get through', room.every((x) => x === 200), room.join(','));
+    const atCap = (suffix, count, kv) => kv.map.set([...kv.map.keys()].find((k) => k.startsWith('quota:') && k.includes(suffix)), String(count));
+    atCap(':ip:', 149, w.kv);
+    const last = await submit(w, { ip });
+    const past = await submit(w, { ip });
+    check('any-lane per-IP cap: the 150th from one IP sent, the 151st refused 429', last.status === 200 && past.status === 429 && past.body.error === 'rate_limited', `${last.status} ${JSON.stringify(past.body)}`);
 
     const g = world();
     const statuses = [];
@@ -366,9 +372,11 @@ try {
     check('caps never store a raw IP', [...g.kv.map.keys()].every((k) => !k.includes('192.0.2.')), [...g.kv.map.keys()].slice(0, 3).join(','));
 
     const c = world();
-    for (let i = 0; i < 60; i += 1) await submit(c, { ip: `100.64.0.${i}` });
+    await submit(c, { ip: '100.64.0.1' });
+    atCap(':all:checked', 499, c.kv);
+    const lastAll = await submit(c, { ip: '100.64.0.2' });
     const over = await submit(c, { ip: '100.64.1.1' });
-    check('site-wide checked cap: the 61st refused', over.status === 429, JSON.stringify(over.body));
+    check('site-wide checked cap: the 500th sent, the 501st refused', lastAll.status === 200 && over.status === 429, `${lastAll.status} ${JSON.stringify(over.body)}`);
   }
 
   // 13. The count cannot be read (KV down): unchecked REFUSED 503 try_again with nothing sent;
