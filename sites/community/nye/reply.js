@@ -8,9 +8,9 @@
   var buttons = box.querySelector('[data-reply-buttons]');
   var ask = box.querySelector('[data-reply-ask]');
   var params = new URLSearchParams(location.hash.slice(1) || location.search);
-  var token = params.get('token') || params.get('t') || '';
-  // The address bar, history and any screenshot of them stop carrying the token.
-  if (token) history.replaceState(null, '', location.pathname);
+  var token = params.get('token') || params.get('t') || (history.state && history.state.token) || '';
+  // The address bar and any screenshot of it stop carrying the token; a reload still has it.
+  if (token) history.replaceState({ token: token }, '', location.pathname);
 
   function finish(text) { buttons.hidden = true; ask.hidden = true; status.textContent = text; }
   var BAD_LINK = 'This link is not complete or is no longer open. Reply to the email we sent you and we\u2019ll sort it out.';

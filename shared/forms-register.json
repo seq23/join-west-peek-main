@@ -115,7 +115,7 @@
       "host": "joinwestpeek.com",
       "description": "'I can help with that' on a 2027 goal: how, an optional note, the helper's name and email",
       "destination": "intake_queue",
-      "via": "functions/api/nye-goal.js -> west-peek-network-os /api/intake/goals-2027/offers (waits for a partner's approval)",
+      "via": "functions/api/nye-goal.js -> west-peek-network-os /api/intake/goals-2027 (kind offer: waits for a partner's approval)",
       "reason": "Scooter, 25 Dec 2026: 'I approve each offer first.' No email address ever reaches the goal owner and no introduction is sent automatically.",
       "named_by": "Scooter",
       "date": "2026-12-25"

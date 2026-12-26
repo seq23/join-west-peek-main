@@ -254,6 +254,8 @@
     if (!follow.hidden) seeFollow(name === 'done' ? 'nearest' : 'start');
   }
   function followDone(text) {
+    // His demo ends by turning the person toward the wall, once offering help is possible there.
+    if (on('offers') || preview) text += ' Now see who you can help.';
     follow.querySelector('[data-follow-step="done"]').textContent = text;
     followStep('done');
   }

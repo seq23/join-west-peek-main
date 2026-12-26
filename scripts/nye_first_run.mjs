@@ -132,6 +132,13 @@ try {
   if (bare.status() !== 200) fail(`/nye/reply answered ${bare.status()}`);
   await page.getByText("This link is not complete or is no longer open.").waitFor({ timeout: 10000 });
   if (await page.getByRole("button", { name: "Not now" }).isVisible()) fail("/nye/reply offers an answer with no token");
+  // A link with a token (nothing is pressed, so nothing is answered) still works after a reload.
+  await page.goto(`${base}/nye/reply?token=first-run-token-not-real&answer=yes`);
+  await page.getByRole("button", { name: "Not now" }).waitFor({ timeout: 10000 });
+  if (page.url().includes("token=")) fail("/nye/reply leaves the token in the address bar");
+  await page.reload();
+  await page.getByRole("button", { name: "Not now" }).waitFor({ timeout: 10000 })
+    .catch(() => fail("/nye/reply loses the email link after a reload"));
   await open();
 
   // His item 1: the greeting and the questions are on screen as soon as the goal is in, not below the fold.
@@ -205,7 +212,7 @@ try {
     ]);
     const added = await more.json();
     if (more.status() !== 200 || added.ok !== true) fail(`the TEST details were not saved: ${more.status()} ${JSON.stringify(added)}`);
-    await page.getByText("Thanks for telling us more. Your goal is on the wall.").waitFor({ timeout: 10000 });
+    await page.getByText("Thanks for telling us more. Your goal is on the wall. Now see who you can help.").waitFor({ timeout: 10000 });
     const after = await open();
     if (after < before + 1) fail(`the count was not kept after a reload: ${before} then ${after}`);
     await shows(after);
