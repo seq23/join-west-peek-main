@@ -5,11 +5,9 @@
  * Every host: the demo's words are on the page, the wall reads, the count matches it, nothing errors.
  * Scooter's three edits (24 Dec 2026): his privacy line, the About link (followed) and the line under it.
  * The About link is underlined at rest and shows a ring on keyboard focus (25 Dec 2026).
- * Scooter's next version (25 Dec 2026): the role filter, "I can help with that", the wall standing still
- * for both, /nye/reply, and on a preview "What would help most with yours?" before the LinkedIn step.
- * A branch preview only: adds one TEST goal as a student with both introduction boxes ticked, sees the
- * form close, the guest's own card and the count go up, sends the "Tell us more" answers, reloads and
- * sees the count kept. The live wall is never written to.
+ * Scooter's flow of 25 Dec 2026, evening: the sticky-note wall (it stands still under a pop-up), and on a
+ * branch preview only: one TEST goal, the card pop-up, the two optional steps, "Who can you help" with its
+ * role filter and one tap, then a reload that still knows the guest ("Welcome back").
  */
 import { chromium } from "@playwright/test";
 
@@ -84,155 +82,108 @@ try {
   if (/lorem|todo|coming soon/i.test(text)) fail("/nye shows a placeholder");
   if (await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth)) fail("/nye scrolls sideways at 390px");
 
-  // The wall filter shows only the role picked, and nothing moves while it is filtered.
-  for (const role of ["student", "creative", "entrepreneur", "professional", "investor"]) {
-    await page.selectOption("[data-wall-filter]", role);
-    const labels = await page.locator(".nye-card__label").allInnerTexts();
-    const wanted = new RegExp(`^An? ${role} in `);
-    if (labels.some((l) => !wanted.test(l))) fail(`filtered to ${role}, the wall shows ${JSON.stringify(labels)}`);
-    if (!labels.length && !(await page.locator("[data-wall-note]").isVisible())) fail(`filtered to ${role}, an empty wall says nothing`);
-    const running = await page.locator("[data-wall-list]").evaluate((l) => l.getAnimations({ subtree: true }).filter((a) => a.playState === "running" && a.effect.getTiming().iterations === Infinity).length);
-    if (running) fail(`filtered to ${role}, ${running} cards are still moving`);
+  // Sticky notes, no offer or match totals, and no filter or offer button before a goal of your own.
+  if (wall.goals.length) {
+    const paper = await page.locator("[data-wall-list] .nye-card__body").first().evaluate((n) => ({ tilt: getComputedStyle(n).transform, tape: getComputedStyle(n, "::before").content }));
+    if (paper.tilt === "none" || paper.tape === "none") fail("the wall cards are not sticky notes");
   }
-  await page.selectOption("[data-wall-filter]", "");
-  await page.locator("[data-wall-filter]").blur();
-  // "I can help with that": opens, holds the wall still, asks for a way to help. Nothing is sent.
-  const offerButton = page.getByRole("button", { name: "I can help with that" }).first();
-  if (await offerButton.count()) {
-    await offerButton.dispatchEvent("click");
-    await page.getByRole("heading", { name: "How do you want to help?" }).waitFor({ timeout: 5000 });
-    const moving = await page.locator("[data-wall-list]").evaluate((l) => l.getAnimations({ subtree: true }).filter((a) => a.playState === "running" && a.effect.getTiming().iterations === Infinity).length);
-    if (moving) fail("the wall kept moving while someone was responding to a goal");
-    await page.fill("#nye-offer-name", "TEST Helper");
-    await page.fill("#nye-offer-email", "first-run-offer@example.test");
-    await page.getByRole("button", { name: "Send my offer" }).click();
-    await page.getByText("Pick at least one way you can help.").waitFor({ timeout: 5000 });
-    await page.getByRole("button", { name: "Cancel" }).click();
-    if (await page.locator("[data-offer]").isVisible()) fail("the offer form did not close");
-    // What was typed for one goal is not carried to another (needs a second open goal on the wall).
-    const offers = page.getByRole("button", { name: "I can help with that" });
-    const goalOf = () => page.locator("[data-offer-goal]").textContent();
-    const first = await goalOf();
-    for (let i = 1; i < await offers.count(); i++) {
-      await offers.nth(0).dispatchEvent("click");
-      await page.check('[data-offer] input[type="checkbox"] >> nth=0');
-      await page.fill("#nye-offer-note", "TEST note for one goal");
-      await page.getByRole("button", { name: "Cancel" }).click();
-      await offers.nth(i).dispatchEvent("click");
-      const other = (await goalOf()) !== first;
-      const carried = (await page.inputValue("#nye-offer-note")) || (await page.locator('[data-offer] input[type="checkbox"]:checked').count());
-      await page.getByRole("button", { name: "Cancel" }).click();
-      if (!other) continue;
-      if (carried) fail("an offer's ticks or note carried over to another goal");
-      break;
-    }
-  }
-  // The goal owner's page with no token says so, in words, and offers no button.
-  const bare = await page.goto(`${base}/nye/reply`);
-  if (bare.status() !== 200) fail(`/nye/reply answered ${bare.status()}`);
-  await page.getByText("This link is not complete or is no longer open.").waitFor({ timeout: 10000 });
-  if (await page.getByRole("button", { name: "Not now" }).isVisible()) fail("/nye/reply offers an answer with no token");
-  // A link with a token (nothing is pressed, so nothing is answered) still works after a reload.
-  await page.goto(`${base}/nye/reply?token=first-run-token-not-real&answer=yes`);
-  await page.getByRole("button", { name: "Not now" }).waitFor({ timeout: 10000 });
-  if (page.url().includes("token=")) fail("/nye/reply leaves the token in the address bar");
-  await page.reload();
-  await page.getByRole("button", { name: "Not now" }).waitFor({ timeout: 10000 })
-    .catch(() => fail("/nye/reply loses the email link after a reload"));
-  await open();
+  const page1 = await page.locator("body").innerText();
+  if (/offers? approved|\d+ match(es)?\b|offers? of help/i.test(page1)) fail("/nye shows offer or match totals");
+  if (await page.locator("[data-filter]").isVisible() || await page.getByRole("button", { name: "I can help with that" }).count()) fail("a first visitor is offered the helping list before adding a goal");
 
-  // His item 1: the greeting and the questions are on screen as soon as the goal is in, not below the fold.
-  const seesQuestions = async (p, size) => {
-    await p.getByRole("heading", { name: "Let’s accomplish this together, TEST." }).waitFor({ timeout: 20000 });
-    await p.waitForFunction(() => {
-      const inside = (el) => { const r = el && el.getBoundingClientRect(); return !!r && r.height > 0 && r.top >= 0 && r.bottom <= window.innerHeight; };
-      return inside(document.querySelector("[data-follow-title]")) && inside(document.querySelector('input[name="help_workshop"]')?.closest("label"));
-    }, null, { timeout: 8000 }).catch(() => fail(`at ${size}, "Let’s accomplish this together" and the first choice are not on screen after a goal is added`));
-  };
-  const addGoal = async (p, goal, stamp) => {
-    await p.fill("#nye-name", "TEST First Run");
-    await p.fill("#nye-email", `first-run-nye-${stamp}@example.test`);
-    await p.fill("#nye-city", "Brooklyn");
-    await p.selectOption("#nye-describe", "student");
-    await p.fill("#nye-goal", goal);
-    await p.check('input[name="intro_opt_in"]');
-    await p.check('input[name="offer_opt_in"]');
-    await p.getByRole("button", { name: "Add your goal to the wall" }).click();
-  };
-
+  const running = () => page.locator("[data-wall-list]").evaluate((l) => l.getAnimations({ subtree: true }).filter((a) => a.playState === "running" && a.effect.getTiming().iterations === Infinity).length);
+  const pop = page.locator("[data-pop]");
   if (preview) {
-    // A laptop screen. The save is answered here, so this second walk writes nothing anywhere.
-    const laptop = await browser.newPage({ viewport: { width: 1280, height: 800 } });
-    laptop.on("pageerror", (e) => errors.push(e.message));
-    await laptop.route("**/api/nye-goal*", (route) => route.request().method() === "POST"
-      ? route.fulfill({ json: { ok: true, ref: "sub_firstrunlaptop0000", wall_status: "held" } })
-      : route.continue());
-    await laptop.goto(`${base}/nye`);
-    await addGoal(laptop, "TEST goal: laptop screen check", "laptop");
-    await seesQuestions(laptop, "1280x800");
-    await laptop.close();
-
     const stamp = Date.now().toString(36);
     const goal = `TEST goal ${stamp}: first-run check`;
-    // The bot check renders on the form and mints its token on submit.
-    const [res] = await Promise.all([
-      page.waitForResponse((r) => r.url().includes("/api/nye-goal") && r.request().method() === "POST", { timeout: 60000 }),
-      addGoal(page, goal, stamp)
-    ]);
-    const saved = await res.json();
-    if (res.status() !== 200 || saved.ok !== true) fail(`the TEST goal was not saved: ${res.status()} ${JSON.stringify(saved)}`);
-    await page.locator(".nye-card--mine", { hasText: goal }).filter({ hasText: "A student in Brooklyn" }).waitFor({ timeout: 10000 });
-    await shows(before + 1);
-    await page.getByText("Your goal joined the wall. You opted in to receiving help. You opted in to offering help.").waitFor({ timeout: 10000 });
-    await page.locator("[data-added]").waitFor({ timeout: 10000 });
-    if (await page.locator("#nye-goal").isVisible()) fail("the goal form stayed open after the goal was added");
+    await page.fill("#nye-name", "TEST First Run");
+    await page.fill("#nye-email", `first-run-nye-${stamp}@example.test`);
+    await page.fill("#nye-city", "Brooklyn");
+    await page.selectOption("#nye-describe", "student");
+    await page.fill("#nye-goal", goal);
+    await page.check('input[name="intro_opt_in"]');
+    await page.check('input[name="offer_opt_in"]');
+    const posted = () => page.waitForResponse((r) => r.url().includes("/api/nye-goal") && r.request().method() === "POST", { timeout: 60000 });
+    const saves = async (answer, what) => {
+      const res = await answer;
+      const body = await res.json();
+      if (res.status() !== 200 || body.ok !== true) fail(`the TEST ${what} was not saved: ${res.status()} ${JSON.stringify(body)}`);
+      return body;
+    };
+    const first = posted();
+    await page.getByRole("button", { name: "Add your goal to the wall" }).click();
+    const saved = await saves(first, "goal");
 
-    // "What would help most" is on screen at once, then the LinkedIn step.
-    await seesQuestions(page, "390x844");
-    await page.getByText("What would help most with yours?").waitFor({ timeout: 10000 });
-    await page.getByLabel("A workshop on it").check();
-    await page.getByLabel("Pitching it at a competition").check();
-    await page.fill("#nye-topic", "TEST topic");
-    const helpSaves = wall.features.includes("help");
-    const helped = helpSaves ? page.waitForResponse((r) => r.url().includes("/api/nye-goal") && r.request().method() === "POST", { timeout: 60000 }) : null;
-    await page.getByRole("button", { name: "Continue" }).click();
-    if (helped) {
-      const res2 = await helped;
-      if (res2.status() !== 200 || (await res2.json()).ok !== true) fail(`the TEST "what would help" answers were not saved: ${res2.status()}`);
+    await pop.getByRole("heading", { name: /(on the wall|goal is in)/ }).waitFor({ timeout: 20000 });
+    if (await running()) fail("the wall kept moving behind the pop-up");
+    await pop.getByRole("button", { name: "Or see who you can help" }).waitFor({ timeout: 10000 });
+    await pop.getByRole("button", { name: "Tell us more about your goal" }).click();
+    await pop.getByRole("heading", { name: "Let’s accomplish this together, TEST." }).waitFor({ timeout: 10000 });
+    if (await page.locator("#nye-topic").count()) fail("the suggest-a-topic box is still there");
+    await pop.getByLabel("A workshop on it").check();
+    await pop.getByLabel("Offer advice").check();
+    // A preview whose Network OS side cannot save these yet skips them, and says so.
+    if (wall.features.includes("help")) {
+      const second = posted();
+      await pop.getByRole("button", { name: "Continue" }).click();
+      await saves(second, "what-would-help answers");
+    } else {
+      console.log("  what-would-help not sent: Network OS cannot save it yet");
+      await pop.getByRole("button", { name: "Skip" }).click();
     }
-    await page.locator("[data-work-label]").waitFor({ timeout: 10000 });
-    if ((await page.locator("[data-work-label]").innerText()) !== "School") fail('a student is not asked for "School"');
-    await page.fill("#nye-work", "TEST School");
-    await page.fill("#nye-linkedin", "linkedin.com/in/test-first-run");
-    await page.fill("#nye-instagram", "@test_first_run");
-    await page.fill("#nye-website", "example.test");
-    const [more] = await Promise.all([
-      page.waitForResponse((r) => r.url().includes("/api/nye-goal") && r.request().method() === "POST", { timeout: 60000 }),
-      page.getByRole("button", { name: "Finish" }).click()
-    ]);
-    const added = await more.json();
-    if (more.status() !== 200 || added.ok !== true) fail(`the TEST details were not saved: ${more.status()} ${JSON.stringify(added)}`);
-    await page.getByText("Thanks for telling us more. Your goal is on the wall. Now see who you can help.").waitFor({ timeout: 10000 });
+    await pop.getByRole("heading", { name: "Tell us a little more." }).waitFor({ timeout: 10000 });
+    await pop.getByLabel("What’s one thing that would move your goal forward?").fill("TEST next step");
+    await pop.getByLabel("What’s been the biggest pain point?").fill("TEST pain point");
+    await pop.getByLabel("What industry are you in?").fill("TEST industry");
+    await pop.getByLabel("Where do you work?").fill("TEST School");
+    await pop.getByLabel("LinkedIn").fill("linkedin.com/in/test-first-run");
+    await pop.getByLabel("Instagram").fill("@test_first_run");
+    await pop.getByLabel("Website").fill("example.test");
+    const third = posted();
+    await pop.getByRole("button", { name: "Finish" }).click();
+    await saves(third, "details");
+    await pop.getByRole("heading", { name: "Got it, TEST. Thank you." }).waitFor({ timeout: 10000 });
+
+    await pop.getByRole("button", { name: "See who you can help" }).click();
+    await page.getByRole("heading", { name: "Who can you help, TEST?" }).waitFor({ timeout: 10000 });
+    if (await page.locator(".nye-grid", { hasText: goal }).count()) fail("the guest is offered their own goal");
+    const listed = await page.locator(".nye-grid .nye-card__goal").allInnerTexts();
+    const closed = wall.goals.filter((g) => !g.open_to_intros).map((g) => `“${g.goal}”`);
+    if (listed.some((t) => closed.includes(t))) fail("a goal not open to introductions is listed");
+    for (const role of ["student", "creative", "entrepreneur", "professional", "investor"]) {
+      await page.selectOption("[data-filter]", role);
+      const labels = await page.locator(".nye-grid .nye-card__label").allInnerTexts();
+      const wanted = new RegExp(`^An? ${role} in `);
+      if (labels.some((l) => !wanted.test(l))) fail(`filtered to ${role}, the list shows ${JSON.stringify(labels)}`);
+      if (!labels.length && !(await page.locator("[data-browse-note]").isVisible())) fail(`filtered to ${role}, an empty list says nothing`);
+    }
+    await page.selectOption("[data-filter]", "");
+    // One tap, on an earlier TEST goal only: no real person is ever offered help by this walk.
+    const tap = page.locator(".nye-grid .nye-tile", { hasText: "TEST goal" }).getByRole("button", { name: "I can help with that" }).first();
+    if (wall.features.includes("offers") && await tap.count()) {
+      const fourth = posted();
+      await tap.click();
+      await saves(fourth, "offer");
+      await pop.getByText("If it’s a fit, Scooter will connect you by email himself. Nothing is sent automatically.").waitFor({ timeout: 10000 });
+      await pop.getByRole("button", { name: "Help someone else" }).click();
+      await page.getByRole("button", { name: "Offer sent" }).first().waitFor({ timeout: 5000 });
+      console.log("  one-tap TEST offer saved");
+    } else console.log("  offer not sent: no other TEST goal open to introductions, or Network OS cannot save offers yet");
+    await page.getByRole("button", { name: "Back to the wall" }).click();
+
     const after = await open();
-    if (after < before + 1) fail(`the count was not kept after a reload: ${before} then ${after}`);
-    await shows(after);
-    // Once Network OS saves offers: one TEST offer on this run's own TEST goal, and the card says it went.
-    if (wall.features.includes("offers") && saved.wall_status === "shown") {
-      await page.selectOption("[data-wall-filter]", "student");
-      const mineCard = page.locator(".nye-card", { hasText: goal });
-      await mineCard.getByRole("button", { name: "I can help with that" }).click();
-      await page.getByLabel("Offer advice").check();
-      await page.fill("#nye-offer-name", "TEST Helper");
-      await page.fill("#nye-offer-email", `first-run-offer-${stamp}@example.test`);
-      const [offered] = await Promise.all([
-        page.waitForResponse((r) => r.url().includes("/api/nye-goal") && r.request().method() === "POST", { timeout: 60000 }),
-        page.getByRole("button", { name: "Send my offer" }).click()
-      ]);
-      if (offered.status() !== 200 || (await offered.json()).ok !== true) fail(`the TEST offer was not saved: ${offered.status()}`);
-      await page.getByRole("button", { name: "Back to the wall" }).click();
-      await mineCard.getByText("Your offer was sent").waitFor({ timeout: 5000 });
-    }
-    console.log(`  TEST goal ${saved.ref} and its details saved (${saved.wall_status}); count ${before} -> ${after} after reload`);
+    if (saved.wall_status === "shown" && after < before + 1) fail(`the count was not kept after a reload: ${before} then ${after}`);
+    await page.getByRole("heading", { name: "Welcome back, TEST." }).waitFor({ timeout: 10000 });
+    if (await page.locator("#nye-goal").isVisible()) fail("a returning guest is asked to fill the form again");
+    await page.getByRole("button", { name: "See who you can help" }).click();
+    await page.getByRole("heading", { name: "Who can you help, TEST?" }).waitFor({ timeout: 10000 });
+    // The wall now carries this guest's own goal: it is still not theirs to help with.
+    await page.locator(".nye-grid .nye-tile").first().waitFor({ timeout: 10000 });
+    if (await page.locator(".nye-grid", { hasText: goal }).count()) fail("the guest is offered their own goal after a reload");
+    await page.goBack();
+    await page.getByRole("button", { name: "Not you? Add your own goal" }).click();
+    await page.locator("#nye-goal").waitFor({ timeout: 5000 });
+    console.log(`  TEST goal ${saved.ref} and its answers saved (${saved.wall_status}); count ${before} -> ${after} after reload`);
   }
   if (errors.length) fail(`page errors: ${errors.join(" | ")}`);
   console.log(`FIRST_RUN OK /nye on ${host}${preview ? " with a TEST goal" : " (read only)"}`);

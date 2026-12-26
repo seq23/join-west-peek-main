@@ -29,22 +29,23 @@
  *   GET  /api/intake/goals-2027[?include_test=1]  { ok, count, goals: [{ goal_id, goal, label }] }: shown
  *        cards only, never an email; hidden ones not counted; TEST rows only with include_test=1
  *
- * /nye, next version (Scooter, 25 Dec 2026). The same goals-2027 door, built in west-peek-network-os by the
- * same job. The live page shows "what would help" and "I can help with that" only once the wall read carries
- * the number approved_offers, so neither can ship ahead of the side that saves it.
- *   GET  .../goals-2027  adds  approved_offers, matches (numbers only), and on each card open_to_intros (the
- *        owner ticked "open to introductions to people who might help") and matched
- *   POST .../goals-2027  { kind: "wants", submission_id, email, wants: ["workshop" | "mastermind" |
- *        "dinner" | "pitch"], topic }  -> { ok }, saved on that goal only when submission_id and email match
- *   POST .../goals-2027  { kind: "offer", submission_id, host, goal_id, ways: ["intro" | "feedback" |
- *        "call" | "advice"], note, name, email, suspect, test } -> { ok }, saved WAITING for a partner's approval
- *        (suspect: the spam read doubted it; show that beside Approve, never drop it);
- *        refused 404 goal_not_found, 409 not_open (owner not open to introductions)
- *   POST .../goals-2027  { kind: "reply", submission_id, token, answer: "yes" | "not_now" } -> { ok }; 404 unknown token,
- *        409 already_answered
- *   The message to the goal owner carries the helper's first name and note, never an email address, and
- *   links to https://joinwestpeek.com/nye/reply?token=<one-time token>&answer=yes|not_now (the page also
- *   reads them after a #). No introduction is ever sent automatically.
+ * /nye, next version (Scooter's flow of 25 Dec 2026, evening: replaces offer approval, the owner's message and
+ * the wall totals). The same goals-2027 door, built in west-peek-network-os by the same job. The live page
+ * shows the new steps and "I can help with that" only once the wall read carries `helping: true`, so neither
+ * can ship ahead of the side that saves it.
+ *   GET  .../goals-2027  adds  helping: true, and on each card open_to_intros (the owner ticked "Introduce me to
+ *        people who could help") and matched. No offer or match totals.
+ *   POST .../goals-2027  { kind: "wants", submission_id, email, wants: ["workshop" | "mastermind" | "dinner" |
+ *        "pitch"], ways: ["intro" | "feedback" | "call" | "advice"] }  -> { ok }, on that goal only when
+ *        submission_id and email match. `ways` is how this person could help someone else.
+ *   POST .../goals-2027  { kind: "details", submission_id, email, next_step, pain_point, industry, work,
+ *        linkedin, instagram, website } -> { ok }, same match
+ *   POST .../goals-2027  { kind: "offer", submission_id (new, replay guard), host, goal_id, ref, email, test }
+ *        -> { ok }. The helper is the goal whose submission id is `ref` with that `email`: their name, email and
+ *        `ways` come from that record. It lands flagged on the partner's goals sheet (who offered, their email,
+ *        the goal, how they can help); the partner makes every introduction by hand and marks it Matched.
+ *        Idempotent per helper and goal. Refused 404 helper_not_found, 404 goal_not_found, 409 not_open
+ *        (the owner is not open to introductions). No email is ever sent automatically, to anyone.
  *
  * Each function answers a small result object and never throws: no outcome here may crash a page.
  * `state` is 'ok', 'not_found', 'not_configured' (no URL or secret on this deployment), 'refused'

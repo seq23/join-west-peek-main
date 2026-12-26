@@ -156,6 +156,7 @@
       // Which form on the page it was, and the server's reference for what it saved, when it gave one.
       if (form.id) detail.form_id = String(form.id);
       if (body && typeof body.ref === 'string') detail.ref = body.ref;
+      if (body && typeof body.wall_status === 'string') detail.wall_status = body.wall_status;
       document.dispatchEvent(new CustomEvent('westpeek:form-success', { detail: detail }));
     } catch (e) { /* analytics must never break a confirmed submission */ }
   }
@@ -165,7 +166,17 @@
    * makes it clickable. Built from DOM nodes rather than innerHTML so nothing
    * on the page can inject markup through the status line.
    */
-  function setError(form, lead) {
+  /** Tells a page that a send failed and why, for one that has its own button to give back. */
+  function announceError(form, code) {
+    try {
+      if (typeof document === 'undefined' || typeof document.dispatchEvent !== 'function') return;
+      if (typeof CustomEvent !== 'function') return;
+      var input = form.querySelector('input[name="lead_type"], input[name="lead_source"]');
+      document.dispatchEvent(new CustomEvent('westpeek:form-error', { detail: { lead_type: input ? String(input.value || '') : '', code: String(code || '') } }));
+    } catch (e) { /* the status line has already said it */ }
+  }
+
+  function setError(form, lead, code) {
     var el = status(form);
     if (!el) return;
     var address = form.getAttribute('data-fallback-email') || DEFAULT_FALLBACK_EMAIL;
@@ -179,6 +190,7 @@
     link.appendChild(document.createTextNode(address));
     el.appendChild(link);
     el.appendChild(document.createTextNode(' and we will pick it up from there.'));
+    announceError(form, code);
   }
 
   /**
@@ -354,7 +366,7 @@
     if (code === 'invalid_city') return 'Enter a city name without contact details, so nothing was sent yet.';
     if (code === 'contact_in_goal') return 'Try a short goal without links or contact details, so nothing was sent yet.';
     if (code === 'rate_limited') return 'We have had too many messages from this connection today, so nothing was sent.';
-    if (code === 'contact_in_offer') return 'Leave links and contact details out of your name and note, so nothing was sent yet.';
+    if (code === 'helper_not_found') return 'We could not find your goal from this device, so nothing was sent.';
     if (code === 'goal_not_open') return 'That goal is not taking offers any more, so nothing was sent.';
     // Give and Take (joinwestpeek.com, 27 Nov 2026).
     if (code === 'missing_name') return 'Add your name, so nothing was sent yet.';
@@ -458,7 +470,7 @@
                 announceSuccess(form, body);
                 form.reset();
               } else {
-                setError(form, errorLead(body));
+                setError(form, errorLead(body), body && body.error);
               }
             });
         })

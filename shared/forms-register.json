@@ -91,7 +91,7 @@
       "file": "sites/community/nye.html",
       "form": "nye_goal_details",
       "host": "joinwestpeek.com",
-      "description": "Optional 'Tell us more' after a saved 2027 goal: work, LinkedIn, Instagram, website, added to that guest's own goal",
+      "description": "Optional 'Tell us a little more' after a saved 2027 goal: next step, pain point, industry, where they work, LinkedIn, Instagram, website, added to that guest's own goal",
       "destination": "sheet",
       "via": "functions/api/nye-goal.js -> west-peek-network-os /api/intake/goals-2027 (kind details: contacts tab plus the goals_2027_extras tab)",
       "note": "All fields optional and never shown on the wall. Network OS adds them only when the goal's reference and email both match, so the form cannot write to anyone else's record."
@@ -102,10 +102,10 @@
       "file": "sites/community/nye.html",
       "form": "nye_goal_help",
       "host": "joinwestpeek.com",
-      "description": "Optional 'What would help most with yours?' and a workshop or podcast topic, after a saved 2027 goal",
+      "description": "Optional taps after a saved 2027 goal: what would help most with yours, and how they could help someone else",
       "destination": "sheet",
       "via": "functions/api/nye-goal.js -> west-peek-network-os /api/intake/goals-2027 (kind wants: on that guest's own goal, read in Network OS > 2027 Goals)",
-      "note": "Scooter, 25 Dec 2026: 'Save the answers with each person, somewhere I can see them.' Shown on the live page only once Network OS reports it can save them."
+      "note": "Scooter, 25 Dec 2026: what would help most and, if open to helping, how they could help. Shown on the live page only once Network OS reports it can save them."
     },
     {
       "repo": "join-west-peek-main",
@@ -113,10 +113,10 @@
       "file": "sites/community/nye.html",
       "form": "nye_help_offer",
       "host": "joinwestpeek.com",
-      "description": "'I can help with that' on a 2027 goal: how, an optional note, the helper's name and email",
+      "description": "'I can help with that' on a 2027 goal, one tap: the goal, and the helper's own goal reference and email from this browser",
       "destination": "intake_queue",
-      "via": "functions/api/nye-goal.js -> west-peek-network-os /api/intake/goals-2027 (kind offer: waits for a partner's approval)",
-      "reason": "Scooter, 25 Dec 2026: 'I approve each offer first.' No email address ever reaches the goal owner and no introduction is sent automatically.",
+      "via": "functions/api/nye-goal.js -> west-peek-network-os /api/intake/goals-2027 (kind offer: lands flagged on the partner's goals sheet)",
+      "reason": "Scooter, 25 Dec 2026: 'The offer lands flagged on my goals sheet... I make every intro by hand and mark it Matched myself.' No introduction or email is sent automatically.",
       "named_by": "Scooter",
       "date": "2026-12-25"
     },

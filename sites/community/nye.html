@@ -17,97 +17,26 @@
   <link rel="stylesheet" href="/nye.css">
 </head>
 <body class="wpc-body nye">
-<nav class="wpc-nav" aria-label="Main navigation">
-  <div class="wpc-nav__inner">
-    <a class="wpc-nav__logo" href="/" aria-label="West Peek, home"><img src="/assets/img/community-monogram.png" alt="" width="28" height="28"><span class="wpc-nav__mark">west peek<span class="wpc-dot">.</span></span></a>
-    <button class="wpc-nav__toggle" aria-label="Toggle menu" aria-expanded="false"><span></span><span></span><span></span></button>
-    <div class="wpc-nav__links">
-      <a href="/episodes">Podcast</a>
-      <a href="/update">Update</a>
-      <a href="/pitch">Pitch</a>
-      <a href="/workshops">Workshops</a>
-      <a href="/give-and-take">Give &amp; Take</a>    </div>
-  </div>
-</nav>
+<header class="nye-top">
+  <a class="wpc-nav__logo" href="/" aria-label="West Peek, home"><img src="/assets/img/community-monogram.png" alt="" width="28" height="28"><span class="wpc-nav__mark">west peek<span class="wpc-dot">.</span></span></a>
+</header>
 
-<main>
-  <div class="wpc-page-head">
-    <p class="wpc-breadcrumb"><a href="/">West Peek</a> / 2027 goals</p>
-    <h1>What&rsquo;s your goal in <em>2027?</em></h1>
-    <p>Big idea or small first step, put it into words. We&rsquo;re making space for good people to help each other make things happen.</p>
-    <a class="wpc-btn" href="#add">Add your goal</a>
-  </div>
-
-  <!-- Shown as soon as a goal is in, above the wall, where the page scrolls to: every field here is optional and none of it is ever on the wall. -->
-  <section class="wpc-section nye-follow" data-follow aria-labelledby="follow-title" tabindex="-1" hidden>
-    <h2 id="follow-title" data-follow-title>Let&rsquo;s accomplish this together.</h2>
-
-    <div data-follow-step="help" hidden>
-      <form id="nye-help" class="wpc-form" data-westpeek-form data-bot-check="turnstile" action="/api/nye-goal?form=1" method="POST" data-fallback-email="os@joinwestpeek.com" data-success="Saved.">
-        <input type="hidden" name="lead_type" value="nye_goal_help">
-        <input type="hidden" name="kind" value="wants">
-        <input type="hidden" name="ref" value="">
-        <input type="hidden" name="email" value="">
-        <input type="text" name="_gotcha" autocomplete="off" tabindex="-1" aria-hidden="true" style="display:none">
-        <fieldset class="nye-choices">
-          <legend>What would help most with yours?</legend>
-          <p class="nye-hint" data-help-sample hidden>Preview only: these answers are not saved until Network OS is connected.</p>
-          <label class="nye-check"><input type="checkbox" name="help_workshop" value="yes"> <span>A workshop on it</span></label>
-          <label class="nye-check"><input type="checkbox" name="help_mastermind" value="yes"> <span>A mastermind group around it</span></label>
-          <label class="nye-check"><input type="checkbox" name="help_dinner" value="yes"> <span>A dinner with the right people</span></label>
-          <label class="nye-check"><input type="checkbox" name="help_pitch" value="yes"> <span>Pitching it at a competition</span></label>
-        </fieldset>
-        <label for="nye-topic">What would you want a workshop or podcast episode about? <span>(optional)</span></label>
-        <textarea id="nye-topic" name="topic" rows="2" maxlength="300"></textarea>
-        <div class="nye-actions"><button class="wpc-btn" type="submit">Continue</button> <button class="nye-skip" type="button" data-help-skip>Skip</button></div>
-        <div class="small" data-form-status role="status" aria-live="polite"></div>
-      </form>
-    </div>
-
-    <div data-follow-step="details" hidden>
-      <p>Tell us more about yourself and join the West Peek community.</p>
-      <p class="nye-hint">All fields are optional. They are never shown on the wall.</p>
-      <form id="nye-details" class="wpc-form" data-westpeek-form data-bot-check="turnstile" action="/api/nye-goal?form=1" method="POST" data-fallback-email="os@joinwestpeek.com" data-success="Saved.">
-        <input type="hidden" name="lead_type" value="nye_goal_details">
-        <input type="hidden" name="kind" value="details">
-        <input type="hidden" name="ref" value="">
-        <input type="hidden" name="email" value="">
-        <input type="text" name="_gotcha" autocomplete="off" tabindex="-1" aria-hidden="true" style="display:none">
-        <label for="nye-work" data-work-label>Work</label>
-        <input id="nye-work" name="work" type="text" autocomplete="organization" maxlength="120">
-        <label for="nye-linkedin">LinkedIn</label>
-        <input id="nye-linkedin" name="linkedin" type="text" inputmode="url" autocapitalize="none" maxlength="240">
-        <label for="nye-instagram">Instagram username</label>
-        <input id="nye-instagram" name="instagram" type="text" autocapitalize="none" autocomplete="off" maxlength="60">
-        <label for="nye-website">Website</label>
-        <input id="nye-website" name="website" type="text" inputmode="url" autocomplete="url" autocapitalize="none" maxlength="240">
-        <div class="nye-actions"><button class="wpc-btn" type="submit">Finish</button> <button class="nye-skip" type="button" data-follow-skip>Skip for now</button></div>
-        <div class="small" data-form-status role="status" aria-live="polite"></div>
-        <p class="small wpc-form__privacy">We keep your contact info private and only email you when we have something that can help you, like an invite to a West Peek event or small group built around goals like yours. <a href="/privacy">How we handle it</a>.</p>
-      </form>
-    </div>
-
-    <p data-follow-step="done" role="status" hidden></p>
+<main class="nye-main">
+<div data-home>
+  <section class="nye-hero">
+    <h1>What&rsquo;s your goal<br>in <em>2027?</em></h1>
+    <p class="nye-lead">Big idea or small first step. We&rsquo;re making space for good people to help each other make things happen.</p>
+    <a class="nye-btn" href="#add">Add your goal</a>
   </section>
 
-  <section class="wpc-section nye-wallwrap" id="wall" aria-labelledby="wall-title">
+  <section class="nye-wallwrap" id="wall" aria-labelledby="wall-title">
     <div class="nye-wall" data-wall tabindex="-1">
-      <p class="wpc-section__tag" id="wall-title">The goal wall</p>
-      <h2 class="nye-count" data-count role="status" hidden></h2>
-      <p class="nye-wall__joined" data-wall-joined role="status" hidden></p>
-      <p class="nye-wall__offers" data-wall-offers hidden></p>
-      <div class="nye-wall__tools">
-        <label class="nye-filter">I want to help
-          <select data-wall-filter>
-            <option value="">anyone</option>
-            <option value="student">students</option>
-            <option value="creative">creatives</option>
-            <option value="entrepreneur">entrepreneurs</option>
-            <option value="professional">professionals</option>
-            <option value="investor">investors</option>
-          </select>
-        </label>
-        <button class="nye-wall__pause" type="button" data-wall-pause aria-label="Pause goal motion" aria-pressed="false" hidden>Pause</button>
+      <div class="nye-wall__head">
+        <div>
+          <p class="nye-kicker" id="wall-title">The goal wall</p>
+          <h2 class="nye-count" data-count role="status" hidden></h2>
+        </div>
+        <button class="nye-wall__pause" type="button" data-wall-pause aria-label="Pause goal motion" aria-pressed="false" hidden>&#8545;</button>
       </div>
       <div class="nye-wall__stage" data-wall-stage>
         <ul class="nye-wall__list" data-wall-list aria-label="Goals on the wall"></ul>
@@ -116,9 +45,9 @@
     </div>
   </section>
 
-  <div class="wpc-section nye-join">
+  <div class="nye-join">
   <section class="nye-story" aria-labelledby="story-title">
-    <h2 id="story-title">How this works</h2>
+    <h2 class="nye-kicker" id="story-title">How this works</h2>
     <p>In 2027, I want to help more talented people accomplish their goals through the community I&rsquo;ve been building called <strong>West Peek</strong>.</p>
     <p>Share one goal you want help with. It goes up anonymously next to everyone else&rsquo;s, and if you&rsquo;re open to helping someone else with theirs, tell me that too.</p>
     <p>Throughout the year I&rsquo;ll host workshops and dinners, and even make introductions when there&rsquo;s a fit where people can help you.</p>
@@ -126,8 +55,8 @@
   </section>
 
   <section class="nye-add" id="add" aria-labelledby="add-title">
-    <h2 id="add-title">Put a goal into words.</h2>
-    <form class="wpc-form" data-westpeek-form data-bot-check="turnstile" action="/api/nye-goal?form=1" method="POST" data-fallback-email="os@joinwestpeek.com" data-success="Goal added. See it on the wall.">
+    <h2 id="add-title">Put your goal into words.</h2>
+    <form data-westpeek-form data-bot-check="turnstile" action="/api/nye-goal?form=1" method="POST" data-fallback-email="os@joinwestpeek.com" data-success="Goal added. See it on the wall.">
       <input type="hidden" name="lead_type" value="nye_goal_2027">
       <input type="text" name="_gotcha" autocomplete="off" tabindex="-1" aria-hidden="true" style="display:none">
 
@@ -152,70 +81,153 @@
       <label for="nye-goal">What do you want to accomplish in 2027?</label>
       <textarea id="nye-goal" name="goal" rows="3" maxlength="180" placeholder="I want to&hellip;" required></textarea>
 
-      <label class="nye-check"><input type="checkbox" name="intro_opt_in" value="yes"> <span>I&rsquo;m open to introductions to people who might help me work toward my goal.</span></label>
-      <label class="nye-check"><input type="checkbox" name="offer_opt_in" value="yes"> <span>I&rsquo;m open to being introduced to people I could help work toward their goal.</span></label>
+      <label class="nye-check"><input type="checkbox" name="intro_opt_in" value="yes"> <span>Introduce me to people who could help with my goal.</span></label>
+      <label class="nye-check"><input type="checkbox" name="offer_opt_in" value="yes"> <span>I&rsquo;m open to helping someone with theirs.</span></label>
 
-      <p class="nye-hint">The wall is public and anonymous: it shows your goal, how you describe yourself and your city. We never put your name or email there. Some goals wait for a look before others see them.</p>
+      <p class="nye-hint">The wall is public and anonymous: it shows your goal, how you describe yourself and your city.</p>
 
-      <button class="wpc-btn" type="submit">Add your goal to the wall</button>
+      <button class="nye-btn" type="submit">Add your goal to the wall</button>
       <div class="small" data-form-status role="status" aria-live="polite"></div>
       <p class="small wpc-form__privacy">We keep your contact info private and only email you when we have something that can help you, like an invite to a West Peek event or small group built around goals like yours. <a href="/privacy">How we handle it</a>.</p>
     </form>
     <div class="nye-added" data-added hidden>
-      <p>Goal added.</p>
-      <button class="wpc-btn" type="button" data-see-wall>See it on the wall</button>
+      <h2 data-added-title>Your goal is on the wall.</h2>
+      <p data-added-line>Thanks for putting it out there.</p>
+      <button class="nye-btn" type="button" data-browse-open hidden>See who you can help &rarr;</button>
+      <button class="nye-skip" type="button" data-forget hidden>Not you? Add your own goal</button>
     </div>
   </section>
   </div>
 
-  <div class="wpc-section">
-    <p class="nye-more"><a href="/about">Learn more about West Peek</a></p>
-    <p class="nye-more nye-more__line">West Peek is a community for the world&rsquo;s top creatives, entrepreneurs and professionals to learn, partner and connect.</p>
-  </div>
+  <p class="nye-more"><a href="/about">Learn more about West Peek</a></p>
+  <p class="nye-more nye-more__line">West Peek is a community for the world&rsquo;s top creatives, entrepreneurs and professionals to learn, partner and connect.</p>
+</div>
+
+  <!-- "Who can you help": only reachable after a goal of your own. Goals not open to introductions are not listed. -->
+  <section class="nye-browse" data-browse aria-labelledby="browse-title" hidden>
+    <button class="nye-link" type="button" data-browse-close>&larr; Back to the wall</button>
+    <h2 id="browse-title" data-browse-title tabindex="-1">Who can you help?</h2>
+    <p class="nye-filter">
+      <label for="nye-filter">I want to help</label>
+      <select id="nye-filter" data-filter>
+        <option value="">anyone</option>
+        <option value="student">students</option>
+        <option value="creative">creatives</option>
+        <option value="entrepreneur">entrepreneurs</option>
+        <option value="professional">professionals</option>
+        <option value="investor">investors</option>
+      </select>
+    </p>
+    <!-- One tap: the helper's own goal (kept on this device) says who they are, so nothing is typed. -->
+    <form class="nye-offerform" data-offer-form data-westpeek-form data-bot-check="turnstile" action="/api/nye-goal?form=1" method="POST" data-fallback-email="os@joinwestpeek.com" data-success="Offer sent.">
+      <input type="hidden" name="lead_type" value="nye_help_offer">
+      <input type="hidden" name="kind" value="offer">
+      <input type="hidden" name="goal_id" value="">
+      <input type="hidden" name="ref" value="">
+      <input type="hidden" name="email" value="">
+      <input type="text" name="_gotcha" autocomplete="off" tabindex="-1" aria-hidden="true" style="display:none">
+      <div class="small" data-form-status role="status" aria-live="polite"></div>
+    </form>
+    <p class="nye-browse__note" data-browse-note role="status" hidden></p>
+    <ul class="nye-grid" data-grid aria-label="Goals you can help with"></ul>
+  </section>
 </main>
 
-<!-- "I can help with that". A dialog, so the wall stands still behind it while someone answers a goal. -->
-<dialog class="nye-offer" data-offer aria-labelledby="offer-title">
-  <button class="nye-offer__close" type="button" data-offer-close aria-label="Close">&times;</button>
-  <div data-offer-ask>
-    <h2 id="offer-title">How do you want to help?</h2>
-    <p class="nye-offer__goal" data-offer-goal></p>
-      <form id="nye-offer" class="wpc-form" data-westpeek-form data-bot-check="turnstile" action="/api/nye-goal?form=1" method="POST" data-fallback-email="os@joinwestpeek.com" data-success="Your offer is in.">
-        <input type="hidden" name="lead_type" value="nye_help_offer">
-        <input type="hidden" name="kind" value="offer">
-        <input type="hidden" name="goal_id" value="">
-        <input type="text" name="_gotcha" autocomplete="off" tabindex="-1" aria-hidden="true" style="display:none">
-        <fieldset class="nye-choices">
-          <legend>Pick one or more</legend>
-          <label class="nye-check"><input type="checkbox" name="how_intro" value="yes"> <span>Make an introduction</span></label>
-          <label class="nye-check"><input type="checkbox" name="how_feedback" value="yes"> <span>Give honest feedback</span></label>
-          <label class="nye-check"><input type="checkbox" name="how_call" value="yes"> <span>Share my experience on a call</span></label>
-          <label class="nye-check"><input type="checkbox" name="how_advice" value="yes"> <span>Offer advice</span></label>
-        </fieldset>
-        <label for="nye-offer-note">Anything to add? <span>(optional)</span></label>
-        <textarea id="nye-offer-note" name="note" rows="2" maxlength="500"></textarea>
-        <label for="nye-offer-name">Your name</label>
-        <input id="nye-offer-name" name="name" type="text" autocomplete="name" maxlength="80" required>
-        <label for="nye-offer-email">Your email</label>
-        <input id="nye-offer-email" name="email" type="email" autocomplete="email" maxlength="140" required>
-        <p class="nye-hint">Scooter reads every offer first. The person with this goal then sees your first name, how you&rsquo;d help and your note, never your email.</p>
-        <div class="nye-actions"><button class="wpc-btn" type="submit">Send my offer</button> <button class="nye-skip" type="button" data-offer-close>Cancel</button></div>
-        <div class="small" data-form-status role="status" aria-live="polite"></div>
-        <p class="small wpc-form__privacy">We keep your contact info private and only email you when we have something that can help you, like an invite to a West Peek event or small group built around goals like yours. <a href="/privacy">How we handle it</a>.</p>
-      </form>
+<dialog class="nye-pop" data-pop aria-label="About your goal">
+  <button class="nye-x" type="button" data-pop-close aria-label="Close">&times;</button>
+
+  <div data-step="card">
+    <h2 data-card-title tabindex="-1">You&rsquo;re on the wall.</h2>
+    <p data-card-held hidden>It will show on the wall after a quick look.</p>
+    <div class="nye-mine" data-mine></div>
+    <button class="nye-btn nye-full" type="button" data-tell-more>Tell us more about your goal</button>
+    <button class="nye-link nye-under" type="button" data-browse-open hidden>Or see who you can help &rarr;</button>
   </div>
-  <div data-offer-done hidden tabindex="-1">
-    <p data-offer-thanks role="status"></p>
-    <button class="wpc-btn" type="button" data-offer-close>Back to the wall</button>
+
+  <div data-step="help" hidden>
+    <p class="nye-dots" role="img" aria-label="Step 1 of 2"><i class="on"></i><i></i></p>
+    <h2 data-help-title tabindex="-1">Let&rsquo;s accomplish this together.</h2>
+    <p class="nye-hint">All optional.</p>
+    <form id="nye-wants" data-westpeek-form data-bot-check="turnstile" action="/api/nye-goal?form=1" method="POST" data-fallback-email="os@joinwestpeek.com" data-success="Saved.">
+        <input type="hidden" name="lead_type" value="nye_goal_help">
+        <input type="hidden" name="kind" value="wants">
+        <input type="hidden" name="ref" value="">
+        <input type="hidden" name="email" value="">
+        <input type="text" name="_gotcha" autocomplete="off" tabindex="-1" aria-hidden="true" style="display:none">
+      <fieldset class="nye-chips">
+        <legend>What would help most with yours?</legend>
+          <label class="nye-chip"><input type="checkbox" name="help_workshop" value="yes"><span>A workshop on it</span></label>
+          <label class="nye-chip"><input type="checkbox" name="help_mastermind" value="yes"><span>A mastermind group around it</span></label>
+          <label class="nye-chip"><input type="checkbox" name="help_dinner" value="yes"><span>A dinner with the right people</span></label>
+          <label class="nye-chip"><input type="checkbox" name="help_pitch" value="yes"><span>Pitching it at a competition</span></label>
+      </fieldset>
+      <fieldset class="nye-chips" data-offer-ways hidden disabled>
+        <legend>How could you help someone else?</legend>
+          <label class="nye-chip"><input type="checkbox" name="how_intro" value="yes"><span>Make an introduction</span></label>
+          <label class="nye-chip"><input type="checkbox" name="how_feedback" value="yes"><span>Give honest feedback</span></label>
+          <label class="nye-chip"><input type="checkbox" name="how_call" value="yes"><span>Share my experience on a call</span></label>
+          <label class="nye-chip"><input type="checkbox" name="how_advice" value="yes"><span>Offer advice</span></label>
+      </fieldset>
+      <div class="small" data-form-status role="status" aria-live="polite"></div>
+      <div class="nye-actions">
+        <button class="nye-btn" type="submit">Continue</button>
+        <button class="nye-link" type="button" data-skip-help>Skip</button>
+      </div>
+    </form>
+  </div>
+
+  <div data-step="details" hidden>
+    <p class="nye-dots" role="img" aria-label="Step 2 of 2" data-dots><i class="on"></i><i class="on"></i></p>
+    <h2 data-details-title tabindex="-1">Tell us a little more.</h2>
+    <p class="nye-hint">All optional.</p>
+    <form id="nye-details" data-westpeek-form data-bot-check="turnstile" action="/api/nye-goal?form=1" method="POST" data-fallback-email="os@joinwestpeek.com" data-success="Saved.">
+        <input type="hidden" name="lead_type" value="nye_goal_details">
+        <input type="hidden" name="kind" value="details">
+        <input type="hidden" name="ref" value="">
+        <input type="hidden" name="email" value="">
+        <input type="text" name="_gotcha" autocomplete="off" tabindex="-1" aria-hidden="true" style="display:none">
+      <div class="nye-fields">
+        <div class="nye-fields nye-wide" data-new-fields>
+          <label class="nye-field nye-wide">What&rsquo;s one thing that would move your goal forward?<input name="next_step" type="text" maxlength="200"></label>
+          <label class="nye-field nye-wide">What&rsquo;s been the biggest pain point?<input name="pain_point" type="text" maxlength="200"></label>
+          <label class="nye-field">What industry are you in?<input name="industry" type="text" maxlength="200"></label>
+        </div>
+          <label class="nye-field">Where do you work?<input name="work" type="text" maxlength="120" autocomplete="organization"></label>
+          <label class="nye-field">LinkedIn<input name="linkedin" type="text" maxlength="240" inputmode="url" autocapitalize="none"></label>
+          <label class="nye-field">Instagram<input name="instagram" type="text" maxlength="60" autocapitalize="none" autocomplete="off"></label>
+          <label class="nye-field">Website<input name="website" type="text" maxlength="240" inputmode="url" autocomplete="url" autocapitalize="none"></label>
+      </div>
+      <div class="small" data-form-status role="status" aria-live="polite"></div>
+      <div class="nye-actions">
+        <button class="nye-btn" type="submit">Finish</button>
+        <button class="nye-link" type="button" data-skip-details>Skip</button>
+      </div>
+      <p class="small wpc-form__privacy">We keep your contact info private and only email you when we have something that can help you, like an invite to a West Peek event or small group built around goals like yours. <a href="/privacy">How we handle it</a>.</p>
+    </form>
+  </div>
+
+  <div data-step="done" hidden>
+    <h2 data-done-title tabindex="-1">Got it. Thank you.</h2>
+    <div class="nye-mine" data-mine></div>
+    <p data-done-line>Thanks for putting it out there.</p>
+    <button class="nye-btn nye-full" type="button" data-browse-open hidden>See who you can help &rarr;</button>
+    <button class="nye-link nye-under" type="button" data-done-back data-pop-close>Back to the wall</button>
+  </div>
+
+  <div data-step="offer" hidden>
+    <p class="nye-tick" aria-hidden="true">&#10003;</p>
+    <h2 data-offer-title tabindex="-1">Offer sent.</h2>
+    <p class="nye-goalquote"><span data-offer-goal></span><small data-offer-label></small></p>
+    <p>That&rsquo;s it. We already have your name and email.</p>
+    <p>If it&rsquo;s a fit, Scooter will connect you by email himself. Nothing is sent automatically.</p>
+    <button class="nye-btn nye-full" type="button" data-pop-close>Help someone else</button>
   </div>
 </dialog>
 
 <footer class="wpc-footer">
-  <div class="wpc-footer__links"><a href="/join">Join</a> &middot; <a href="https://www.youtube.com/@scootertaylor" target="_blank" rel="noopener">YouTube</a> &middot; <a href="https://www.instagram.com/westpeek" target="_blank" rel="noopener">Instagram</a> &middot; <a href="https://x.com/WestPeek" target="_blank" rel="noopener">X</a> &middot; <a href="/privacy">Privacy</a></div>
   <div>Good people should meet good people.</div>
   <div style="margin-top:.5rem">&copy; West Peek</div>
 </footer>
-<script src="/assets/community.js"></script>
 <script src="/nye.js"></script>
 <script src="/assets/js/forms.js"></script>
 </body>

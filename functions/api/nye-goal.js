@@ -7,16 +7,15 @@
  *         check. ?form=1 (what each form asks) answers the key only, without reading the wall.
  * POST -> saves one goal in Network OS (the guest becomes a community member; the goal is linked to
  *         their record). It is not /api/lead on purpose: that route emails the partners. With
- *         kind=details it adds the optional "Tell us more" answers to the sender's own goal;
- *         kind=wants adds "What would help most with yours?"; kind=offer is "I can help with that"
- *         (it waits for a partner's approval); kind=reply is the goal owner's one-time link
- *         (/nye/reply: yes / not now). Nothing here sends an introduction or any email.
+ *         kind=details it adds the optional "Tell us a little more" answers to the sender's own goal;
+ *         kind=wants adds what would help most and how they could help; kind=offer is the one-tap
+ *         "I can help with that": the sender is named by their own goal's reference and email, and it
+ *         lands flagged on the partner's goals sheet. Nothing here sends an introduction or any email.
  *
  * Same guards as the site's other forms (functions/api/lead.js): same origin, Turnstile, honeypot,
  * the daily caps, the model's spam read. The public wall never carries an email. A goal is public
  * only when the read says 'real' AND the bot check passed; anything else is kept 'held' for a
- * partner to show. A clear spam read of a goal is not saved and is answered like a held one; a
- * spam read of an offer is saved marked `suspect`, because a partner reads every offer anyway.
+ * partner to show. A clear spam read of a goal is not saved and is answered like a held one.
  */
 
 import {
@@ -29,14 +28,11 @@ export const FORM_NAME = 'nye_goal_2027';
 // The same limits the Network OS door holds (functions/api/intake/goals-2027.ts there).
 export const LIMITS = { name: 80, email: 140, city: 40, describe: 40, goal: 180 };
 // The optional "Tell us more" answers, asked after the goal is saved. Never shown on the wall.
-export const DETAIL_LIMITS = { work: 120, linkedin: 240, instagram: 60, website: 240 };
-// What the owner can tick after a goal is in, and how a helper can offer. Form field -> stored value.
+export const DETAIL_LIMITS = { next_step: 200, pain_point: 200, industry: 200, work: 120, linkedin: 240, instagram: 60, website: 240 };
+// What the owner can tick after a goal is in, and how they could help someone else. Form field -> stored value.
 export const HELP_CHOICES = { help_workshop: 'workshop', help_mastermind: 'mastermind', help_dinner: 'dinner', help_pitch: 'pitch' };
 export const OFFER_CHOICES = { how_intro: 'intro', how_feedback: 'feedback', how_call: 'call', how_advice: 'advice' };
-export const TOPIC_MAX = 300;
-export const NOTE_MAX = 500;
 const GOAL_REF = /^sub_[\w-]{8,80}$/;
-const TOKEN = /^[A-Za-z0-9_-]{16,200}$/;
 // Shown on a preview only, while Network OS cannot mark a real goal open to introductions.
 const SAMPLE_CARD = { goal_id: 'sample', goal: 'Sample: open a neighborhood bakery', label: 'An entrepreneur in Atlanta', role: 'entrepreneur', open_to_intros: true, matched: false, sample: true };
 // The describe choices and how each reads on the wall, as Network OS words it (functions/_shared/goals.ts there).
@@ -85,15 +81,10 @@ export async function onRequestGet({ request, env }) {
     goal_id: String(g.goal_id), goal: String(g.goal), label: String(g.label), role: roleOf(String(g.label)),
     open_to_intros: g.open_to_intros === true, matched: g.matched === true
   }));
-  // Network OS counts approved offers only once it can save answers and offers, so the number is the switch.
-  const features = Number.isInteger(data.approved_offers) ? ['help', 'offers'] : [];
+  // Network OS says `helping` only once it can save the answers and one-tap offers.
+  const features = data.helping === true ? ['help', 'offers'] : [];
   if (preview && !features.includes('offers')) goals.unshift(SAMPLE_CARD);
-  // A number the door did not send is left out, so the page shows none rather than a false 0.
-  const numbers = {};
-  for (const key of ['approved_offers', 'matches']) {
-    if (Number.isInteger(data[key]) && data[key] >= 0) numbers[key] = data[key];
-  }
-  return json({ ok: true, count: data.count, goals, features, ...numbers, preview, ...bot }, 200);
+  return json({ ok: true, count: data.count, goals, features, preview, ...bot }, 200);
 }
 
 /** The body as strings, or null when it cannot be read or is far too big for this form. */
@@ -150,47 +141,35 @@ export function readDetails(fields) {
 
 const ticked = (fields, choices) => Object.keys(choices).filter((k) => String(fields[k] ?? '') === 'yes').map((k) => choices[k]);
 
-/** "What would help most with yours?" for the sender's own goal, or { error }. */
-export function readWants(fields) {
-  const { entry, error, field } = readLines(fields, { topic: TOPIC_MAX });
-  if (error) return { error, field };
-  const wants = ticked(fields, HELP_CHOICES);
-  if (!wants.length && !entry.topic) return { error: 'missing_field', field: 'wants' };
+/** The sender's own goal: its reference and the email it was added with, or { error }. */
+function readOwn(fields) {
   const email = String(fields.email ?? '').trim();
-  if (!looksLikeEmail(email)) return { error: 'invalid_email', field: 'email' };
+  if (!looksLikeEmail(email) || email.length > LIMITS.email) return { error: 'invalid_email', field: 'email' };
   const ref = String(fields.ref ?? '').trim();
   if (!GOAL_REF.test(ref)) return { error: 'missing_field', field: 'ref' };
-  return { entry: { kind: 'wants', submission_id: ref, email, wants, topic: entry.topic } };
+  return { own: { ref, email } };
+}
+
+/** "What would help most with yours?" and "How could you help someone else?", or { error }. */
+export function readWants(fields) {
+  const wants = ticked(fields, HELP_CHOICES);
+  const ways = ticked(fields, OFFER_CHOICES);
+  if (!wants.length && !ways.length) return { error: 'missing_field', field: 'wants' };
+  const { own, error, field } = readOwn(fields);
+  if (error) return { error, field };
+  return { entry: { kind: 'wants', submission_id: own.ref, email: own.email, wants, ways } };
 }
 
 /**
- * "I can help with that", or { error }. The goal owner is shown the helper's first name and note, with
- * no email address in them, so neither field may carry contact details.
+ * "I can help with that", one tap: the goal, and the helper's own goal to say who they are. Network OS
+ * takes the name, email and ways from that record, so nothing a caller types is carried.
  */
 export function readOffer(fields) {
-  const { entry, error, field } = readLines(fields, { name: LIMITS.name, email: LIMITS.email, note: NOTE_MAX });
-  if (error) return { error, field };
   const goal_id = String(fields.goal_id ?? '').trim();
   if (!/^[\w-]{4,80}$/.test(goal_id) || goal_id === SAMPLE_CARD.goal_id) return { error: 'missing_field', field: 'goal_id' };
-  const ways = ticked(fields, OFFER_CHOICES);
-  if (!ways.length) return { error: 'missing_field', field: 'ways' };
-  for (const key of ['name', 'email']) if (!entry[key]) return { error: 'missing_field', field: key };
-  if (!looksLikeEmail(entry.email)) return { error: 'invalid_email', field: 'email' };
-  for (const key of ['name', 'note']) if (CONTACT_IN_GOAL.test(entry[key])) return { error: 'contact_in_offer', field: key };
-  return { entry: { kind: 'offer', goal_id, ways, ...entry } };
-}
-
-/** The goal owner's one-time link: yes, or not now. The token is the only key. */
-async function ownerReply(env, fields) {
-  const token = String(fields.token ?? '').trim();
-  if (!TOKEN.test(token)) return json({ ok: false, error: 'offer_not_found' }, 404);
-  const answer = String(fields.answer ?? '');
-  if (answer !== 'yes' && answer !== 'not_now') return json({ ok: false, error: 'invalid', field: 'answer' }, 422);
-  const got = await postGoal(env, { kind: 'reply', submission_id: submissionId(), token, answer });
-  if (got.state === 'not_found' || got.status === 404) return json({ ok: false, error: 'offer_not_found' }, 404);
-  if (got.error === 'already_answered') return json({ ok: false, error: 'already_answered' }, 409);
-  if (got.state !== 'ok') return json({ ok: false, error: 'try_again' }, 503);
-  return json({ ok: true, answer }, 200);
+  const { own, error, field } = readOwn(fields);
+  if (error) return { error, field };
+  return { entry: { kind: 'offer', goal_id, ...own } };
 }
 
 function notSaved(saved, host) {
@@ -209,12 +188,6 @@ export async function onRequestPost({ request, env }) {
     // What lead.js answers a replayed post: nothing saved, and 202 so it is not counted as a lead.
     return json({ ok: true }, 202);
   }
-  // No bot check here: only the person holding the one-time token can read or answer an offer.
-  if (fields.kind === 'reply') {
-    // Capped like any unchecked send, so guessed tokens cannot run the door without end.
-    if (await countSubmission(env, request, 'unchecked') === 'over') return json({ ok: false, error: 'rate_limited' }, 429);
-    return ownerReply(env, fields);
-  }
   if (turnstileState(env, host) !== 'ok') return json({ ok: false, error: 'bot_check_not_configured' }, 503);
   const botCheck = await verifyTurnstile(String(fields[TURNSTILE_FIELD] ?? '').trim(), env, request);
   if (botCheck === 'failed') return json({ ok: false, error: 'bot_check_failed' }, 400);
@@ -225,32 +198,29 @@ export async function onRequestPost({ request, env }) {
   }
 
   const kind = String(fields.kind ?? '');
-  const details = kind === 'details' || kind === 'wants';
+  // Each of these only acts on a goal the sender can name by reference AND email.
+  const onOwnGoal = kind === 'details' || kind === 'wants' || kind === 'offer';
   const reader = { details: readDetails, wants: readWants, offer: readOffer }[kind] || readEntry;
   const { entry, error, field } = reader(fields);
   if (error) return json({ ok: false, error, field }, 422);
 
-  // A checked "Tell us more" or "what would help" is not counted: it can only add to the sender's own goal (Network OS
-  // wants its reference AND email), and counting it would halve the goals one party's wifi can send.
-  const quota = details && lane === 'checked' ? 'ok' : await countSubmission(env, request, lane);
+  // Checked, these are not counted: they act only on the sender's own goal (Network OS wants its reference
+  // AND email), and counting them would use up the goals one party's wifi can send.
+  const quota = onOwnGoal && lane === 'checked' ? 'ok' : await countSubmission(env, request, lane);
   if (quota === 'over') return json({ ok: false, error: 'rate_limited' }, 429);
   if (quota === 'unreadable' && lane === 'unchecked') {
     return json({ ok: false, error: 'try_again', message: 'We could not add that just now. Please try again in a few minutes.' }, 503);
   }
 
-  if (details) {
-    const added = await postGoal(env, entry);
-    if (added.state !== 'ok' || added.data?.ok !== true) return notSaved(added, host);
-    return json({ ok: true }, 200);
-  }
-
-  if (kind === 'offer') {
-    const spam = await screenRead(env, { host, form: 'nye_help_offer', lane, fields: entry });
-    // A partner reads every offer before it goes anywhere, so a spam read only marks it: a wrong call
-    // would otherwise lose a real offer the helper was told is in.
-    const sent = await postGoal(env, { submission_id: submissionId(), host, ...entry, suspect: spam?.action === 'hold', test: isTestInquiry(fields, request.url, env) });
-    if (sent.error === 'not_open' || sent.error === 'goal_not_found') return json({ ok: false, error: 'goal_not_open' }, 409);
-    if (sent.state !== 'ok') return notSaved(sent, host);
+  if (onOwnGoal) {
+    const sent = await postGoal(env, kind === 'offer'
+      ? { submission_id: submissionId(), host, ...entry, test: isTestInquiry(fields, request.url, env) }
+      : entry);
+    if (kind === 'offer') {
+      if (sent.error === 'helper_not_found') return json({ ok: false, error: 'helper_not_found' }, 404);
+      if (sent.error === 'not_open' || sent.error === 'goal_not_found') return json({ ok: false, error: 'goal_not_open' }, 409);
+    }
+    if (sent.state !== 'ok' || sent.data?.ok !== true) return notSaved(sent, host);
     return json({ ok: true }, 200);
   }
 

@@ -1,47 +1,49 @@
-/* joinwestpeek.com/nye: the 2027 goal wall. Reads GET /api/nye-goal, moves the cards up, and after a
- * confirmed submit (assets/js/forms.js says so) puts the guest's own card on the wall.
+/* joinwestpeek.com/nye: the 2027 goal wall. Reads GET /api/nye-goal, floats the cards up, and after a
+ * confirmed submit (assets/js/forms.js says so) puts the guest's own card on the wall, opens the two
+ * optional steps and, for a guest open to helping, "Who can you help" with a one-tap offer.
+ * The guest's own goal reference, email and first name are kept in this browser only (localStorage),
+ * so coming back to help needs no second form.
  * Text goes in with textContent only: every word on a card was typed by a stranger. */
 (function () {
   var ENDPOINT = '/api/nye-goal';
   var SPEED = 30; // px a second
-  var GAP = 16;
+  var GAP = 24;
   var DESCRIPTORS = { creative: 'A creative', entrepreneur: 'An entrepreneur', professional: 'A professional', student: 'A student', investor: 'An investor' };
-  var PLURALS = { creative: 'creatives', entrepreneur: 'entrepreneurs', professional: 'professionals', student: 'students', investor: 'investors' };
 
   var wall = document.querySelector('[data-wall]');
   if (!wall) return;
-  var $ = function (selector) { return document.querySelector(selector); };
-  var stage = $('[data-wall-stage]');
-  var joined = $('[data-wall-joined]');
-  var offersLine = $('[data-wall-offers]');
-  var list = $('[data-wall-list]');
-  var note = $('[data-wall-note]');
-  var pause = $('[data-wall-pause]');
-  var filter = $('[data-wall-filter]');
-  var countLine = $('[data-count]');
+  var stage = wall.querySelector('[data-wall-stage]');
+  var list = wall.querySelector('[data-wall-list]');
+  var note = wall.querySelector('[data-wall-note]');
+  var pause = wall.querySelector('[data-wall-pause]');
+  var countLine = document.querySelector('[data-count]');
   // Several forms post to the same door, so the goal form is found by its name.
-  var lead = $('input[name="lead_type"][value="nye_goal_2027"]');
+  var lead = document.querySelector('input[name="lead_type"][value="nye_goal_2027"]');
   var form = lead && lead.form;
-  var help = document.getElementById('nye-help');
+  var wants = document.getElementById('nye-wants');
   var details = document.getElementById('nye-details');
-  var follow = $('[data-follow]');
-  var added = $('[data-added]');
-  var dialog = $('[data-offer]');
-  var offer = document.getElementById('nye-offer');
+  var added = document.querySelector('[data-added]');
+  var pop = document.querySelector('[data-pop]');
+  var home = document.querySelector('[data-home]');
+  var browse = document.querySelector('[data-browse]');
+  var grid = document.querySelector('[data-grid]');
+  var filter = document.querySelector('[data-filter]');
+  var browseNote = document.querySelector('[data-browse-note]');
+  var offerForm = document.querySelector('[data-offer-form]');
+  var STORE = 'wp-nye-me';
   var still = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)');
 
   var goals = []; // what the wall read returned
   var mine = []; // added from this page, newest first
-  var offered = {}; // goals this visitor has sent an offer on
   var count = null; // null = not read, so no number is shown
   var unread = false;
-  var features = []; // what Network OS can save today
-  var preview = false; // a branch preview shows every step, and says what it did not save
   var moving = [];
-  var paused = false; // the Pause button
-  var pointing = false; // a mouse is over the wall
-  var keyboard = false; // a keyboard user is on a card: lay every card out
+  var paused = false;
   var laidOutWidth = 0;
+  var loaded = false;
+  var helping = false; // Network OS can save answers and offers
+  var me = remembered(); // { ref, email, first, goal, label, open, offered: [goal_id] }
+  var sending = null; // the card an offer is being sent for
 
   function el(tag, className, text) {
     var node = document.createElement(tag);
@@ -49,36 +51,36 @@
     if (text !== undefined) node.textContent = text;
     return node;
   }
-  function oneLine(value) { return String(value || '').replace(/\s+/g, ' ').trim(); }
-  function firstName(value) { return oneLine(value).split(' ')[0]; }
+
+  // A browser that blocks storage still works: the guest is only remembered until the page closes.
+  function remembered() {
+    try {
+      var kept = JSON.parse(window.localStorage.getItem(STORE));
+      return kept && kept.ref && kept.email ? kept : null;
+    } catch (e) { return null; }
+  }
+  function remember() {
+    try {
+      if (me) window.localStorage.setItem(STORE, JSON.stringify(me));
+      else window.localStorage.removeItem(STORE);
+    } catch (e) { /* storage blocked */ }
+  }
+
   function quoted(text) { return '\u201c' + text + '\u201d'; }
-  function on(name) { return features.indexOf(name) !== -1; }
 
   function card(entry, isMine) {
     var item = el('li', isMine ? 'nye-card nye-card--mine' : 'nye-card');
     var body = el('div', 'nye-card__body');
     if (isMine) body.appendChild(el('p', 'nye-card__mine', 'Your goal'));
-    if (entry.matched) body.appendChild(el('p', 'nye-card__tag', 'Matched'));
-    if (entry.sample) body.appendChild(el('p', 'nye-card__tag', 'Preview sample'));
     body.appendChild(el('p', 'nye-card__goal', quoted(entry.goal)));
     body.appendChild(el('p', 'nye-card__label', entry.label));
-    // Only a goal whose person said they are open to introductions, and only once offers can be saved.
-    if (!isMine && offered[entry.goal_id]) {
-      body.appendChild(el('p', 'nye-card__sent', 'Your offer was sent'));
-    } else if (!isMine && entry.open_to_intros && (on('offers') || preview) && dialog && dialog.showModal) {
-      var button = el('button', 'wpc-btn wpc-btn--ghost nye-card__help', 'I can help with that');
-      button.type = 'button';
-      button.addEventListener('click', function () { openOffer(entry); });
-      body.appendChild(button);
-    }
+    if (entry.matched) body.appendChild(el('p', 'nye-card__matched', 'Matched'));
     item.appendChild(body);
     return item;
   }
 
   function same(a, b) { return a.goal === b.goal && a.label === b.label; }
   function others() { return goals.filter(function (g) { return !mine.some(function (m) { return same(g, m); }); }); }
-  function role() { return filter.value; }
-  function ofRole(entry) { return !role() || entry.role === role(); }
 
   function showCount() {
     if (count === null) { countLine.hidden = true; return; }
@@ -88,107 +90,87 @@
     countLine.textContent = total === 1 ? '1 goal submitted' : total + ' goals submitted';
   }
 
-  // Shown once there is an approved offer, so the wall never reads "0 offers".
-  function showOffers(body) {
-    var approved = body.approved_offers;
-    if (!approved) return;
-    offersLine.textContent = (approved === 1 ? '1 offer approved' : approved + ' offers approved') + ' \u00b7 ' + (body.matches || 0) + ' matched';
-    offersLine.hidden = false;
-  }
-
   function showNote(total) {
     var text = '';
-    if (!total) {
-      if (unread) text = 'The wall is taking a moment. You can still add your goal.';
-      else if (role() && count !== null) text = 'No ' + PLURALS[role()] + ' on the wall yet.';
-      else if (count !== null) text = 'Be the first to put a goal on the wall.';
-    }
+    if (!total) text = unread ? 'The wall is taking a moment. You can still add your goal.' : (count === null ? '' : 'Be the first to put a goal on the wall.');
     note.textContent = text;
     note.hidden = !text;
   }
 
-  // The wall stands still while someone is filtering it or answering a goal.
-  function held() { return paused || pointing || document.activeElement === filter || !!(dialog && dialog.open); }
-  function sync() { var stop = held(); moving.forEach(function (a) { if (stop) a.pause(); else a.play(); }); }
-
-  // Cards sit just under the wall and travel up one shared distance, in even columns, so two in a
-  // column never touch.
+  // Cards sit just under the wall and travel up one shared distance, spaced inside their lane so two
+  // in a lane never touch. The newest card of this guest's starts in full view near the bottom.
   function layout(fresh) {
     var cards = Array.prototype.slice.call(list.children);
     moving.forEach(function (a) { a.cancel(); });
     moving = [];
-    var reduced = (still && still.matches) || typeof list.animate !== 'function';
-    var calm = reduced || !!role() || keyboard || !cards.length;
-    wall.classList.toggle('nye-wall--still', calm);
-    pause.hidden = calm;
-    cards.forEach(function (c) { c.removeAttribute('style'); });
-    laidOutWidth = stage.clientWidth;
-    if (calm) return;
+    if (home.hidden) return;
+    var calm = (still && still.matches) || typeof list.animate !== 'function';
+    wall.classList.toggle('nye-wall--still', !!calm);
+    pause.hidden = !!calm || cards.length === 0;
+    if (calm || !cards.length) {
+      cards.forEach(function (c) { c.removeAttribute('style'); });
+      return;
+    }
     var width = stage.clientWidth;
     var height = stage.clientHeight;
-    var lanes = width < 560 ? 1 : (width < 860 ? 2 : 3);
-    var cardWidth = Math.floor((width - (lanes - 1) * GAP) / lanes);
+    laidOutWidth = width;
+    var lanes = 2;
+    var gutter = width < 520 ? 12 : 16;
+    var cardWidth = Math.floor((width - (lanes + 1) * gutter) / lanes);
     var ends = [];
-    for (var i = 0; i < lanes; i += 1) ends.push(0);
+    for (var i = 0; i < lanes; i += 1) ends.push(i * 90);
     var placed = cards.map(function (c, index) {
       var lane = index % lanes;
+      var left = gutter + lane * (cardWidth + gutter);
+      var featured = mine.length > 0 && index === 0;
+      if (featured) left = Math.round((width - cardWidth) / 2);
       c.style.width = cardWidth + 'px';
-      c.style.left = lane * (cardWidth + GAP) + 'px';
+      c.style.left = left + 'px';
       var spot = { card: c, offset: ends[lane], height: c.offsetHeight };
       ends[lane] += spot.height + GAP;
+      if (featured) for (var l = 0; l < lanes; l += 1) ends[l] = ends[lane];
       return spot;
     });
     var tallest = Math.max.apply(null, placed.map(function (p) { return p.height; }));
     var travel = Math.max.apply(null, ends.concat(height + tallest + GAP));
-    var head = height - 32; // the first row starts just under the top edge
+    var head = mine.length ? Math.round((height + placed[0].height) / 2) : Math.round(height * 0.8);
     placed.forEach(function (p) {
       var done = (((head - p.offset) % travel) + travel) % travel;
-      moving.push(p.card.animate(
+      var run = p.card.animate(
         [{ transform: 'translateY(0)' }, { transform: 'translateY(' + -travel + 'px)' }],
         { duration: (travel / SPEED) * 1000, delay: -(done / SPEED) * 1000, iterations: Infinity }
-      ));
+      );
+      if (held()) run.pause();
+      moving.push(run);
     });
-    sync();
-    // The delay lets the page finish scrolling before the card appears.
+    // The delay lets the page finish scrolling back to the wall before the card floats in.
     if (fresh && mine.length) {
-      cards[0].firstChild.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 900, delay: 500, fill: 'backwards' });
+      cards[0].firstChild.animate(
+        [{ opacity: 0, transform: 'translateY(120px)' }, { opacity: 1, transform: 'translateY(0)' }],
+        { duration: 900, delay: 500, easing: 'ease-out', fill: 'backwards' }
+      );
     }
   }
 
   function render(fresh) {
     while (list.firstChild) list.removeChild(list.firstChild);
-    mine.filter(ofRole).forEach(function (m) { list.appendChild(card(m, true)); });
-    others().filter(ofRole).forEach(function (g) { list.appendChild(card(g, false)); });
+    mine.forEach(function (m) { list.appendChild(card(m, true)); });
+    others().forEach(function (g) { list.appendChild(card(g, false)); });
     showCount();
     showNote(list.children.length);
     layout(fresh);
   }
 
-  filter.addEventListener('change', function () { render(false); });
-  filter.addEventListener('focus', sync);
-  filter.addEventListener('blur', function () { setTimeout(sync, 0); });
-  stage.addEventListener('pointerenter', function (e) { if (e.pointerType === 'mouse') { pointing = true; sync(); } });
-  stage.addEventListener('pointerleave', function () { pointing = false; sync(); });
-  list.addEventListener('focusin', function (e) {
-    if (keyboard || !e.target.matches(':focus-visible')) return;
-    keyboard = true;
-    layout(false);
-    stage.scrollTop = 0;
-    list.scrollTop = 0;
-    e.target.scrollIntoView({ block: 'nearest' });
-  });
-  list.addEventListener('focusout', function (e) {
-    // Focus moving into the offer dialog is still this card's business.
-    if (!keyboard || list.contains(e.relatedTarget) || (dialog && (dialog.open || dialog.contains(e.relatedTarget)))) return;
-    keyboard = false;
-    layout(false);
-  });
+  // Still while the guest pressed pause, a pop-up is open, or they are choosing someone to help.
+  function held() { return paused || pop.open || !browse.hidden; }
+  function hold() { moving.forEach(function (a) { if (held()) a.pause(); else a.play(); }); }
+
   pause.addEventListener('click', function () {
     paused = !paused;
+    hold();
     pause.setAttribute('aria-pressed', String(paused));
     pause.setAttribute('aria-label', paused ? 'Start goal motion' : 'Pause goal motion');
-    pause.textContent = paused ? 'Play' : 'Pause';
-    sync();
+    pause.textContent = paused ? '\u25b6' : '\u2161';
   });
 
   // A phone's address bar resizes the window while scrolling: only a new width moves the cards.
@@ -196,144 +178,241 @@
   if (still && still.addEventListener) still.addEventListener('change', function () { layout(false); });
   if (document.fonts && document.fonts.ready) document.fonts.ready.then(function () { layout(false); });
 
-  function calmScroll() { return still && still.matches ? 'auto' : 'smooth'; }
-  function seeWall() {
-    wall.focus({ preventScroll: true });
-    wall.scrollIntoView({ behavior: calmScroll(), block: 'start' });
+  function oneLine(value) { return String(value || '').replace(/\s+/g, ' ').trim(); }
+
+  function each(selector, run) { Array.prototype.forEach.call(document.querySelectorAll(selector), run); }
+  function say(selector, text) { document.querySelector(selector).textContent = text; }
+  function named(before, after) { return before + (me && me.first ? ', ' + me.first : '') + after; }
+
+  function showStep(name) {
+    each('[data-step]', function (step) { step.hidden = step.getAttribute('data-step') !== name; });
+    if (!pop.open) pop.showModal();
+    hold();
+    var title = pop.querySelector('[data-step="' + name + '"] h2');
+    if (title) title.focus();
   }
 
-  function openOffer(entry) {
-    if (!offer) return;
-    // Ticks and a note belong to the goal they were typed for; the helper's name and email stay.
-    if (offer.elements.goal_id.value !== String(entry.goal_id)) {
-      Array.prototype.forEach.call(offer.querySelectorAll('input[type="checkbox"]'), function (box) { box.checked = false; });
-      offer.elements.note.value = '';
-    }
-    offer.elements.goal_id.value = entry.goal_id;
-    offer.querySelector('[data-form-status]').textContent = '';
-    $('[data-offer-goal]').textContent = quoted(entry.goal) + ' \u2013 ' + entry.label;
-    $('[data-offer-ask]').hidden = false;
-    $('[data-offer-done]').hidden = true;
-    dialog.showModal();
-    sync();
+  // "See who you can help" is offered only to a guest who said they are open to helping.
+  function canHelp() { return !!(helping && me && me.open); }
+  function showHelpButtons() {
+    each('[data-browse-open]', function (button) { button.hidden = !canHelp(); });
+    each('[data-done-back]', function (button) { button.hidden = canHelp(); });
+    say('[data-done-line]', canHelp() ? 'Now, someone up there could use you.' : 'Thanks for putting it out there.');
   }
-  function offerDone(text) {
-    $('[data-offer-thanks]').textContent = text;
-    $('[data-offer-ask]').hidden = true;
-    $('[data-offer-done]').hidden = false;
-    $('[data-offer-done]').focus();
-  }
-  if (dialog && offer) {
-    Array.prototype.forEach.call(dialog.querySelectorAll('[data-offer-close]'), function (b) {
-      b.addEventListener('click', function () { dialog.close(); });
-    });
-    dialog.addEventListener('close', function () {
-      // A card redrawn after an offer took its button with it, so focus goes back to the wall.
-      if (offered[offer.elements.goal_id.value]) wall.focus({ preventScroll: true });
-      setTimeout(sync, 0);
-    });
-    // Runs before forms.js sends, which is wired later: at least one way to help, and a sample says so.
-    offer.addEventListener('submit', function (event) {
-      var picked = offer.querySelectorAll('input[type="checkbox"]:checked').length > 0;
-      if (picked && on('offers')) return;
-      event.preventDefault();
-      event.stopImmediatePropagation();
-      if (!picked) offer.querySelector('[data-form-status]').textContent = 'Pick at least one way you can help.';
-      else offerDone('Preview sample: nothing was sent. On the live page this goes to Scooter to approve first.');
+
+  function fillMine() {
+    each('[data-mine]', function (box) {
+      while (box.firstChild) box.removeChild(box.firstChild);
+      box.appendChild(el('p', 'nye-card__mine', 'Your goal'));
+      box.appendChild(el('p', 'nye-card__goal', quoted(me.goal)));
+      box.appendChild(el('p', 'nye-card__label', me.label));
     });
   }
 
-  // Keeps the questions where the person is looking, under the sticky header.
-  function seeFollow(block) { follow.scrollIntoView({ behavior: calmScroll(), block: block || 'start' }); }
-
-  function followStep(name) {
-    Array.prototype.forEach.call(follow.querySelectorAll('[data-follow-step]'), function (step) {
-      step.hidden = step.getAttribute('data-follow-step') !== name;
-    });
-    // A shorter or longer step must not leave the person looking past it.
-    if (!follow.hidden) seeFollow(name === 'done' ? 'nearest' : 'start');
-  }
-  function followDone(text) {
-    // His demo ends by turning the person toward the wall, once offering help is possible there.
-    if (on('offers') || preview) text += ' Now see who you can help.';
-    follow.querySelector('[data-follow-step="done"]').textContent = text;
-    followStep('done');
-  }
   function toDetails() {
-    followStep('details');
-    details.elements.work.focus({ preventScroll: true });
+    details.elements.ref.value = me.ref;
+    details.elements.email.value = me.email;
+    // The three newer questions and the step dots wait for the Network OS side that saves them.
+    document.querySelector('[data-new-fields]').hidden = !helping;
+    document.querySelector('[data-dots]').hidden = !helping;
+    showStep('details');
+  }
+  function toDone() {
+    say('[data-done-title]', named('Got it', '. Thank you.'));
+    showHelpButtons();
+    showStep('done');
   }
 
-  // Asked as soon as the goal is in, above the wall. Without the saved goal's reference there is
-  // nothing to attach the answers to, so it is not asked at all (false).
-  function offerFollow(ref, data) {
-    if (!follow || !details || !help || !ref) return false;
-    var first = firstName(data.get('name'));
-    follow.querySelector('[data-follow-title]').textContent = 'Let\u2019s accomplish this together' + (first ? ', ' + first : '') + '.';
-    [help, details].forEach(function (f) {
-      f.elements.ref.value = ref;
-      f.elements.email.value = oneLine(data.get('email'));
+  each('[data-tell-more]', function (button) {
+    button.addEventListener('click', function () {
+      if (!helping) { toDetails(); return; }
+      var ways = document.querySelector('[data-offer-ways]');
+      ways.hidden = !me.open;
+      ways.disabled = !me.open;
+      wants.elements.ref.value = me.ref;
+      wants.elements.email.value = me.email;
+      say('[data-help-title]', named('Let\u2019s accomplish this together', '.'));
+      showStep('help');
     });
-    details.querySelector('[data-work-label]').textContent = data.get('describe') === 'student' ? 'School' : 'Work';
-    $('[data-help-sample]').hidden = on('help');
-    followStep(on('help') || preview ? 'help' : 'details');
-    follow.hidden = false;
-    follow.focus({ preventScroll: true });
-    seeFollow();
-    return true;
+  });
+  each('[data-skip-help]', function (button) { button.addEventListener('click', toDetails); });
+  each('[data-skip-details]', function (button) { button.addEventListener('click', toDone); });
+  // Continue or Finish with nothing ticked or typed is a skip. These run before forms.js sends.
+  function skipWhenEmpty(target, filled, next) {
+    target.addEventListener('submit', function (event) {
+      if (filled()) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      next();
+    });
   }
+  skipWhenEmpty(wants, function () {
+    return Array.prototype.some.call(wants.querySelectorAll('input[type="checkbox"]'), function (box) { return box.checked && !box.closest('fieldset').disabled; });
+  }, toDetails);
+  skipWhenEmpty(details, function () {
+    return Array.prototype.some.call(details.querySelectorAll('input[type="text"]:not([name="_gotcha"])'), function (input) { return oneLine(input.value); });
+  }, toDone);
 
-  // "Continue" or "Finish" with nothing filled in is a skip. Both run before forms.js sends.
-  if (follow && details && help) {
-    follow.querySelector('[data-help-skip]').addEventListener('click', toDetails);
-    follow.querySelector('[data-follow-skip]').addEventListener('click', function () { followDone('Your goal is on the wall.'); });
-    help.addEventListener('submit', function (event) {
-      var typed = help.querySelectorAll('input[type="checkbox"]:checked').length > 0 || !!oneLine(help.elements.topic.value);
-      if (typed && on('help')) return;
-      event.preventDefault();
-      event.stopImmediatePropagation();
-      toDetails();
-    });
-    details.addEventListener('submit', function (event) {
-      var typed = ['work', 'linkedin', 'instagram', 'website'].some(function (n) { return oneLine(details.elements[n].value); });
-      if (typed) return;
-      event.preventDefault();
-      event.stopImmediatePropagation();
-      followDone('Your goal is on the wall.');
-    });
+  each('[data-pop-close]', function (button) { button.addEventListener('click', function () { pop.close(); }); });
+  pop.addEventListener('close', hold);
+
+  // The block in the form's place once this browser has a goal on the wall.
+  function showAdded(title, line, returning) {
+    form.hidden = true;
+    added.hidden = false;
+    document.getElementById('add-title').hidden = true;
+    say('[data-added-title]', title);
+    say('[data-added-line]', line);
+    document.querySelector('[data-forget]').hidden = !returning;
+    showHelpButtons();
   }
-  var see = $('[data-see-wall]');
-  if (see) see.addEventListener('click', seeWall);
+  function forget() {
+    me = null;
+    remember();
+    mine = [];
+    added.hidden = true;
+    form.hidden = false;
+    document.getElementById('add-title').hidden = false;
+    render(false);
+  }
+  document.querySelector('[data-forget]').addEventListener('click', function () {
+    forget();
+    form.elements.name.focus();
+  });
+
+  // "Who can you help": goals open to introductions, never the guest's own.
+  function helpable() {
+    return goals.filter(function (g) { return g.open_to_intros && !(me && same(g, me)); });
+  }
+  function tile(entry) {
+    var item = el('li', 'nye-tile');
+    item.appendChild(el('p', 'nye-card__goal', quoted(entry.goal)));
+    item.appendChild(el('p', 'nye-card__label', entry.label));
+    if (entry.matched) item.appendChild(el('p', 'nye-card__matched', 'Matched'));
+    item.appendChild(el('span', 'nye-tile__gap'));
+    var sent = me.offered.indexOf(entry.goal_id) !== -1;
+    var busy = !!sending && sending.goal_id === entry.goal_id;
+    var button = el('button', 'nye-btn', sent ? '\u2713 Offer sent' : busy ? 'Sending\u2026' : 'I can help with that');
+    button.type = 'button';
+    button.disabled = sent || !!sending;
+    button.addEventListener('click', function () { offer(entry); });
+    item.appendChild(button);
+    return item;
+  }
+  function showGrid() {
+    if (!me) return;
+    var role = filter.value;
+    var shown = helpable().filter(function (g) { return !role || g.role === role; });
+    while (grid.firstChild) grid.removeChild(grid.firstChild);
+    shown.forEach(function (g) { grid.appendChild(tile(g)); });
+    var text = '';
+    if (!shown.length) {
+      if (unread) text = 'The wall is taking a moment. Please try again soon.';
+      else if (!loaded) text = 'Loading goals\u2026';
+      else text = role ? 'No goals from ' + filter.options[filter.selectedIndex].text + ' are open to introductions yet. Try anyone.' : 'No goals are open to introductions yet. Check back soon.';
+    }
+    browseNote.textContent = text;
+    browseNote.hidden = !text;
+  }
+  function offer(entry) {
+    if (sending || !me) return;
+    if (entry.sample) {
+      browseNote.textContent = 'This is a sample card on the preview, so nothing was sent.';
+      browseNote.hidden = false;
+      return;
+    }
+    sending = entry;
+    offerForm.elements.goal_id.value = entry.goal_id;
+    offerForm.elements.ref.value = me.ref;
+    offerForm.elements.email.value = me.email;
+    showGrid();
+    offerForm.requestSubmit();
+  }
+  filter.addEventListener('change', showGrid);
+
+  function showBrowse(open) {
+    home.hidden = open;
+    browse.hidden = !open;
+    hold();
+    if (!open) { render(false); return; }
+    say('[data-browse-title]', named('Who can you help', '?'));
+    showGrid();
+    window.scrollTo(0, 0);
+    document.querySelector('[data-browse-title]').focus({ preventScroll: true });
+  }
+  each('[data-browse-open]', function (button) {
+    button.addEventListener('click', function () {
+      if (pop.open) pop.close();
+      // The phone's back button returns to the wall rather than leaving the page.
+      window.history.pushState({ nyeBrowse: true }, '');
+      showBrowse(true);
+    });
+  });
+  document.querySelector('[data-browse-close]').addEventListener('click', function () { window.history.back(); });
+  window.addEventListener('popstate', function (event) {
+    showBrowse(!!(me && event.state && event.state.nyeBrowse));
+  });
 
   // forms.js announces a confirmed submit before it clears the form, so the words are still there.
   document.addEventListener('westpeek:form-success', function (event) {
     var type = event.detail && event.detail.lead_type;
     if (type === 'nye_goal_help') { toDetails(); return; }
-    if (type === 'nye_goal_details') { followDone('Thanks for telling us more. Your goal is on the wall.'); return; }
+    if (type === 'nye_goal_details') { toDone(); return; }
     if (type === 'nye_help_offer') {
-      offered[offer.elements.goal_id.value] = true;
-      render(false);
-      var helper = firstName(offer.elements.name.value);
-      offerDone('Thank you, ' + helper + '. Your offer is in. Scooter reads every offer first. If the person with this goal wants to connect, he\u2019ll introduce you by email.');
+      var target = sending;
+      sending = null;
+      if (!target || !me) return;
+      me.offered.push(target.goal_id);
+      remember();
+      offerForm.querySelector('[data-form-status]').textContent = '';
+      showGrid();
+      say('[data-offer-title]', named('Offer sent', '.'));
+      say('[data-offer-goal]', quoted(target.goal));
+      say('[data-offer-label]', target.label);
+      showStep('offer');
       return;
     }
     if (!form || type !== 'nye_goal_2027') return;
     var data = new FormData(form);
-    var city = oneLine(data.get('city'));
-    var describe = oneLine(data.get('describe')).toLowerCase();
-    mine.unshift({ goal: oneLine(data.get('goal')), label: (DESCRIPTORS[describe] || 'A community member') + ' in ' + city, role: describe });
-    var lines = ['Your goal joined the wall.'];
-    if (data.get('intro_opt_in') === 'yes') lines.push('You opted in to receiving help.');
-    if (data.get('offer_opt_in') === 'yes') lines.push('You opted in to offering help.');
-    joined.textContent = lines.join(' ');
-    joined.hidden = false;
-    // The form closes: one goal, then back to the wall. A filter would hide the new card.
-    form.hidden = true;
-    added.hidden = false;
-    filter.value = '';
+    var ref = event.detail.ref || '';
+    var who = DESCRIPTORS[oneLine(data.get('describe')).toLowerCase()] || 'A community member';
+    var own = { goal: oneLine(data.get('goal')), label: who + ' in ' + oneLine(data.get('city')) };
+    mine.unshift(own);
+    me = { ref: ref, email: oneLine(data.get('email')), first: oneLine(data.get('name')).split(' ')[0], goal: own.goal, label: own.label, open: data.get('offer_opt_in') === 'yes', offered: [] };
+    // Without the saved goal's reference there is nothing to attach answers or offers to.
+    if (ref) remember();
+    var waiting = event.detail.wall_status === 'held';
+    showAdded(waiting ? 'Your goal is in.' : 'Your goal is on the wall.', waiting ? 'It will show on the wall after a quick look.' : 'Thanks for putting it out there.', false);
     render(true);
-    if (!offerFollow(event.detail.ref, data)) seeWall();
+    if (!ref) return;
+    fillMine();
+    say('[data-card-title]', waiting ? named('Thanks', '. Your goal is in.') : named('You\u2019re on the wall', '.'));
+    document.querySelector('[data-card-held]').hidden = !waiting;
+    showHelpButtons();
+    // A moment for the card to float in behind the pop-up.
+    setTimeout(function () { showStep('card'); }, still && still.matches ? 0 : 900);
   });
+
+  document.addEventListener('westpeek:form-error', function (event) {
+    var detail = event.detail || {};
+    if (detail.lead_type !== 'nye_help_offer') return;
+    sending = null;
+    showGrid();
+    // The goal this browser remembers is gone: give the form back.
+    if (detail.code === 'helper_not_found') {
+      forget();
+      showBrowse(false);
+      form.querySelector('[data-form-status]').textContent = 'We could not find your goal from this device, so nothing was sent. Add your goal again.';
+      form.scrollIntoView({ block: 'center' });
+      return;
+    }
+    offerForm.scrollIntoView({ block: 'nearest' });
+  });
+
+  if (me) {
+    if (!Array.isArray(me.offered)) me.offered = [];
+    showAdded('Welcome back' + (me.first ? ', ' + me.first : '') + '.', 'We have your goal.', true);
+  }
 
   fetch(ENDPOINT, { headers: { Accept: 'application/json' } })
     .then(function (response) { return response.json().then(function (body) { return response.ok ? body : null; }); })
@@ -341,10 +420,12 @@
       if (!body || body.ok !== true || !Array.isArray(body.goals) || typeof body.count !== 'number') throw new Error('wall unread');
       goals = body.goals;
       count = body.count;
-      features = Array.isArray(body.features) ? body.features : [];
-      preview = body.preview === true;
-      showOffers(body);
+      loaded = true;
+      // A preview shows the whole flow even before its Network OS side is up.
+      helping = body.preview === true || (Array.isArray(body.features) && body.features.indexOf('offers') !== -1);
+      showHelpButtons();
       render(false);
+      if (!browse.hidden) showGrid();
     })
     .catch(function () {
       unread = true;

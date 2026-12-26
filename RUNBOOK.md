@@ -30,7 +30,7 @@ where is declared in `shared/forms-register.json` and enforced by rule FORM-10.
 
 ## The 2027 goal wall (joinwestpeek.com/nye)
 
-`sites/community/nye.{html,css,js}` and the goal owner's page `sites/community/nye/reply.{html,js}`, saved through
+`sites/community/nye.{html,css,js}`, saved through
 `functions/api/nye-goal.js` to Network OS (`goals_2027` and the member's contact row; never the sheet door of
 `/api/lead`, so no partner email). Scooter's references: the demo
 https://files.instinct.com/uo4sajpg8wuc-west-peek-2027-goals-demo as updated by his email of 24 Dec 2026, and for the
@@ -39,20 +39,19 @@ looks"; open it in a real browser, a plain fetch is empty). Both demos render in
 His words pinned by `first-run`: the privacy line under the forms, "Learn more about West Peek" going to `/about`
 (underlined at rest, ringed on keyboard focus), the one-line description under it, and his "How this works" letter.
 
-- **Design** (Scooter, 25 Dec 2026): the main site's header, footer, type, spacing, buttons and fields
-  (`assets/community.css`); `nye.css` only sets this page's colours on those variables. No rounded panel, curved lines
-  or floating-card effects.
-- **After a goal**: "Let’s accomplish this together, [first name]." with "What would help most with yours?" (four
-  boxes and an optional workshop or podcast topic; Continue or Skip), then the optional work / LinkedIn / Instagram /
-  website step, stored only when the goal's reference and email both match.
-- **Wall**: "I want to help [role]" shows one role, standing still. The wall also stands still while the offer form is
-  open, under a mouse, on Pause, for a keyboard user on a card, and under reduced motion.
-- **"I can help with that"**: only on goals whose owner is open to introductions. The offer waits for a partner's
-  approval (a spam read only marks it `suspect`; it is still saved); once sent, the card says so; the owner's message carries the helper's first name and note, never an email, and links to `/nye/reply`.
-  Nothing introduces anyone automatically: a partner sends the introduction and marks the card "Matched".
-- **The switch**: help and offers show on the live page only once the wall read carries `approved_offers`, so they
-  cannot ship ahead of Network OS. A preview without it shows them with a labelled sample and saves nothing. The door
-  contract is at the top of `functions/_lib/network-os.mjs`.
+- **Look** (Scooter, 25 Dec 2026, evening; replaces the main-site restyle): the live page's own look, the goal
+  wall as the demo's taped sticky notes, and the demo's wording on the page, form and pop-ups. The letter stays.
+- **Flow**: everyone starts with the form (no helper-only link). After a goal a pop-up shows their card with "Tell us
+  more about your goal" and, if open to helping, "Or see who you can help". Step 1 is taps only (what would help most;
+  how they could help), step 2 the questions and links. All optional.
+- **Who can you help**: the "I want to help [anyone]" filter and only goals open to introductions, never your own.
+  "I can help with that" is one tap: the sender is named by their goal's reference and email, Network OS takes the
+  rest from that record and flags it on the partner's goals sheet. The partner makes every introduction by hand and
+  marks it Matched. No offer approval, no message to the owner, no offer or match totals, no automated intro emails.
+- **Coming back**: the reference, email, first name and goal are kept in the browser only (`localStorage` `wp-nye-me`);
+  "Not you? Add your own goal" clears it. A new device fills the form again.
+- The new steps and offers show on the live page only once the wall read carries `helping: true`, so they cannot ship
+  ahead of the Network OS side. Contract: the header of `functions/_lib/network-os.mjs`.
 
 Proof: `npm run test:nye-goal`; `node scripts/nye_first_run.mjs --url <preview>` (also run by
 `npm run first-run`: a real browser; a TEST goal and its details on branch previews and localhost only). An

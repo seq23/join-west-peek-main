@@ -3,8 +3,8 @@
  * test:nye-goal: drives functions/api/nye-goal.js (the /nye goal wall) with a fake Turnstile, a fake
  * forms mailer and a fake Network OS door. Proves:
  *   - the public wall never carries an email or a name, only named fields;
- *   - "what would help", "I can help with that" and the owner's reply refuse bad input, carry no
- *     contact details to the owner, and never report a save the door did not confirm;
+ *   - "what would help" and the one-tap "I can help with that" refuse bad input, act only on a goal named
+ *     by reference and email, and never report a save the door did not confirm;
  *   - a wall that cannot be read says so (503, no count), never "0 goals";
  *   - a goal is public only when the spam read says 'real' AND the bot check passed; no model, a
  *     failed model or an unreachable bot check all keep it held;
@@ -20,7 +20,7 @@ import { writesToSheet } from '../functions/api/lead.js';
 const HOST = 'joinwestpeek.com';
 const PREVIEW = 'nye-2027-goals.west-peek-community.pages.dev';
 const GUEST = { name: 'Ada Guest', email: 'ada@gmail.com', city: 'Atlanta', describe: 'creative', goal: 'Finish the record' };
-const DETAILS = { kind: 'details', ref: 'sub_0123456789ab', email: 'ada@gmail.com', work: 'Producer', linkedin: '', instagram: '', website: '' };
+const DETAILS = { kind: 'details', ref: 'sub_0123456789ab', email: 'ada@gmail.com', next_step: '', pain_point: '', industry: '', work: 'Producer', linkedin: '', instagram: '', website: '' };
 
 const env = () => ({
   TURNSTILE_SITE_KEY: 'site-key',
@@ -96,32 +96,23 @@ test('the wall carries named fields only, never an email or a name', async () =>
 });
 
 const WALL = { ok: true, count: 1, goals: [{ goal_id: 'goal_1', goal: 'Ship it', label: 'A student in Memphis', open_to_intros: true, helper_email: 'leak@gmail.com' }] };
-const WANTS = { kind: 'wants', ref: 'sub_0123456789ab', email: 'ada@gmail.com', help_workshop: 'yes', help_pitch: 'yes', topic: 'Funding a film' };
-const OFFER = { kind: 'offer', goal_id: 'goal_1', how_intro: 'yes', how_advice: 'yes', note: 'I have done this', name: 'Sam Helper', email: 'sam@gmail.com' };
-const TOKEN = 'tok_0123456789abcdef';
+const WANTS = { kind: 'wants', ref: 'sub_0123456789ab', email: 'ada@gmail.com', help_workshop: 'yes', help_pitch: 'yes', how_call: 'yes' };
+const OFFER = { kind: 'offer', goal_id: 'goal_1', ref: 'sub_0123456789ab', email: 'ada@gmail.com' };
 
-test('help and offers stay off until Network OS counts approved offers', async () => {
+test('the new steps and offers stay off until Network OS says it can save them; no totals reach the page', async () => {
   const off = await get(world({ wall: WALL }));
   assert.deepEqual(off.body.features, []);
-  assert.equal('approved_offers' in off.body, false);
-  const on = await get(world({ wall: { ...WALL, approved_offers: 2, matches: 1 } }));
+  const on = await get(world({ wall: { ...WALL, helping: true, approved_offers: 2, matches: 1 } }));
   assert.deepEqual(on.body.features, ['help', 'offers']);
-  assert.equal(on.body.approved_offers, 2);
-  assert.equal(on.body.matches, 1);
+  assert.equal('approved_offers' in on.body || 'matches' in on.body, false);
   assert.equal(on.body.goals[0].role, 'student');
   assert.ok(!JSON.stringify(on.body).includes('@'));
-});
-
-test('a number the door sent wrong is left out, never shown as 0', async () => {
-  const r = await get(world({ wall: { ...WALL, approved_offers: -1, matches: 'two' } }));
-  assert.equal('approved_offers' in r.body, false);
-  assert.equal('matches' in r.body, false);
 });
 
 test('only a preview without the Network OS side gets the labelled sample card', async () => {
   assert.equal((await get(world({ wall: WALL }))).body.goals.some((g) => g.sample), false);
   assert.equal((await get(world({ wall: WALL }), PREVIEW)).body.goals[0].sample, true);
-  assert.equal((await get(world({ wall: { ...WALL, approved_offers: 0 } }), PREVIEW)).body.goals.some((g) => g.sample), false);
+  assert.equal((await get(world({ wall: { ...WALL, helping: true } }), PREVIEW)).body.goals.some((g) => g.sample), false);
 });
 
 test('?form=1 answers the bot-check key without reading the wall', async () => {
@@ -131,74 +122,46 @@ test('?form=1 answers the bot-check key without reading the wall', async () => {
   assert.equal(w.gets.length, 0);
 });
 
-test('"what would help" is saved on the sender\'s own goal, and refused when empty or unaddressed', async () => {
+test('"what would help" and "how could you help" are saved on the sender\'s own goal, and refused when empty or unaddressed', async () => {
   const w = world();
   assert.equal((await post(w, WANTS)).status, 200);
-  assert.deepEqual(w.posts[0], { kind: 'wants', submission_id: WANTS.ref, email: WANTS.email, wants: ['workshop', 'pitch'], topic: 'Funding a film' });
-  for (const bad of [{ help_workshop: '', help_pitch: '', topic: '' }, { ref: 'nope' }, { email: 'x' }, { topic: 'a'.repeat(301) }]) {
+  assert.deepEqual(w.posts[0], { kind: 'wants', submission_id: WANTS.ref, email: WANTS.email, wants: ['workshop', 'pitch'], ways: ['call'] });
+  const helperOnly = world();
+  assert.equal((await post(helperOnly, { ...WANTS, help_workshop: '', help_pitch: '' })).status, 200);
+  for (const bad of [{ help_workshop: '', help_pitch: '', how_call: '' }, { ref: 'nope' }, { email: 'x' }]) {
     const n = world();
-    assert.equal((await post(n, { ...WANTS, ...bad })).status, 422);
+    assert.equal((await post(n, { ...WANTS, ...bad })).status, 422, JSON.stringify(bad));
     assert.equal(n.posts.length, 0);
   }
 });
 
-test('an offer goes to the door with its ways; contact details, no way and the sample are refused', async () => {
+test('one tap sends only the goal and who the sender is; nothing a caller types rides along', async () => {
   const w = world();
-  assert.equal((await post(w, OFFER)).status, 200);
-  const sent = w.posts[0];
-  assert.equal(sent.kind, 'offer');
-  assert.deepEqual(sent.ways, ['intro', 'advice']);
-  assert.equal(sent.goal_id, 'goal_1');
-  assert.equal(sent.name, 'Sam Helper');
-  assert.match(sent.submission_id, /^sub_/);
-  for (const bad of [{ note: 'write me at sam@gmail.com' }, { note: 'call 404 555 0100' }, { name: 'https://sam.example' }, { how_intro: '', how_advice: '' }, { goal_id: 'sample' }, { name: '' }, { email: 'sam' }]) {
+  assert.equal((await post(w, { ...OFFER, name: 'Forged Name', note: 'free text', how_intro: 'yes' })).status, 200);
+  const { submission_id, ...sent } = w.posts[0];
+  assert.match(submission_id, /^sub_/);
+  assert.notEqual(submission_id, OFFER.ref);
+  assert.deepEqual(sent, { kind: 'offer', host: HOST, goal_id: 'goal_1', ref: OFFER.ref, email: OFFER.email, test: false });
+  for (const bad of [{ ref: '' }, { ref: 'sub_1' }, { email: 'sam' }, { goal_id: '' }, { goal_id: 'sample' }, { goal_id: '../x' }]) {
     const n = world();
     assert.equal((await post(n, { ...OFFER, ...bad })).status, 422, JSON.stringify(bad));
     assert.equal(n.posts.length, 0);
   }
 });
 
-test('a spam read only marks an offer for the partner, and it is never reported saved when the door did not save it', async () => {
-  const spam = world({ read: 'spam' });
-  assert.equal((await post(spam, OFFER)).status, 200);
-  assert.equal(spam.posts.length, 1);
-  assert.equal(spam.posts[0].suspect, true);
-  const clean = world();
-  await post(clean, OFFER);
-  assert.equal(clean.posts[0].suspect, false);
+test('an offer is never reported saved when the door refused it or did not save it', async () => {
   assert.equal((await post(world({ door: 'down' }), OFFER)).status, 503);
   assert.equal((await post(world({ bot: 'failed' }), OFFER)).status, 400);
-  assert.equal((await post(world({ quota: false }), OFFER)).status, 429);
-  const closed = world();
-  globalThis.fetch = wrapDoor(() => Response.json({ ok: false, error: 'not_open' }, { status: 409 }));
-  const r = await post(closed, OFFER);
-  assert.equal(r.status, 409);
-  assert.equal(r.body.error, 'goal_not_open');
-});
-
-test('the owner\'s reply needs the token and a real answer, with no bot check, and tells the truth', async () => {
-  const w = world();
-  const yes = await post(w, { kind: 'reply', token: TOKEN, answer: 'yes' }, { token: '' });
-  assert.deepEqual([yes.status, yes.body], [200, { ok: true, answer: 'yes' }]);
-  const { submission_id, ...sent } = w.posts[0];
-  assert.match(submission_id ?? '', /^sub_/); // the Network OS door refuses a POST without one
-  assert.deepEqual(sent, { kind: 'reply', token: TOKEN, answer: 'yes' });
-  for (const [fields, status] of [[{ token: 'short', answer: 'yes' }, 404], [{ token: TOKEN, answer: 'maybe' }, 422]]) {
-    const n = world();
-    assert.equal((await post(n, { kind: 'reply', ...fields })).status, status);
-    assert.equal(n.posts.length, 0);
-  }
-  assert.equal((await post(world({ door: 'down' }), { kind: 'reply', token: TOKEN, answer: 'yes' })).status, 503);
-  for (const [code, status, error] of [['offer_not_found', 404, 'offer_not_found'], ['already_answered', 409, 'already_answered']]) {
+  // Checked, it is not counted; unchecked, the daily cap holds.
+  assert.equal((await post(world({ quota: false }), OFFER)).status, 200);
+  assert.equal((await post(world({ quota: false }), OFFER, { token: '' })).status, 429);
+  for (const [code, status, error] of [['not_open', 409, 'goal_not_open'], ['goal_not_found', 404, 'goal_not_open'], ['helper_not_found', 404, 'helper_not_found']]) {
     const n = world();
     globalThis.fetch = wrapDoor(() => Response.json({ ok: false, error: code }, { status }));
-    const r = await post(n, { kind: 'reply', token: TOKEN, answer: 'not_now' });
-    assert.deepEqual([r.status, r.body.error], [status, error]);
+    const r = await post(n, OFFER);
+    assert.equal(r.body.error, error, code);
+    assert.equal(r.body.ok, false);
   }
-  assert.equal((await post(world(), { kind: 'reply', token: TOKEN, answer: 'yes' }, { origin: 'https://evil.example' })).status, 202);
-  const capped = world({ quota: false });
-  assert.equal((await post(capped, { kind: 'reply', token: TOKEN, answer: 'yes' })).status, 429);
-  assert.equal(capped.posts.length, 0);
   for (const form of ['nye_goal_help', 'nye_help_offer']) assert.equal(writesToSheet(HOST, form), false, form);
 });
 
@@ -317,7 +280,7 @@ test('"Tell us more" sends only the answers, the reference and the email to the 
   const r = await post(w, { ...DETAILS, linkedin: 'linkedin.com/in/ada', instagram: '@ada', website: 'ada.example' });
   assert.equal(r.status, 200);
   assert.deepEqual(r.body, { ok: true });
-  assert.deepEqual(w.posts, [{ kind: 'details', submission_id: 'sub_0123456789ab', email: 'ada@gmail.com', work: 'Producer', linkedin: 'linkedin.com/in/ada', instagram: '@ada', website: 'ada.example' }]);
+  assert.deepEqual(w.posts, [{ kind: 'details', submission_id: 'sub_0123456789ab', email: 'ada@gmail.com', next_step: '', pain_point: '', industry: '', work: 'Producer', linkedin: 'linkedin.com/in/ada', instagram: '@ada', website: 'ada.example' }]);
 });
 
 test('"Tell us more" with nothing filled, no reference, a bad email or a long answer is never posted', async () => {
@@ -327,6 +290,9 @@ test('"Tell us more" with nothing filled, no reference, a bad email or a long an
     [{ ref: '' }, 'missing_field'],
     [{ ref: 'sub_1' }, 'missing_field'],
     [{ email: 'nope' }, 'invalid_email'],
+    [{ next_step: 'x'.repeat(201) }, 'too_long'],
+    [{ pain_point: 'x'.repeat(201) }, 'too_long'],
+    [{ industry: 'x'.repeat(201) }, 'too_long'],
     [{ work: 'x'.repeat(121) }, 'too_long'],
     [{ linkedin: 'x'.repeat(241) }, 'too_long'],
     [{ instagram: 'x'.repeat(61) }, 'too_long'],

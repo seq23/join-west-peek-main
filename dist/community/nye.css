@@ -1,87 +1,154 @@
-/* joinwestpeek.com/nye, the 2027 goal wall. The type, header, footer, spacing, buttons and form fields are
- * the main site's (assets/community.css); only the colours are this page's own, set on its variables. */
+/* joinwestpeek.com/nye, the 2027 goal wall. Light only, like the rest of this site. */
 .nye {
   --nye-ink: #4d3533;
   --nye-olive: #5e6e46;
-  --wp-black: #fdfbf9;
-  --wp-panel: #eff2e8;
-  --wp-line: rgba(77, 53, 51, 0.14);
-  --wp-text: var(--nye-ink);
-  --wp-body: #3f4438;
-  --wp-text-dim: #6a6f62;
-  --wp-orange: var(--nye-ink);
-  --wp-orange-hover: #3a2726;
+  --nye-text: #3f4438;
+  --nye-line: rgba(77, 53, 51, 0.14);
+  --nye-sage: #eff2e8;
   color-scheme: light;
+  background: #fdfbf9;
+  color: var(--nye-text);
+  line-height: 1.55;
 }
-.nye h1 em { color: var(--nye-olive); }
-.nye .wpc-section__tag { color: var(--nye-olive); }
-.nye main a:not(.wpc-btn), .nye dialog a { color: var(--nye-olive); text-decoration: underline; text-underline-offset: 3px; }
-.nye .wpc-breadcrumb a { color: var(--wp-text-dim); }
-.nye main section, .nye #add { scroll-margin-top: 88px; }
-.nye .wpc-btn { min-height: 44px; justify-content: center; }
-.nye .wpc-btn[disabled] { opacity: 0.6; cursor: default; }
+.nye h1, .nye h2 { color: var(--nye-ink); margin: 0; }
+.nye h1 { font-size: clamp(2.6rem, 11vw, 5.4rem); line-height: 1.02; letter-spacing: -0.04em; }
+.nye h1 em { font-style: normal; color: var(--nye-olive); }
+.nye h2 { font-size: clamp(1.6rem, 5.5vw, 2.4rem); line-height: 1.15; letter-spacing: -0.02em; }
+.nye-top { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px 16px; max-width: 960px; margin: 0 auto; padding: 16px 20px; border-bottom: 1px solid var(--nye-line); }
+.nye .nye-kicker { text-transform: uppercase; letter-spacing: 0.14em; font-size: 0.72rem; font-weight: 700; color: var(--nye-olive); margin: 0; }
+.nye-main { max-width: 960px; margin: 0 auto; padding: 0 20px 48px; }
+.nye-main section { scroll-margin-top: 16px; }
+.nye-hero { text-align: center; padding: 32px 0 48px; }
+.nye-hero h1 { margin: 12px 0 18px; }
+.nye-lead { max-width: 34rem; margin: 0 auto 24px; font-size: 1.05rem; }
+.nye-btn { display: inline-flex; align-items: center; justify-content: center; min-height: 48px; padding: 0 28px; border: 0; border-radius: 999px; background: var(--nye-ink); color: #fff; font: inherit; font-weight: 700; text-decoration: none; cursor: pointer; }
+/* Two classes, so the shared page link colour (.wpc-body a) never recolours the button. */
+.nye .nye-btn { color: #fff; text-decoration: none; }
+.nye-btn:hover { background: #3a2726; }
+.nye-btn[disabled] { opacity: 0.6; cursor: default; }
 .nye a:focus-visible, .nye button:focus-visible, .nye input:focus-visible, .nye select:focus-visible, .nye textarea:focus-visible { outline: 3px solid var(--nye-olive); outline-offset: 2px; }
+
+.nye-wall { position: relative; display: flex; flex-direction: column; height: 430px; overflow: hidden; border: 1px solid var(--nye-line); border-radius: 26px; background-color: #f4ede4; background-image: radial-gradient(rgba(77, 53, 51, 0.13) 1px, transparent 1.4px); background-size: 18px 18px; }
+.nye-wall__head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; padding: 14px 16px 0; position: relative; z-index: 2; }
+.nye-wall__stage { position: relative; flex: 1; min-height: 0; overflow: hidden; }
+.nye-wall__list { list-style: none; margin: 0; padding: 0; position: absolute; inset: 0; overflow: hidden; z-index: 1;
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 14%, #000 90%, transparent 100%);
+  mask-image: linear-gradient(to bottom, transparent 0, #000 14%, #000 90%, transparent 100%); }
+.nye-card { position: absolute; top: 100%; padding-top: 8px; }
+/* A sticky note: paper colour, a strip of tape, a slight tilt. The tilt is on the note, the float on its row. */
+.nye-card__body { position: relative; display: flex; flex-direction: column; min-height: 150px; background: #ffe9a8; border-radius: 4px; box-shadow: 0 2px 3px rgba(77, 53, 51, 0.14), 0 14px 20px -8px rgba(77, 53, 51, 0.3); padding: 24px 12px 12px; overflow-wrap: anywhere; transform: rotate(-2.5deg); }
+.nye-card__body::before { content: ""; position: absolute; top: -7px; left: 50%; width: 56px; height: 18px; margin-left: -28px; background: rgba(255, 255, 255, 0.65); box-shadow: 0 1px 3px rgba(77, 53, 51, 0.16); transform: rotate(3deg); }
+.nye-card:nth-child(4n+2) .nye-card__body { background: #f8d3cd; transform: rotate(2.2deg); }
+.nye-card:nth-child(4n+3) .nye-card__body { background: #d8e4c4; transform: rotate(-1deg); }
+.nye-card:nth-child(4n) .nye-card__body { background: #d3e1ee; transform: rotate(3deg); }
+.nye-card--mine .nye-card__body { outline: 3px solid var(--nye-olive); }
+.nye-card__mine { margin: 0 0 6px; text-transform: uppercase; letter-spacing: 0.12em; font-size: 0.68rem; font-weight: 700; color: var(--nye-olive); }
+.nye-card__goal { margin: 0; color: var(--nye-ink); font-weight: 700; font-size: 0.98rem; line-height: 1.3; }
+.nye-card__label { margin: auto 0 0; padding-top: 10px; font-size: 0.72rem; color: #56594e; }
+.nye-card__matched { margin: 6px 0 0; font-size: 0.72rem; font-weight: 700; color: var(--nye-ink); }
+.nye-wall__note { position: absolute; left: 24px; right: 24px; top: 50%; transform: translateY(-50%); margin: 0; text-align: center; color: var(--nye-ink); font-weight: 700; z-index: 1; }
+.nye-wall__pause { flex: none; width: 44px; height: 44px; border-radius: 50%; border: 1px solid var(--nye-line); background: #fff; cursor: pointer; font-size: 0.95rem; }
+.nye .nye-count { margin: 4px 0 0; font-size: clamp(1.5rem, 5.5vw, 2rem); }
+
+/* Reduced motion: every card laid out at once, nothing moves. */
+.nye-wall--still { height: auto; min-height: 220px; }
+.nye-wall--still .nye-wall__stage { flex: none; min-height: 140px; }
+.nye-wall--still .nye-wall__list { position: relative; inset: auto; -webkit-mask-image: none; mask-image: none; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(240px, 100%), 1fr)); gap: 14px; padding: 16px; }
+.nye-wall--still .nye-card { position: static; padding-top: 8px; }
+.nye-wall--still .nye-card__body { height: 100%; }
+
+.nye-added { text-align: center; }
+.nye .nye-added h2 { margin: 0 0 8px; font-size: 1.4rem; }
+.nye-added p { margin: 0; }
+.nye-added .nye-btn { width: 100%; margin-top: 16px; }
+.nye-skip, .nye-link { min-height: 44px; padding: 0 4px; border: 0; background: none; color: var(--nye-ink); font: inherit; font-weight: 700; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+.nye-skip { display: block; margin: 8px auto 0; font-weight: 400; }
+
+/* The pop-ups after a goal and after an offer. */
+.nye .nye-pop { box-sizing: border-box; width: min(92vw, 480px); max-height: 88vh; max-height: 88dvh; overflow: auto; border: 0; border-radius: 26px; padding: 28px 22px 22px; background: #fdfbf9; color: var(--nye-text); box-shadow: 0 24px 70px rgba(40, 25, 24, 0.28); }
+.nye-pop::backdrop { background: rgba(63, 48, 46, 0.45); }
+.nye-x { position: absolute; right: 8px; top: 6px; width: 44px; height: 44px; border: 0; background: none; font-size: 24px; color: var(--nye-ink); cursor: pointer; }
+.nye .nye-pop h2 { font-size: 1.7rem; padding: 0 24px; text-align: center; }
+.nye .nye-pop [data-step="help"] h2, .nye .nye-pop [data-step="details"] h2 { padding: 0 24px 0 0; text-align: left; }
+.nye-pop h2:focus { outline: none; }
+.nye-pop p { margin: 12px 0; }
+.nye-pop [data-step="card"], .nye-pop [data-step="done"], .nye-pop [data-step="offer"] { text-align: center; }
+.nye-mine { margin: 16px 0; padding: 14px 16px; text-align: left; background: #fff; border: 2px solid var(--nye-olive); border-radius: 16px; overflow-wrap: anywhere; }
+.nye-mine p { margin: 0; }
+.nye-mine .nye-card__goal { font-size: 1.05rem; }
+.nye-mine .nye-card__label { margin-top: 8px; padding-top: 0; }
+.nye-full { width: 100%; margin-top: 8px; }
+.nye-under { display: block; margin: 8px auto 0; }
+.nye .nye-pop .nye-dots { display: flex; gap: 6px; margin: 0 0 14px; }
+.nye-dots i { width: 22px; height: 5px; border-radius: 9px; background: #e3e6da; }
+.nye-dots i.on { background: var(--nye-olive); }
+.nye-chips { margin: 0; padding: 0; border: 0; min-width: 0; }
+.nye-chips legend { padding: 0; margin: 14px 0 10px; font-weight: 700; color: var(--nye-ink); }
+.nye-chip { position: relative; display: flex; align-items: center; min-height: 50px; margin-bottom: 8px; padding: 8px 14px; border: 1px solid var(--nye-line); border-radius: 14px; background: #fff; color: var(--nye-ink); font-weight: 700; cursor: pointer; }
+.nye-chip input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
+.nye-chip span::before { content: "+"; display: inline-block; width: 24px; }
+.nye-chip:has(input:checked) { background: var(--nye-olive); border-color: var(--nye-olive); color: #fff; }
+.nye-chip:has(input:checked) span::before { content: "\2713"; }
+.nye-chip:has(input:focus-visible) { outline: 3px solid var(--nye-olive); outline-offset: 2px; }
+.nye-fields { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
+.nye-field { display: grid; gap: 4px; font-size: 0.85rem; font-weight: 700; line-height: 1.35; color: var(--nye-ink); }
+.nye-field input { box-sizing: border-box; width: 100%; min-height: 48px; padding: 12px 14px; border: 1px solid rgba(77, 53, 51, 0.3); border-radius: 12px; background: #fff; color: var(--nye-text); font-family: inherit; font-size: 16px; }
+.nye-actions { display: flex; flex-wrap: wrap; gap: 16px; align-items: center; margin-top: 18px; }
+.nye .nye-pop a { color: var(--nye-olive); }
+.nye .nye-pop p.nye-tick { display: flex; align-items: center; justify-content: center; width: 56px; height: 56px; margin: 0 auto 12px; border-radius: 50%; background: var(--nye-olive); color: #fff; font-size: 28px; }
+.nye-goalquote { text-align: left; font-weight: 700; color: var(--nye-ink); border-left: 3px solid var(--nye-olive); padding-left: 12px; overflow-wrap: anywhere; }
+.nye-goalquote small { display: block; font-weight: 400; font-size: 0.78rem; color: #6a6f62; }
+
+/* "Who can you help". */
+.nye-browse { padding-top: 16px; }
+.nye .nye-browse h2 { margin: 12px 0 0; font-size: clamp(2rem, 7vw, 3rem); }
+.nye .nye-browse h2:focus { outline: none; }
+.nye-filter { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; margin: 16px 0; font-weight: 700; color: var(--nye-ink); }
+.nye-filter select { -webkit-appearance: none; appearance: none; min-height: 48px; padding: 0 40px 0 18px; border: 1px solid rgba(77, 53, 51, 0.3); border-radius: 999px; background: #fff linear-gradient(45deg, transparent 50%, var(--nye-text) 50%) calc(100% - 22px) 50% / 6px 6px no-repeat; background-image: linear-gradient(45deg, transparent 50%, var(--nye-text) 50%), linear-gradient(135deg, var(--nye-text) 50%, transparent 50%); background-position: calc(100% - 22px) 50%, calc(100% - 16px) 50%; color: var(--nye-text); font-family: inherit; font-size: 16px; font-weight: 700; }
+.nye-offerform [data-form-status]:not(:empty) { margin: 0 0 12px; }
+.nye-browse__note { font-weight: 700; color: var(--nye-ink); }
+.nye-grid { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }
+.nye-tile { display: flex; flex-direction: column; align-items: flex-start; padding: 16px; background: #fff; border: 1px solid var(--nye-line); border-radius: 16px; box-shadow: 0 10px 26px rgba(77, 53, 51, 0.1); overflow-wrap: anywhere; }
+.nye-tile p { margin: 0; }
+.nye-tile .nye-card__label { margin: 8px 0 0; padding-top: 0; }
+.nye-tile .nye-btn { margin-top: auto; }
+.nye-tile__gap { flex: 1; min-height: 14px; }
+/* A class with its own display would otherwise show what the page has hidden. */
+.nye [hidden] { display: none !important; }
+
+.nye-join { margin-top: 64px; }
+.nye-story { max-width: 34rem; margin: 0 auto 32px; }
+.nye .nye-story h2 { margin: 0 0 12px; }
+
+.nye-add { max-width: 34rem; margin: 0 auto; background: #fff; border: 1px solid var(--nye-line); border-radius: 26px; padding: 28px 20px; }
+.nye-add h2 { margin-bottom: 18px; }
+.nye-add form label { display: block; margin: 16px 0 6px; font-weight: 700; color: var(--nye-ink); }
+.nye-add label span { font-weight: 400; }
+.nye-add input[type="text"], .nye-add input[type="email"], .nye-add select, .nye-add textarea { display: block; width: 100%; min-height: 48px; padding: 12px 14px; border: 1px solid rgba(77, 53, 51, 0.3); border-radius: 12px; background: #fff; color: var(--nye-text); font-family: inherit; font-size: 16px; }
+/* Safari draws a short native select; draw our own so it matches the other fields. */
+.nye-add select { -webkit-appearance: none; appearance: none; padding-right: 40px; background-image: linear-gradient(45deg, transparent 50%, var(--nye-text) 50%), linear-gradient(135deg, var(--nye-text) 50%, transparent 50%); background-position: calc(100% - 22px) 50%, calc(100% - 16px) 50%; background-size: 6px 6px; background-repeat: no-repeat; }
+.nye-add textarea { resize: vertical; }
+.nye-add .nye-check { display: flex; gap: 12px; align-items: flex-start; font-weight: 400; margin-top: 18px; }
+.nye-check input { width: 22px; height: 22px; margin: 1px 0 0; flex: none; accent-color: var(--nye-olive); }
+.nye-hint { margin: 8px 0 0; font-size: 0.85rem; color: #6a6f62; }
+.nye-add form .nye-btn { width: 100%; margin-top: 20px; }
+.nye-add [data-form-status] { margin-top: 12px; }
+.nye .nye-add a { color: var(--nye-olive); }
+.nye-more { margin: 40px 0 0; font-weight: 700; }
+.nye .nye-more a { display: inline-flex; align-items: center; min-height: 44px; color: var(--nye-ink); text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 3px; }
+.nye .nye-more a:focus-visible { outline: 3px solid var(--nye-ink); outline-offset: 3px; border-radius: 4px; }
+.nye-more.nye-more__line { margin: 8px 0 0; font-weight: 400; max-width: 36em; }
+
+@media (min-width: 700px) {
+  .nye-wall { height: 480px; }
+  .nye-add { padding: 36px 40px; }
+  .nye-pop .nye-fields, .nye-pop .nye-fields.nye-wide { grid-template-columns: 1fr 1fr; }
+  .nye-wide { grid-column: 1 / -1; }
+  .nye-grid { grid-template-columns: 1fr 1fr; }
+}
+@media (min-width: 840px) {
+  .nye-join { display: grid; grid-template-columns: 2fr 3fr; gap: 40px; align-items: start; }
+  .nye-story { margin: 0; }
+  .nye-add { width: 100%; }
+}
 .nye .wpc-nav__logo { min-height: 44px; }
-
-.nye-wall__joined, .nye-wall__offers { margin: 0 0 .5rem; }
-.nye .nye-wall__offers { font-weight: 700; color: var(--nye-olive); }
-.nye-wall__tools { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .75rem; margin: 0 0 1.25rem; }
-.nye-filter { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem; font-weight: 700; font-size: 1.05rem; }
-.nye-filter select { min-height: 44px; padding: .5rem 2.25rem .5rem .8rem; border: 1px solid rgba(77, 53, 51, 0.3); border-radius: 6px; font: inherit; font-size: 16px; color: var(--wp-body); -webkit-appearance: none; appearance: none; background: #fff linear-gradient(45deg, transparent 50%, currentColor 50%) calc(100% - 18px) 50% / 6px 6px no-repeat; background-image: linear-gradient(45deg, transparent 50%, var(--nye-ink) 50%), linear-gradient(135deg, var(--nye-ink) 50%, transparent 50%); background-position: calc(100% - 18px) 50%, calc(100% - 12px) 50%; }
-.nye button.nye-wall__pause, .nye button.nye-skip { min-height: 44px; padding: 0 .5rem; border: 0; background: none; cursor: pointer; font-size: .85rem; font-weight: 500; text-decoration: underline; text-underline-offset: 3px; }
-
-.nye-wall__stage { position: relative; height: 430px; overflow: hidden; border-bottom: 1px solid var(--wp-line); }
-.nye-wall__list { list-style: none; margin: 0; padding: 0; position: absolute; inset: 0; overflow: hidden;
-  -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 32px, #000 calc(100% - 32px), transparent 100%);
-  mask-image: linear-gradient(to bottom, transparent 0, #000 32px, #000 calc(100% - 32px), transparent 100%); }
-.nye-card { position: absolute; top: 100%; }
-.nye-card__body { background: #fff; border: 1px solid var(--wp-line); border-radius: 10px; padding: 1rem 1.1rem; overflow-wrap: anywhere; }
-.nye-card--mine .nye-card__body { border: 2px solid var(--nye-olive); }
-.nye .nye-card__mine, .nye .nye-card__tag { margin: 0 0 .35rem; text-transform: uppercase; letter-spacing: .08em; font-size: .72rem; font-weight: 700; color: var(--nye-olive); }
-.nye .nye-card__goal { margin: 0; color: var(--nye-ink); font-weight: 700; font-size: 1rem; line-height: 1.45; }
-.nye .nye-card__label { margin: .35rem 0 0; font-size: .85rem; color: var(--wp-text-dim); }
-.nye .nye-card__help { margin-top: .75rem; }
-.nye .nye-wall__note { position: absolute; left: 1rem; right: 1rem; top: 50%; transform: translateY(-50%); margin: 0 auto; text-align: center; font-weight: 700; }
-
-/* Filtered to one role, keyboard reading, or reduced motion: every card laid out at once, nothing moves. */
-.nye-wall--still .nye-wall__stage { height: auto; min-height: 160px; border-bottom: 0; }
-.nye-wall--still .nye-wall__list { position: relative; inset: auto; -webkit-mask-image: none; mask-image: none; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(240px, 100%), 1fr)); gap: 16px; align-items: start; }
-.nye-wall--still .nye-card { position: static; }
-
-/* The questions sit above the wall (hidden until a goal is in): tighter, so they fit on one screen. */
-.nye .wpc-section.nye-follow { padding-top: 2.5rem; padding-bottom: 2.5rem; }
-.nye .nye-follow[hidden] + .nye-wallwrap { border-top: 0; }
-.nye .nye-card__sent { margin: .75rem 0 0; font-size: .85rem; font-weight: 700; color: var(--nye-olive); }
-.nye .nye-follow > div, .nye .nye-follow > p, .nye .nye-follow > h2 { max-width: 34rem; }
-.nye .wpc-form input:not([type="checkbox"]), .nye .wpc-form select, .nye .wpc-form textarea { font-size: 16px; background-color: #fff; }
-.nye .wpc-form textarea { min-height: 80px; }
-.nye .wpc-form label span { font-weight: 400; }
-.nye-choices { border: 0; margin: 0; padding: 0; min-width: 0; }
-.nye-choices legend { padding: 0; font-weight: 700; margin: 0 0 .25rem; }
-.nye .wpc-form label.nye-check { display: flex; gap: .75rem; align-items: flex-start; margin: 0; padding: .65rem 0; font-size: .95rem; color: var(--wp-body); cursor: pointer; }
-.nye .wpc-form .nye-check input { width: 22px; height: 22px; margin: 0; flex: none; accent-color: var(--nye-olive); }
-.nye-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem 1.25rem; margin-top: 1.25rem; }
-.nye .nye-actions .wpc-btn { margin: 0; }
-.nye .nye-hint { margin: .75rem 0; font-size: .85rem; color: var(--wp-text-dim); }
-
-.nye-offer { width: min(34rem, calc(100vw - 2rem)); max-height: calc(100dvh - 2rem); overflow-y: auto; padding: 1.5rem; border: 1px solid var(--wp-line); border-radius: 10px; background: var(--wp-black); color: var(--wp-body); }
-.nye-offer::backdrop { background: rgba(52, 40, 38, 0.45); }
-.nye-offer h2 { margin: 0 2.75rem .5rem 0; font-size: 1.4rem; }
-.nye .nye-offer__goal { margin: 0 0 1rem; font-weight: 700; }
-.nye button.nye-offer__close { position: absolute; top: .5rem; right: .5rem; width: 44px; height: 44px; border: 0; background: none; font-size: 1.5rem; cursor: pointer; }
-
-.nye .wpc-section.nye-join { display: grid; gap: 2.5rem; align-items: start; }
-.nye .nye-add, .nye .nye-story { max-width: 34rem; min-width: 0; }
-.nye .nye-add h2 { margin-bottom: .5rem; }
-.nye-added p { font-weight: 700; }
-.nye .wpc-section .nye-more { margin: 0; font-weight: 700; }
-/* `main` in these two so they outrank the page's olive link colour above. */
-.nye main .nye-more a { display: inline-flex; align-items: center; min-height: 44px; color: var(--nye-ink); text-decoration-thickness: 2px; }
-.nye main .nye-more a:focus-visible { outline: 3px solid var(--nye-ink); outline-offset: 3px; border-radius: 4px; }
-.nye .wpc-section .nye-more.nye-more__line { margin: .5rem 0 0; font-weight: 400; max-width: 36em; }
-
-@media (min-width: 700px) { .nye-wall__stage { height: 480px; } }
-@media (min-width: 840px) { .nye .wpc-section.nye-join { grid-template-columns: 2fr 3fr; } }
-
-.nye .wpc-form__privacy { margin-top: 1rem; }
-.nye .wpc-form label.nye-check, .nye .nye-hint { line-height: 1.45; }
