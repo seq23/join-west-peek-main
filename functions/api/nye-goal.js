@@ -1,17 +1,21 @@
 /**
  * joinwestpeek.com/nye, the 2027 goal wall (Scooter's ask, 24 Dec 2026).
  *
- * GET  -> { ok, count, goals: [{ goal_id, goal, label }], turnstile_site_key }. A wall that could not
- *         be read is 503 ok:false with NO count (never "0 goals"). The key is still sent, so the form
- *         can run its bot check.
+ * GET  -> { ok, count, goals: [{ goal_id, goal, label, role, open_to_intros, matched }], features,
+ *         approved_offers, matches, preview, turnstile_site_key }. A wall that could not be read is 503
+ *         ok:false with NO count (never "0 goals"). The key is still sent, so the form can run its bot
+ *         check. ?form=1 (what each form asks) answers the key only, without reading the wall.
  * POST -> saves one goal in Network OS (the guest becomes a community member; the goal is linked to
  *         their record). It is not /api/lead on purpose: that route emails the partners. With
- *         kind=details it adds the optional "Tell us more" answers to the sender's own goal.
+ *         kind=details it adds the optional "Tell us a little more" answers to the sender's own goal;
+ *         kind=wants adds what would help most and how they could help; kind=offer is the one-tap
+ *         "I can help with that": the sender is named by their own goal's reference and email, and it
+ *         lands flagged on the partner's goals sheet. Nothing here sends an introduction or any email.
  *
  * Same guards as the site's other forms (functions/api/lead.js): same origin, Turnstile, honeypot,
  * the daily caps, the model's spam read. The public wall never carries an email. A goal is public
  * only when the read says 'real' AND the bot check passed; anything else is kept 'held' for a
- * partner to show. A clear spam read is not saved at all and is answered like a held one.
+ * partner to show. A clear spam read of a goal is not saved and is answered like a held one.
  */
 
 import {
@@ -24,7 +28,13 @@ export const FORM_NAME = 'nye_goal_2027';
 // The same limits the Network OS door holds (functions/api/intake/goals-2027.ts there).
 export const LIMITS = { name: 80, email: 140, city: 40, describe: 40, goal: 180 };
 // The optional "Tell us more" answers, asked after the goal is saved. Never shown on the wall.
-export const DETAIL_LIMITS = { work: 120, linkedin: 240, instagram: 60, website: 240 };
+export const DETAIL_LIMITS = { next_step: 200, pain_point: 200, industry: 200, work: 120, linkedin: 240, instagram: 60, website: 240 };
+// What the owner can tick after a goal is in, and how they could help someone else. Form field -> stored value.
+export const HELP_CHOICES = { help_workshop: 'workshop', help_mastermind: 'mastermind', help_dinner: 'dinner', help_pitch: 'pitch' };
+export const OFFER_CHOICES = { how_intro: 'intro', how_feedback: 'feedback', how_call: 'call', how_advice: 'advice' };
+const GOAL_REF = /^sub_[\w-]{8,80}$/;
+// Shown on a preview only, while Network OS cannot mark a real goal open to introductions.
+const SAMPLE_CARD = { goal_id: 'sample', goal: 'Sample: open a neighborhood bakery', label: 'An entrepreneur in Atlanta', role: 'entrepreneur', open_to_intros: true, matched: false, sample: true };
 // The describe choices and how each reads on the wall, as Network OS words it (functions/_shared/goals.ts there).
 // '' and 'community member' are what a page cached from before the five roles can still send.
 const DESCRIPTORS = {
@@ -32,6 +42,8 @@ const DESCRIPTORS = {
   student: 'A student', investor: 'An investor', 'community member': 'A community member'
 };
 const DESCRIBES = ['', ...Object.keys(DESCRIPTORS)];
+// The wall's "I want to help [role]" filter. The role is already public: it opens each card's label.
+const roleOf = (label) => Object.keys(DESCRIPTORS).find((k) => k !== 'community member' && label.startsWith(`${DESCRIPTORS[k]} in `)) || '';
 // The wall shows goal, role and city, so those two typed fields refuse contact details (Scooter's demo).
 const CITY_ALLOWED = /^[\p{L}\p{M}\s.,’'()-]+$/u;
 const CONTACT_IN_GOAL = /@|(?:\+?\d[\s().-]*){7,}|https?:\/\//i;
@@ -56,15 +68,23 @@ export async function onRequestGet({ request, env }) {
   const key = turnstileState(env, host) === 'ok' ? String(env.TURNSTILE_SITE_KEY).trim() : '';
   const bot = key ? { turnstile_site_key: key } : {};
   // Previews show the TEST rows so the wall can be tried end to end; the live wall never does.
-  const wall = await fetchGoals(env, { includeTest: isPreviewHost(host) });
+  if (new URL(request.url).searchParams.has('form')) return json({ ok: true, ...bot }, 200);
+  const preview = isPreviewHost(host);
+  const wall = await fetchGoals(env, { includeTest: preview });
   const data = wall.state === 'ok' ? wall.data : null;
   if (!data || !Array.isArray(data.goals) || !Number.isInteger(data.count)) {
     console.error('nye wall unread', JSON.stringify({ state: wall.state }));
     return json({ ok: false, error: 'wall_unread', ...bot }, 503);
   }
   // Named fields only: whatever else the door ever sends stays server-side.
-  const goals = data.goals.map((g) => ({ goal_id: String(g.goal_id), goal: String(g.goal), label: String(g.label) }));
-  return json({ ok: true, count: data.count, goals, ...bot }, 200);
+  const goals = data.goals.map((g) => ({
+    goal_id: String(g.goal_id), goal: String(g.goal), label: String(g.label), role: roleOf(String(g.label)),
+    open_to_intros: g.open_to_intros === true, matched: g.matched === true
+  }));
+  // Network OS says `helping` only once it can save the answers and one-tap offers.
+  const features = data.helping === true ? ['help', 'offers'] : [];
+  if (preview && !features.includes('offers')) goals.unshift(SAMPLE_CARD);
+  return json({ ok: true, count: data.count, goals, features, preview, ...bot }, 200);
 }
 
 /** The body as strings, or null when it cannot be read or is far too big for this form. */
@@ -115,8 +135,41 @@ export function readDetails(fields) {
   const email = String(fields.email ?? '').trim();
   if (!looksLikeEmail(email)) return { error: 'invalid_email', field: 'email' };
   const ref = String(fields.ref ?? '').trim();
-  if (!/^sub_[\w-]{8,80}$/.test(ref)) return { error: 'missing_field', field: 'ref' };
+  if (!GOAL_REF.test(ref)) return { error: 'missing_field', field: 'ref' };
   return { entry: { kind: 'details', submission_id: ref, email, ...entry } };
+}
+
+const ticked = (fields, choices) => Object.keys(choices).filter((k) => String(fields[k] ?? '') === 'yes').map((k) => choices[k]);
+
+/** The sender's own goal: its reference and the email it was added with, or { error }. */
+function readOwn(fields) {
+  const email = String(fields.email ?? '').trim();
+  if (!looksLikeEmail(email) || email.length > LIMITS.email) return { error: 'invalid_email', field: 'email' };
+  const ref = String(fields.ref ?? '').trim();
+  if (!GOAL_REF.test(ref)) return { error: 'missing_field', field: 'ref' };
+  return { own: { ref, email } };
+}
+
+/** "What would help most with yours?" and "How could you help someone else?", or { error }. */
+export function readWants(fields) {
+  const wants = ticked(fields, HELP_CHOICES);
+  const ways = ticked(fields, OFFER_CHOICES);
+  if (!wants.length && !ways.length) return { error: 'missing_field', field: 'wants' };
+  const { own, error, field } = readOwn(fields);
+  if (error) return { error, field };
+  return { entry: { kind: 'wants', submission_id: own.ref, email: own.email, wants, ways } };
+}
+
+/**
+ * "I can help with that", one tap: the goal, and the helper's own goal to say who they are. Network OS
+ * takes the name, email and ways from that record, so nothing a caller types is carried.
+ */
+export function readOffer(fields) {
+  const goal_id = String(fields.goal_id ?? '').trim();
+  if (!/^[\w-]{4,80}$/.test(goal_id) || goal_id === SAMPLE_CARD.goal_id) return { error: 'missing_field', field: 'goal_id' };
+  const { own, error, field } = readOwn(fields);
+  if (error) return { error, field };
+  return { entry: { kind: 'offer', goal_id, ...own } };
 }
 
 function notSaved(saved, host) {
@@ -144,21 +197,30 @@ export async function onRequestPost({ request, env }) {
     return json({ ok: false, error: 'not_sent' }, 422);
   }
 
-  const details = String(fields.kind ?? '') === 'details';
-  const { entry, error, field } = details ? readDetails(fields) : readEntry(fields);
+  const kind = String(fields.kind ?? '');
+  // Each of these only acts on a goal the sender can name by reference AND email.
+  const onOwnGoal = kind === 'details' || kind === 'wants' || kind === 'offer';
+  const reader = { details: readDetails, wants: readWants, offer: readOffer }[kind] || readEntry;
+  const { entry, error, field } = reader(fields);
   if (error) return json({ ok: false, error, field }, 422);
 
-  // A checked "Tell us more" is not counted: it can only add to the sender's own goal (Network OS
-  // wants its reference AND email), and counting it would halve the goals one party's wifi can send.
-  const quota = details && lane === 'checked' ? 'ok' : await countSubmission(env, request, lane);
+  // Checked, these are not counted: they act only on the sender's own goal (Network OS wants its reference
+  // AND email), and counting them would use up the goals one party's wifi can send.
+  const quota = onOwnGoal && lane === 'checked' ? 'ok' : await countSubmission(env, request, lane);
   if (quota === 'over') return json({ ok: false, error: 'rate_limited' }, 429);
   if (quota === 'unreadable' && lane === 'unchecked') {
     return json({ ok: false, error: 'try_again', message: 'We could not add that just now. Please try again in a few minutes.' }, 503);
   }
 
-  if (details) {
-    const added = await postGoal(env, entry);
-    if (added.state !== 'ok' || added.data?.ok !== true) return notSaved(added, host);
+  if (onOwnGoal) {
+    const sent = await postGoal(env, kind === 'offer'
+      ? { submission_id: submissionId(), host, ...entry, test: isTestInquiry(fields, request.url, env) }
+      : entry);
+    if (kind === 'offer') {
+      if (sent.error === 'helper_not_found') return json({ ok: false, error: 'helper_not_found' }, 404);
+      if (sent.error === 'not_open' || sent.error === 'goal_not_found') return json({ ok: false, error: 'goal_not_open' }, 409);
+    }
+    if (sent.state !== 'ok' || sent.data?.ok !== true) return notSaved(sent, host);
     return json({ ok: true }, 200);
   }
 

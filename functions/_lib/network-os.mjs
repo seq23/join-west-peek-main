@@ -29,6 +29,24 @@
  *   GET  /api/intake/goals-2027[?include_test=1]  { ok, count, goals: [{ goal_id, goal, label }] }: shown
  *        cards only, never an email; hidden ones not counted; TEST rows only with include_test=1
  *
+ * /nye, next version (Scooter's flow of 25 Dec 2026, evening: replaces offer approval, the owner's message and
+ * the wall totals). The same goals-2027 door, built in west-peek-network-os by the same job. The live page
+ * shows the new steps and "I can help with that" only once the wall read carries `helping: true`, so neither
+ * can ship ahead of the side that saves it.
+ *   GET  .../goals-2027  adds  helping: true, and on each card open_to_intros (the owner ticked "Introduce me to
+ *        people who could help") and matched. No offer or match totals.
+ *   POST .../goals-2027  { kind: "wants", submission_id, email, wants: ["workshop" | "mastermind" | "dinner" |
+ *        "pitch"], ways: ["intro" | "feedback" | "call" | "advice"] }  -> { ok }, on that goal only when
+ *        submission_id and email match. `ways` is how this person could help someone else.
+ *   POST .../goals-2027  { kind: "details", submission_id, email, next_step, pain_point, industry, work,
+ *        linkedin, instagram, website } -> { ok }, same match
+ *   POST .../goals-2027  { kind: "offer", submission_id (new, replay guard), host, goal_id, ref, email, test }
+ *        -> { ok }. The helper is the goal whose submission id is `ref` with that `email`: their name, email and
+ *        `ways` come from that record. It lands flagged on the partner's goals sheet (who offered, their email,
+ *        the goal, how they can help); the partner makes every introduction by hand and marks it Matched.
+ *        Idempotent per helper and goal. Refused 404 helper_not_found, 404 goal_not_found, 409 not_open
+ *        (the owner is not open to introductions). No email is ever sent automatically, to anyone.
+ *
  * Each function answers a small result object and never throws: no outcome here may crash a page.
  * `state` is 'ok', 'not_found', 'not_configured' (no URL or secret on this deployment), 'refused'
  * (the door answered no, with its error) or 'unavailable' (network, timeout, a non-JSON answer).
@@ -128,7 +146,6 @@ export function fetchGoals(env, { includeTest = false } = {}) {
 export function postGoal(env, payload) {
   return call(env, 'POST', '/api/intake/goals-2027', payload, payload.submission_id);
 }
-
 /** One id per submission, so Network OS's replay guard turns a retry into the same record. */
 export function submissionId() {
   return `sub_${Date.now()}_${crypto.randomUUID()}`;

@@ -2,7 +2,9 @@
 /**
  * test:nye-goal: drives functions/api/nye-goal.js (the /nye goal wall) with a fake Turnstile, a fake
  * forms mailer and a fake Network OS door. Proves:
- *   - the public wall never carries an email, only goal_id, goal and label;
+ *   - the public wall never carries an email or a name, only named fields;
+ *   - "what would help" and the one-tap "I can help with that" refuse bad input, act only on a goal named
+ *     by reference and email, and never report a save the door did not confirm;
  *   - a wall that cannot be read says so (503, no count), never "0 goals";
  *   - a goal is public only when the spam read says 'real' AND the bot check passed; no model, a
  *     failed model or an unreachable bot check all keep it held;
@@ -18,7 +20,7 @@ import { writesToSheet } from '../functions/api/lead.js';
 const HOST = 'joinwestpeek.com';
 const PREVIEW = 'nye-2027-goals.west-peek-community.pages.dev';
 const GUEST = { name: 'Ada Guest', email: 'ada@gmail.com', city: 'Atlanta', describe: 'creative', goal: 'Finish the record' };
-const DETAILS = { kind: 'details', ref: 'sub_0123456789ab', email: 'ada@gmail.com', work: 'Producer', linkedin: '', instagram: '', website: '' };
+const DETAILS = { kind: 'details', ref: 'sub_0123456789ab', email: 'ada@gmail.com', next_step: '', pain_point: '', industry: '', work: 'Producer', linkedin: '', instagram: '', website: '' };
 
 const env = () => ({
   TURNSTILE_SITE_KEY: 'site-key',
@@ -74,17 +76,93 @@ function get(w, host = HOST) {
     .then(async (r) => ({ status: r.status, body: await r.json() }));
 }
 
+/** The door answers `reply`; the bot check still passes. */
+function wrapDoor(reply) {
+  const inner = globalThis.fetch;
+  return async (url, init) => (new URL(url).hostname === 'challenges.cloudflare.com' ? inner(url, init) : reply());
+}
+
 const cases = [];
 const test = (name, fn) => cases.push([name, fn]);
 
-test('the wall carries goal_id, goal and label only, never an email or a name', async () => {
+test('the wall carries named fields only, never an email or a name', async () => {
   const w = world();
   const r = await get(w);
   assert.equal(r.status, 200);
-  assert.deepEqual(r.body.goals, [{ goal_id: 'g1', goal: 'Ship it', label: 'A creative in Atlanta' }]);
+  assert.deepEqual(r.body.goals, [{ goal_id: 'g1', goal: 'Ship it', label: 'A creative in Atlanta', role: 'creative', open_to_intros: false, matched: false }]);
   assert.equal(r.body.count, 1);
   assert.equal(r.body.turnstile_site_key, 'site-key');
   assert.ok(!JSON.stringify(r.body).includes('@'));
+});
+
+const WALL = { ok: true, count: 1, goals: [{ goal_id: 'goal_1', goal: 'Ship it', label: 'A student in Memphis', open_to_intros: true, helper_email: 'leak@gmail.com' }] };
+const WANTS = { kind: 'wants', ref: 'sub_0123456789ab', email: 'ada@gmail.com', help_workshop: 'yes', help_pitch: 'yes', how_call: 'yes' };
+const OFFER = { kind: 'offer', goal_id: 'goal_1', ref: 'sub_0123456789ab', email: 'ada@gmail.com' };
+
+test('the new steps and offers stay off until Network OS says it can save them; no totals reach the page', async () => {
+  const off = await get(world({ wall: WALL }));
+  assert.deepEqual(off.body.features, []);
+  const on = await get(world({ wall: { ...WALL, helping: true, approved_offers: 2, matches: 1 } }));
+  assert.deepEqual(on.body.features, ['help', 'offers']);
+  assert.equal('approved_offers' in on.body || 'matches' in on.body, false);
+  assert.equal(on.body.goals[0].role, 'student');
+  assert.ok(!JSON.stringify(on.body).includes('@'));
+});
+
+test('only a preview without the Network OS side gets the labelled sample card', async () => {
+  assert.equal((await get(world({ wall: WALL }))).body.goals.some((g) => g.sample), false);
+  assert.equal((await get(world({ wall: WALL }), PREVIEW)).body.goals[0].sample, true);
+  assert.equal((await get(world({ wall: { ...WALL, helping: true } }), PREVIEW)).body.goals.some((g) => g.sample), false);
+});
+
+test('?form=1 answers the bot-check key without reading the wall', async () => {
+  const w = world();
+  const r = await onRequestGet({ request: new Request(`https://${HOST}/api/nye-goal?form=1`), env: w.env });
+  assert.deepEqual(await r.json(), { ok: true, turnstile_site_key: 'site-key' });
+  assert.equal(w.gets.length, 0);
+});
+
+test('"what would help" and "how could you help" are saved on the sender\'s own goal, and refused when empty or unaddressed', async () => {
+  const w = world();
+  assert.equal((await post(w, WANTS)).status, 200);
+  assert.deepEqual(w.posts[0], { kind: 'wants', submission_id: WANTS.ref, email: WANTS.email, wants: ['workshop', 'pitch'], ways: ['call'] });
+  const helperOnly = world();
+  assert.equal((await post(helperOnly, { ...WANTS, help_workshop: '', help_pitch: '' })).status, 200);
+  for (const bad of [{ help_workshop: '', help_pitch: '', how_call: '' }, { ref: 'nope' }, { email: 'x' }]) {
+    const n = world();
+    assert.equal((await post(n, { ...WANTS, ...bad })).status, 422, JSON.stringify(bad));
+    assert.equal(n.posts.length, 0);
+  }
+});
+
+test('one tap sends only the goal and who the sender is; nothing a caller types rides along', async () => {
+  const w = world();
+  assert.equal((await post(w, { ...OFFER, name: 'Forged Name', note: 'free text', how_intro: 'yes' })).status, 200);
+  const { submission_id, ...sent } = w.posts[0];
+  assert.match(submission_id, /^sub_/);
+  assert.notEqual(submission_id, OFFER.ref);
+  assert.deepEqual(sent, { kind: 'offer', host: HOST, goal_id: 'goal_1', ref: OFFER.ref, email: OFFER.email, test: false });
+  for (const bad of [{ ref: '' }, { ref: 'sub_1' }, { email: 'sam' }, { goal_id: '' }, { goal_id: 'sample' }, { goal_id: '../x' }]) {
+    const n = world();
+    assert.equal((await post(n, { ...OFFER, ...bad })).status, 422, JSON.stringify(bad));
+    assert.equal(n.posts.length, 0);
+  }
+});
+
+test('an offer is never reported saved when the door refused it or did not save it', async () => {
+  assert.equal((await post(world({ door: 'down' }), OFFER)).status, 503);
+  assert.equal((await post(world({ bot: 'failed' }), OFFER)).status, 400);
+  // Checked, it is not counted; unchecked, the daily cap holds.
+  assert.equal((await post(world({ quota: false }), OFFER)).status, 200);
+  assert.equal((await post(world({ quota: false }), OFFER, { token: '' })).status, 429);
+  for (const [code, status, error] of [['not_open', 409, 'goal_not_open'], ['goal_not_found', 404, 'goal_not_open'], ['helper_not_found', 404, 'helper_not_found']]) {
+    const n = world();
+    globalThis.fetch = wrapDoor(() => Response.json({ ok: false, error: code }, { status }));
+    const r = await post(n, OFFER);
+    assert.equal(r.body.error, error, code);
+    assert.equal(r.body.ok, false);
+  }
+  for (const form of ['nye_goal_help', 'nye_help_offer']) assert.equal(writesToSheet(HOST, form), false, form);
 });
 
 // The site keeps no copy of a form answer: the handler has no store to write one to.
@@ -202,7 +280,7 @@ test('"Tell us more" sends only the answers, the reference and the email to the 
   const r = await post(w, { ...DETAILS, linkedin: 'linkedin.com/in/ada', instagram: '@ada', website: 'ada.example' });
   assert.equal(r.status, 200);
   assert.deepEqual(r.body, { ok: true });
-  assert.deepEqual(w.posts, [{ kind: 'details', submission_id: 'sub_0123456789ab', email: 'ada@gmail.com', work: 'Producer', linkedin: 'linkedin.com/in/ada', instagram: '@ada', website: 'ada.example' }]);
+  assert.deepEqual(w.posts, [{ kind: 'details', submission_id: 'sub_0123456789ab', email: 'ada@gmail.com', next_step: '', pain_point: '', industry: '', work: 'Producer', linkedin: 'linkedin.com/in/ada', instagram: '@ada', website: 'ada.example' }]);
 });
 
 test('"Tell us more" with nothing filled, no reference, a bad email or a long answer is never posted', async () => {
@@ -212,6 +290,9 @@ test('"Tell us more" with nothing filled, no reference, a bad email or a long an
     [{ ref: '' }, 'missing_field'],
     [{ ref: 'sub_1' }, 'missing_field'],
     [{ email: 'nope' }, 'invalid_email'],
+    [{ next_step: 'x'.repeat(201) }, 'too_long'],
+    [{ pain_point: 'x'.repeat(201) }, 'too_long'],
+    [{ industry: 'x'.repeat(201) }, 'too_long'],
     [{ work: 'x'.repeat(121) }, 'too_long'],
     [{ linkedin: 'x'.repeat(241) }, 'too_long'],
     [{ instagram: 'x'.repeat(61) }, 'too_long'],

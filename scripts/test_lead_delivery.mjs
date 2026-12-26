@@ -1027,7 +1027,7 @@ try {
     const sheet = register.forms.filter((r) => r.repo === 'join-west-peek-main' && r.site === 'community' && r.destination === 'sheet' && r.form);
     // This check drives /api/lead, so it covers the forms /api/lead serves. A form with its own
     // handler is named here with the test that proves the same "no copy kept" promise for it.
-    const OWN_HANDLER = { nye_goal_2027: 'scripts/test_nye_goal.mjs', nye_goal_details: 'scripts/test_nye_goal.mjs' };
+    const OWN_HANDLER = { nye_goal_2027: 'scripts/test_nye_goal.mjs', nye_goal_details: 'scripts/test_nye_goal.mjs', nye_goal_help: 'scripts/test_nye_goal.mjs' };
     const forms = sheet.filter((r) => !OWN_HANDLER[r.form]);
     check('form answers: a community sheet form skipped here is not served by /api/lead',
       sheet.filter((r) => OWN_HANDLER[r.form]).every((r) => !String(r.via).startsWith('functions/api/lead.js')),

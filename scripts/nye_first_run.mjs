@@ -5,16 +5,17 @@
  * Every host: the demo's words are on the page, the wall reads, the count matches it, nothing errors.
  * Scooter's three edits (24 Dec 2026): his privacy line, the About link (followed) and the line under it.
  * The About link is underlined at rest and shows a ring on keyboard focus (25 Dec 2026).
- * A branch preview only: adds one TEST goal as a student with both introduction boxes ticked, sees the
- * form close, the guest's own card and the count go up, sends the "Tell us more" answers, reloads and
- * sees the count kept. The live wall is never written to.
+ * Scooter's flow of 25 Dec 2026, evening: the sticky-note wall (it stands still under a pop-up), and on a
+ * branch preview only: one TEST goal, the card pop-up, the two optional steps, "Who can you help" with its
+ * role filter and one tap, then a reload that still knows the guest ("Welcome back").
  */
 import { chromium } from "@playwright/test";
 
 const at = process.argv.indexOf("--url");
 const base = new URL(at > 0 ? process.argv[at + 1] : process.env.FIRST_RUN_URL || "").origin;
 const host = new URL(base).hostname;
-const preview = host.endsWith(".west-peek-community.pages.dev");
+// A branch preview, or a local server: the only places a TEST goal is ever added.
+const preview = host.endsWith(".west-peek-community.pages.dev") || host === "localhost";
 const fail = (what) => { throw new Error(what); };
 
 const browser = await chromium.launch();
@@ -22,6 +23,7 @@ try {
   const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
   const errors = [];
   page.on("pageerror", (e) => errors.push(e.message));
+  let wall;
   const open = async () => {
     const [res] = await Promise.all([
       page.waitForResponse((r) => r.url().endsWith("/api/nye-goal") && r.request().method() === "GET", { timeout: 30000 }),
@@ -29,6 +31,7 @@ try {
     ]);
     const body = await res.json();
     if (res.status() !== 200 || body.ok !== true) fail(`the wall did not read: ${res.status()} ${JSON.stringify(body)}`);
+    wall = body;
     return body.count;
   };
   const shows = async (n) => {
@@ -54,7 +57,7 @@ try {
   if ((await page.getByRole("heading", { name: "How this works" }).count()) !== 1) fail('/nye lost the heading "How this works"');
   const bold = page.locator(".nye-story p").first().locator("strong");
   if ((await bold.count()) !== 1 || (await bold.innerText()) !== "West Peek" || Number(await bold.evaluate((el) => getComputedStyle(el).fontWeight)) < 600) fail('"West Peek" is not bold in the first paragraph');
-  if (!text.includes("We keep your contact info private and only email you when we have something that can help you.")) fail("/nye is missing the new privacy line");
+  if (!text.includes("We keep your contact info private and only email you when we have something that can help you, like an invite to a West Peek event or small group built around goals like yours.")) fail("/nye is missing the new privacy line");
   if (/sell what you share/i.test(await page.locator("body").textContent())) fail("/nye still says the old privacy line");
   const about = page.getByRole("link", { name: "Learn more about West Peek" });
   if ((await about.getAttribute("href")) !== "/about") fail('"Learn more about West Peek" does not point to /about');
@@ -79,6 +82,17 @@ try {
   if (/lorem|todo|coming soon/i.test(text)) fail("/nye shows a placeholder");
   if (await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth)) fail("/nye scrolls sideways at 390px");
 
+  // Sticky notes, no offer or match totals, and no filter or offer button before a goal of your own.
+  if (wall.goals.length) {
+    const paper = await page.locator("[data-wall-list] .nye-card__body").first().evaluate((n) => ({ tilt: getComputedStyle(n).transform, tape: getComputedStyle(n, "::before").content }));
+    if (paper.tilt === "none" || paper.tape === "none") fail("the wall cards are not sticky notes");
+  }
+  const page1 = await page.locator("body").innerText();
+  if (/offers? approved|\d+ match(es)?\b|offers? of help/i.test(page1)) fail("/nye shows offer or match totals");
+  if (await page.locator("[data-filter]").isVisible() || await page.getByRole("button", { name: "I can help with that" }).count()) fail("a first visitor is offered the helping list before adding a goal");
+
+  const running = () => page.locator("[data-wall-list]").evaluate((l) => l.getAnimations({ subtree: true }).filter((a) => a.playState === "running" && a.effect.getTiming().iterations === Infinity).length);
+  const pop = page.locator("[data-pop]");
   if (preview) {
     const stamp = Date.now().toString(36);
     const goal = `TEST goal ${stamp}: first-run check`;
@@ -89,37 +103,120 @@ try {
     await page.fill("#nye-goal", goal);
     await page.check('input[name="intro_opt_in"]');
     await page.check('input[name="offer_opt_in"]');
-    // The bot check renders on the form and mints its token on submit.
-    const [res] = await Promise.all([
-      page.waitForResponse((r) => r.url().endsWith("/api/nye-goal") && r.request().method() === "POST", { timeout: 60000 }),
-      page.getByRole("button", { name: "Add your goal to the wall" }).click()
-    ]);
-    const saved = await res.json();
-    if (res.status() !== 200 || saved.ok !== true) fail(`the TEST goal was not saved: ${res.status()} ${JSON.stringify(saved)}`);
-    await page.locator(".nye-card--mine", { hasText: goal }).filter({ hasText: "A student in Brooklyn" }).waitFor({ timeout: 10000 });
-    await shows(before + 1);
-    await page.getByText("Your goal joined the wall. You opted in to receiving help. You opted in to offering help.").waitFor({ timeout: 10000 });
-    await page.locator("[data-added]").waitFor({ timeout: 10000 });
-    if (await page.locator("#nye-goal").isVisible()) fail("the goal form stayed open after the goal was added");
+    const posted = () => page.waitForResponse((r) => r.url().includes("/api/nye-goal") && r.request().method() === "POST", { timeout: 60000 });
+    const saves = async (answer, what) => {
+      const res = await answer;
+      const body = await res.json();
+      if (res.status() !== 200 || body.ok !== true) fail(`the TEST ${what} was not saved: ${res.status()} ${JSON.stringify(body)}`);
+      return body;
+    };
+    const first = posted();
+    await page.getByRole("button", { name: "Add your goal to the wall" }).click();
+    const saved = await saves(first, "goal");
 
-    // "Tell us more" is offered a few seconds later.
-    await page.getByRole("button", { name: "Tell us more" }).click({ timeout: 20000 });
-    if ((await page.locator("[data-work-label]").innerText()) !== "School") fail('a student is not asked for "School"');
-    await page.fill("#nye-work", "TEST School");
-    await page.fill("#nye-linkedin", "linkedin.com/in/test-first-run");
-    await page.fill("#nye-instagram", "@test_first_run");
-    await page.fill("#nye-website", "example.test");
-    const [more] = await Promise.all([
-      page.waitForResponse((r) => r.url().endsWith("/api/nye-goal") && r.request().method() === "POST", { timeout: 60000 }),
-      page.getByRole("button", { name: "Finish" }).click()
-    ]);
-    const added = await more.json();
-    if (more.status() !== 200 || added.ok !== true) fail(`the TEST details were not saved: ${more.status()} ${JSON.stringify(added)}`);
-    await page.getByText("Thanks for telling us more. Your goal is on the wall.").waitFor({ timeout: 10000 });
+    await pop.getByRole("heading", { name: /(on the wall|goal is in)/ }).waitFor({ timeout: 20000 });
+    if (await running()) fail("the wall kept moving behind the pop-up");
+    await pop.getByRole("button", { name: "Or see who you can help" }).waitFor({ timeout: 10000 });
+    // Closing the pop-up never loses the questions, and the top button now leads to helping.
+    await page.keyboard.press("Escape");
+    const block = page.locator("[data-added]");
+    const hero = page.locator(".nye-hero");
+    await block.getByRole("button", { name: "Or see who you can help" }).waitFor({ timeout: 5000 });
+    if (await hero.getByRole("link", { name: "Add your goal" }).isVisible()) fail('the top button still says "Add your goal" after a goal is added');
+    await hero.getByRole("button", { name: "See who you can help" }).waitFor({ timeout: 5000 });
+    await block.getByRole("button", { name: "Tell us more about your goal" }).click();
+    await pop.getByRole("button", { name: "Skip" }).waitFor({ timeout: 5000 });
+    await page.keyboard.press("Escape");
+    await block.getByRole("button", { name: "Tell us more about your goal" }).click();
+    await pop.getByRole("heading", { name: "Let’s accomplish this together, TEST." }).waitFor({ timeout: 10000 });
+    if (await page.locator("#nye-topic").count()) fail("the suggest-a-topic box is still there");
+    await pop.getByLabel("A workshop on it").check();
+    await pop.getByLabel("Offer advice").check();
+    // A preview whose Network OS side cannot save these yet skips them, and says so.
+    if (wall.features.includes("help")) {
+      const second = posted();
+      await pop.getByRole("button", { name: "Continue" }).click();
+      await saves(second, "what-would-help answers");
+    } else {
+      console.log("  what-would-help not sent: Network OS cannot save it yet");
+      await pop.getByRole("button", { name: "Skip" }).click();
+    }
+    await pop.getByRole("heading", { name: "Tell us a little more." }).waitFor({ timeout: 10000 });
+    await pop.getByLabel("What’s one thing that would move your goal forward?").fill("TEST next step");
+    await pop.getByLabel("What’s been the biggest pain point?").fill("TEST pain point");
+    await pop.getByLabel("What industry are you in?").fill("TEST industry");
+    await pop.getByLabel("Where do you work?").fill("TEST School");
+    await pop.getByLabel("LinkedIn").fill("linkedin.com/in/test-first-run");
+    await pop.getByLabel("Instagram").fill("@test_first_run");
+    await pop.getByLabel("Website").fill("example.test");
+    const third = posted();
+    await pop.getByRole("button", { name: "Finish" }).click();
+    await saves(third, "details");
+    await pop.getByRole("heading", { name: "Got it, TEST. Thank you." }).waitFor({ timeout: 10000 });
+
+    if (await block.locator("[data-tell-more]").isVisible()) fail("the questions are still offered after they were saved");
+    await pop.getByRole("button", { name: "See who you can help" }).click();
+    await page.getByRole("heading", { name: "Who can you help, TEST?" }).waitFor({ timeout: 10000 });
+    if (await page.locator(".nye-grid", { hasText: goal }).count()) fail("the guest is offered their own goal");
+    const listed = await page.locator(".nye-grid .nye-card__goal").allInnerTexts();
+    const closed = wall.goals.filter((g) => !g.open_to_intros).map((g) => `“${g.goal}”`);
+    if (listed.some((t) => closed.includes(t))) fail("a goal not open to introductions is listed");
+    for (const role of ["student", "creative", "entrepreneur", "professional", "investor"]) {
+      await page.selectOption("[data-filter]", role);
+      const labels = await page.locator(".nye-grid .nye-card__label").allInnerTexts();
+      const wanted = new RegExp(`^An? ${role} in `);
+      if (labels.some((l) => !wanted.test(l))) fail(`filtered to ${role}, the list shows ${JSON.stringify(labels)}`);
+      if (!labels.length && !(await page.locator("[data-browse-note]").isVisible())) fail(`filtered to ${role}, an empty list says nothing`);
+    }
+    await page.selectOption("[data-filter]", "");
+    // One tap, on an earlier TEST goal only: no real person is ever offered help by this walk.
+    const tap = page.locator(".nye-grid .nye-tile", { hasText: "TEST goal" }).getByRole("button", { name: "I can help with that" }).first();
+    if (wall.features.includes("offers") && await tap.count()) {
+      const fourth = posted();
+      await tap.click();
+      await saves(fourth, "offer");
+      await pop.getByText("If it’s a fit, Scooter will connect you by email himself. Nothing is sent automatically.").waitFor({ timeout: 10000 });
+      await pop.getByRole("button", { name: "Help someone else" }).click();
+      await page.getByRole("button", { name: "Offer sent" }).first().waitFor({ timeout: 5000 });
+      console.log("  one-tap TEST offer saved");
+    } else console.log("  offer not sent: no other TEST goal open to introductions, or Network OS cannot save offers yet");
+    await page.getByRole("button", { name: "Back to the wall" }).click();
+
     const after = await open();
-    if (after < before + 1) fail(`the count was not kept after a reload: ${before} then ${after}`);
-    await shows(after);
-    console.log(`  TEST goal ${saved.ref} and its details saved (${saved.wall_status}); count ${before} -> ${after} after reload`);
+    if (saved.wall_status === "shown" && after < before + 1) fail(`the count was not kept after a reload: ${before} then ${after}`);
+    await page.getByRole("heading", { name: "Welcome back, TEST." }).waitFor({ timeout: 10000 });
+    if (await page.locator("#nye-goal").isVisible()) fail("a returning guest is asked to fill the form again");
+    if (await hero.getByRole("link", { name: "Add your goal" }).isVisible()) fail('a returning guest is asked to "Add your goal"');
+    if (await block.locator("[data-tell-more]").isVisible()) fail("a returning guest who saved answers is asked again");
+    await hero.getByRole("button", { name: "See who you can help" }).click();
+    await page.getByRole("heading", { name: "Who can you help, TEST?" }).waitFor({ timeout: 10000 });
+    // The wall now carries this guest's own goal: it is still not theirs to help with.
+    await page.locator(".nye-grid .nye-tile").first().waitFor({ timeout: 10000 });
+    if (await page.locator(".nye-grid", { hasText: goal }).count()) fail("the guest is offered their own goal after a reload");
+    await page.goBack();
+    await page.getByRole("button", { name: "Not you? Add your own goal" }).click();
+    await page.locator("#nye-goal").waitFor({ timeout: 5000 });
+    await hero.getByRole("link", { name: "Add your goal" }).waitFor({ timeout: 5000 });
+
+    // A guest not open to helping: the questions stay reachable, no helping list, no second "Add your goal".
+    await page.fill("#nye-name", "TEST Closed");
+    await page.fill("#nye-email", `first-run-nye-closed-${stamp}@example.test`);
+    await page.fill("#nye-city", "Brooklyn");
+    await page.fill("#nye-goal", `TEST goal ${stamp}: not open to helping`);
+    const shut = posted();
+    await page.getByRole("button", { name: "Add your goal to the wall" }).click();
+    await saves(shut, "second goal");
+    await pop.getByRole("heading", { name: /(on the wall|goal is in)/ }).waitFor({ timeout: 20000 });
+    await page.keyboard.press("Escape");
+    const reachable = async (when) => {
+      await block.getByRole("button", { name: "Tell us more about your goal" }).waitFor({ timeout: 10000 });
+      if (await hero.getByRole("link", { name: "Add your goal" }).isVisible()) fail(`${when}: "Add your goal" still shows`);
+      if (await page.getByRole("button", { name: /see who you can help/i }).count()) fail(`${when}: a guest not open to helping is offered the list`);
+    };
+    await reachable("after adding");
+    await open();
+    await reachable("on return");
+    console.log(`  TEST goal ${saved.ref} and its answers saved (${saved.wall_status}); count ${before} -> ${after} after reload`);
   }
   if (errors.length) fail(`page errors: ${errors.join(" | ")}`);
   console.log(`FIRST_RUN OK /nye on ${host}${preview ? " with a TEST goal" : " (read only)"}`);

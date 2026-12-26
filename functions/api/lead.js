@@ -183,7 +183,7 @@ export function siteForHost(hostname) {
  */
 // 'nye_goal_2027' and 'nye_goal_details' (the /nye goal wall) are saved by functions/api/nye-goal.js
 // through Network OS, which writes the contact itself: a second write from here would skip that door's checks.
-export const NEVER_SHEET_FORMS = ['give_and_take_ask', 'give_and_take_offer', 'nye_goal_2027', 'nye_goal_details', FORM_LEAD_TYPE];
+export const NEVER_SHEET_FORMS = ['give_and_take_ask', 'give_and_take_offer', 'nye_goal_2027', 'nye_goal_details', 'nye_goal_help', 'nye_help_offer', FORM_LEAD_TYPE];
 
 export function writesToSheet(hostname, form) {
   if (form && NEVER_SHEET_FORMS.includes(String(form).trim())) return false;
