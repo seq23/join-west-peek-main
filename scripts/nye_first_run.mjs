@@ -45,7 +45,7 @@ try {
   const before = await open();
   await shows(before);
   const text = await page.locator("body").innerText();
-  for (const words of ["What’s your goal", "Learn more about West Peek"]) {
+  for (const words of ["What do you want to accomplish in 2027?", "Learn more about West Peek"]) {
     if (!text.includes(words)) fail(`/nye is missing "${words}"`);
   }
   // Scooter's letter under "How this works" (his email of 25 Dec 2026), word for word, "West Peek" in bold.
@@ -186,16 +186,17 @@ try {
       const shown = (await tile.locator(".nye-tile__words").innerText()).trim();
       if (shown !== (pick.need || "They haven’t said what they need yet.")) fail(`the card shows the need as ${JSON.stringify(shown)}`);
       await page.waitForTimeout(600);
+      if (shots) { await tile.scrollIntoViewIfNeeded(); await page.screenshot({ path: `${shots}/preview-wall-need-390.png` }); }
       // The failure line, on purpose: this POST is answered inside the browser and reaches no server.
       const down = (route) => route.request().method() === "POST" ? route.fulfill({ status: 503, json: { ok: false, error: "not_saved" } }) : route.fallback();
-      await page.route("**/api/nye-goal", down);
+      const offerPost = (url) => url.pathname === "/api/nye-goal"; // the form posts to ?form=1
+      await page.route(offerPost, down);
       await tile.getByRole("button", { name: "I can help" }).click();
       const line = page.locator("[data-offer-form] [data-form-status]");
       await line.getByText("Sorry, something went wrong.").waitFor({ timeout: 60000 });
       if ((await line.innerText()).trim() !== "Sorry, something went wrong. Please try again later.") fail(`a failed offer reads ${JSON.stringify(await line.innerText())}`);
       if (shots) await page.screenshot({ path: `${shots}/preview-failed-390.png` });
-      await page.unroute("**/api/nye-goal", down);
-      if (shots) { await tile.scrollIntoViewIfNeeded(); await page.screenshot({ path: `${shots}/preview-wall-need-390.png` }); }
+      await page.unroute(offerPost, down);
       const fourth = posted();
       await tile.getByRole("button", { name: "I can help" }).click();
       await saves(fourth, "offer");
