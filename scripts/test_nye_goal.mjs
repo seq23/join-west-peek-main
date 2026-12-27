@@ -3,7 +3,7 @@
  * test:nye-goal: drives functions/api/nye-goal.js (the /nye goal wall) with a fake Turnstile, a fake
  * forms mailer and a fake Network OS door. Proves:
  *   - the public wall never carries an email or a name, only named fields;
- *   - "what would help" and the one-tap "I can help with that" refuse bad input, act only on a goal named
+ *   - "what would help" and the one-tap "I can help" refuse bad input, act only on a goal named
  *     by reference and email, and never report a save the door did not confirm;
  *   - a wall that cannot be read says so (503, no count), never "0 goals";
  *   - a goal is public only when the spam read says 'real' AND the bot check passed; no model, a
@@ -19,8 +19,8 @@ import { writesToSheet } from '../functions/api/lead.js';
 
 const HOST = 'joinwestpeek.com';
 const PREVIEW = 'nye-2027-goals.west-peek-community.pages.dev';
-const GUEST = { name: 'Ada Guest', email: 'ada@gmail.com', city: 'Atlanta', describe: 'creative', goal: 'Finish the record' };
-const DETAILS = { kind: 'details', ref: 'sub_0123456789ab', email: 'ada@gmail.com', next_step: '', pain_point: '', industry: '', work: 'Producer', linkedin: '', instagram: '', website: '' };
+const GUEST = { name: 'Ada Guest', email: 'ada@gmail.com', city: 'Atlanta', describe: 'creative', goal: 'Finish the record', need: 'Introductions to two labels' };
+const DETAILS = { kind: 'details', ref: 'sub_0123456789ab', email: 'ada@gmail.com', pain_point: '', industry: '', work: 'Producer', linkedin: '', instagram: '', website: '' };
 
 const env = () => ({
   TURNSTILE_SITE_KEY: 'site-key',
@@ -90,6 +90,7 @@ test('the wall carries named fields only, never an email or a name', async () =>
   const r = await get(w);
   assert.equal(r.status, 200);
   assert.deepEqual(r.body.goals, [{ goal_id: 'g1', goal: 'Ship it', label: 'A creative in Atlanta', role: 'creative', open_to_intros: false, matched: false }]);
+  assert.ok(!('need' in r.body.goals[0]));
   assert.equal(r.body.count, 1);
   assert.equal(r.body.turnstile_site_key, 'site-key');
   assert.ok(!JSON.stringify(r.body).includes('@'));
@@ -230,6 +231,38 @@ test('each introduction box is off unless ticked, and each is stored by its own 
   assert.deepEqual([help.posts[0].intro_opt_in, help.posts[0].offer_help], [false, true]);
 });
 
+test('the second question is required, capped at 180 and free of contact details, and travels with the goal', async () => {
+  for (const [need, error] of [
+    ['', 'missing_field'],
+    ['   ', 'missing_field'],
+    ['x'.repeat(181), 'too_long'],
+    ['Email me at ada@gmail.com', 'contact_in_goal'],
+    ['Call 404 555 0100', 'contact_in_goal'],
+    ['See https://ada.example', 'contact_in_goal'],
+    ['DM @adaguest', 'contact_in_goal']
+  ]) {
+    const w = world();
+    const r = await post(w, { need });
+    assert.deepEqual([r.status, r.body.error, r.body.field], [422, error, 'need'], need.slice(0, 40));
+    assert.equal(w.posts.length, 0);
+  }
+  const w = world();
+  assert.equal((await post(w, { need: 'x'.repeat(180) })).status, 200);
+  assert.equal(w.posts[0].need, 'x'.repeat(180));
+});
+
+test('what somebody needs reaches the wall only on a goal open to introductions, and nothing else private does', async () => {
+  const card = { label: 'A creative in Atlanta', need: 'A lawyer', email: 'leak@gmail.com', pain_point: 'private', work: 'private' };
+  const w = world({ wall: { ok: true, count: 3, goals: [
+    { ...card, goal_id: 'open', goal: 'One', open_to_intros: true },
+    { ...card, goal_id: 'closed', goal: 'Two', open_to_intros: false },
+    { ...card, goal_id: 'old', goal: 'Three', open_to_intros: true, need: undefined }
+  ] } });
+  const { goals } = (await get(w)).body;
+  assert.deepEqual(goals.map((g) => g.need), ['A lawyer', undefined, '']);
+  assert.ok(!JSON.stringify(goals).includes('private') && !JSON.stringify(goals).includes('@'));
+});
+
 test('a wall name sent by an old page is dropped: the label is always role and city', async () => {
   const w = world();
   const r = await post(w, { wall_name: 'Ada G.' });
@@ -280,7 +313,7 @@ test('"Tell us more" sends only the answers, the reference and the email to the 
   const r = await post(w, { ...DETAILS, linkedin: 'linkedin.com/in/ada', instagram: '@ada', website: 'ada.example' });
   assert.equal(r.status, 200);
   assert.deepEqual(r.body, { ok: true });
-  assert.deepEqual(w.posts, [{ kind: 'details', submission_id: 'sub_0123456789ab', email: 'ada@gmail.com', next_step: '', pain_point: '', industry: '', work: 'Producer', linkedin: 'linkedin.com/in/ada', instagram: '@ada', website: 'ada.example' }]);
+  assert.deepEqual(w.posts, [{ kind: 'details', submission_id: 'sub_0123456789ab', email: 'ada@gmail.com', pain_point: '', industry: '', work: 'Producer', linkedin: 'linkedin.com/in/ada', instagram: '@ada', website: 'ada.example' }]);
 });
 
 test('"Tell us more" with nothing filled, no reference, a bad email or a long answer is never posted', async () => {
@@ -290,7 +323,6 @@ test('"Tell us more" with nothing filled, no reference, a bad email or a long an
     [{ ref: '' }, 'missing_field'],
     [{ ref: 'sub_1' }, 'missing_field'],
     [{ email: 'nope' }, 'invalid_email'],
-    [{ next_step: 'x'.repeat(201) }, 'too_long'],
     [{ pain_point: 'x'.repeat(201) }, 'too_long'],
     [{ industry: 'x'.repeat(201) }, 'too_long'],
     [{ work: 'x'.repeat(121) }, 'too_long'],

@@ -20,6 +20,7 @@
 .nye-main section { scroll-margin-top: 16px; }
 .nye-hero { text-align: center; padding: 32px 0 48px; }
 .nye-hero h1 { margin: 12px 0 18px; }
+.nye .nye-hero h1.nye-question { font-size: clamp(2.2rem, 8.4vw, 4.4rem); text-wrap: balance; }
 .nye-lead { max-width: 34rem; margin: 0 auto 24px; font-size: 1.05rem; }
 .nye-btn { display: inline-flex; align-items: center; justify-content: center; min-height: 48px; padding: 0 28px; border: 0; border-radius: 999px; background: var(--nye-ink); color: #fff; font: inherit; font-weight: 700; text-decoration: none; cursor: pointer; }
 /* Two classes, so the shared page link colour (.wpc-body a) never recolours the button. */
@@ -69,6 +70,7 @@
 .nye-pop::backdrop { background: rgba(63, 48, 46, 0.45); }
 .nye-x { position: absolute; right: 8px; top: 6px; width: 44px; height: 44px; border: 0; background: none; font-size: 24px; color: var(--nye-ink); cursor: pointer; }
 .nye .nye-pop h2 { font-size: 1.7rem; padding: 0 24px; text-align: center; }
+.nye .nye-pop h2.nye-said { margin: 0 0 6px; padding: 0 4px; font-size: 1.2rem; line-height: 1.4; letter-spacing: -0.01em; }
 .nye .nye-pop [data-step="help"] h2, .nye .nye-pop [data-step="details"] h2 { padding: 0 24px 0 0; text-align: left; }
 .nye-pop h2:focus { outline: none; }
 .nye-pop p { margin: 12px 0; }
@@ -96,8 +98,6 @@
 .nye-actions { display: flex; flex-wrap: wrap; gap: 16px; align-items: center; margin-top: 18px; }
 .nye .nye-pop a { color: var(--nye-olive); }
 .nye .nye-pop p.nye-tick { display: flex; align-items: center; justify-content: center; width: 56px; height: 56px; margin: 0 auto 12px; border-radius: 50%; background: var(--nye-olive); color: #fff; font-size: 28px; }
-.nye-goalquote { text-align: left; font-weight: 700; color: var(--nye-ink); border-left: 3px solid var(--nye-olive); padding-left: 12px; overflow-wrap: anywhere; }
-.nye-goalquote small { display: block; font-weight: 400; font-size: 0.78rem; color: #6a6f62; }
 
 /* "Who can you help". */
 .nye-browse { padding-top: 16px; }
@@ -113,6 +113,9 @@
 .nye-tile .nye-card__label { margin: 8px 0 0; padding-top: 0; }
 .nye-tile .nye-btn { margin-top: auto; }
 .nye-tile__gap { flex: 1; min-height: 14px; }
+.nye-tile__need { align-self: stretch; margin-bottom: 12px; border-left: 3px solid var(--nye-olive); padding-left: 12px; }
+.nye-tile .nye-tile__ask { font-size: 0.78rem; color: #6a6f62; }
+.nye-tile .nye-tile__words { font-weight: 700; color: var(--nye-ink); }
 /* A class with its own display would otherwise show what the page has hidden. */
 .nye [hidden] { display: none !important; }
 

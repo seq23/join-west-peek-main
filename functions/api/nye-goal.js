@@ -9,7 +9,7 @@
  *         their record). It is not /api/lead on purpose: that route emails the partners. With
  *         kind=details it adds the optional "Tell us a little more" answers to the sender's own goal;
  *         kind=wants adds what would help most and how they could help; kind=offer is the one-tap
- *         "I can help with that": the sender is named by their own goal's reference and email, and it
+ *         "I can help": the sender is named by their own goal's reference and email, and it
  *         lands flagged on the partner's goals sheet. Nothing here sends an introduction or any email.
  *
  * Same guards as the site's other forms (functions/api/lead.js): same origin, Turnstile, honeypot,
@@ -26,15 +26,15 @@ import { fetchGoals, postGoal, submissionId } from '../_lib/network-os.mjs';
 
 export const FORM_NAME = 'nye_goal_2027';
 // The same limits the Network OS door holds (functions/api/intake/goals-2027.ts there).
-export const LIMITS = { name: 80, email: 140, city: 40, describe: 40, goal: 180 };
+export const LIMITS = { name: 80, email: 140, city: 40, describe: 40, goal: 180, need: 180 };
 // The optional "Tell us more" answers, asked after the goal is saved. Never shown on the wall.
-export const DETAIL_LIMITS = { next_step: 200, pain_point: 200, industry: 200, work: 120, linkedin: 240, instagram: 60, website: 240 };
+export const DETAIL_LIMITS = { pain_point: 200, industry: 200, work: 120, linkedin: 240, instagram: 60, website: 240 };
 // What the owner can tick after a goal is in, and how they could help someone else. Form field -> stored value.
 export const HELP_CHOICES = { help_workshop: 'workshop', help_mastermind: 'mastermind', help_dinner: 'dinner', help_pitch: 'pitch' };
 export const OFFER_CHOICES = { how_intro: 'intro', how_feedback: 'feedback', how_call: 'call', how_advice: 'advice' };
 const GOAL_REF = /^sub_[\w-]{8,80}$/;
 // Shown on a preview only, while Network OS cannot mark a real goal open to introductions.
-const SAMPLE_CARD = { goal_id: 'sample', goal: 'Sample: open a neighborhood bakery', label: 'An entrepreneur in Atlanta', role: 'entrepreneur', open_to_intros: true, matched: false, sample: true };
+const SAMPLE_CARD = { goal_id: 'sample', goal: 'Sample: open a neighborhood bakery', label: 'An entrepreneur in Atlanta', need: 'Sample: an introduction to a landlord', role: 'entrepreneur', open_to_intros: true, matched: false, sample: true };
 // The describe choices and how each reads on the wall, as Network OS words it (functions/_shared/goals.ts there).
 // '' and 'community member' are what a page cached from before the five roles can still send.
 const DESCRIPTORS = {
@@ -44,7 +44,7 @@ const DESCRIPTORS = {
 const DESCRIBES = ['', ...Object.keys(DESCRIPTORS)];
 // The wall's "I want to help [role]" filter. The role is already public: it opens each card's label.
 const roleOf = (label) => Object.keys(DESCRIPTORS).find((k) => k !== 'community member' && label.startsWith(`${DESCRIPTORS[k]} in `)) || '';
-// The wall shows goal, role and city, so those two typed fields refuse contact details (Scooter's demo).
+// The wall shows goal, need, role and city, so those typed fields refuse contact details (Scooter's demo).
 const CITY_ALLOWED = /^[\p{L}\p{M}\s.,’'()-]+$/u;
 const CONTACT_IN_GOAL = /@|(?:\+?\d[\s().-]*){7,}|https?:\/\//i;
 const MAX_BODY_BYTES = 16 * 1024;
@@ -79,7 +79,9 @@ export async function onRequestGet({ request, env }) {
   // Named fields only: whatever else the door ever sends stays server-side.
   const goals = data.goals.map((g) => ({
     goal_id: String(g.goal_id), goal: String(g.goal), label: String(g.label), role: roleOf(String(g.label)),
-    open_to_intros: g.open_to_intros === true, matched: g.matched === true
+    open_to_intros: g.open_to_intros === true, matched: g.matched === true,
+    // What they need help with: only a goal open to introductions can be offered help, so only it says.
+    ...(g.open_to_intros === true ? { need: String(g.need || '') } : {})
   }));
   // Network OS says `helping` only once it can save the answers and one-tap offers.
   const features = data.helping === true ? ['help', 'offers'] : [];
@@ -112,16 +114,16 @@ function readLines(fields, limits) {
   return { entry };
 }
 
-/** The five things a guest types, or { error } naming the first one that is wrong. */
+/** The six things a guest types, or { error } naming the first one that is wrong. */
 export function readEntry(fields) {
   const { entry, error, field } = readLines(fields, LIMITS);
   if (error) return { error, field };
-  for (const key of ['name', 'email', 'city', 'goal']) {
+  for (const key of ['name', 'email', 'city', 'goal', 'need']) {
     if (!entry[key]) return { error: 'missing_field', field: key };
   }
   if (!looksLikeEmail(entry.email)) return { error: 'invalid_email', field: 'email' };
   if (!CITY_ALLOWED.test(entry.city)) return { error: 'invalid_city', field: 'city' };
-  if (CONTACT_IN_GOAL.test(entry.goal)) return { error: 'contact_in_goal', field: 'goal' };
+  for (const key of ['goal', 'need']) if (CONTACT_IN_GOAL.test(entry[key])) return { error: 'contact_in_goal', field: key };
   entry.describe = entry.describe.toLowerCase();
   if (!DESCRIBES.includes(entry.describe)) return { error: 'invalid', field: 'describe' };
   return { entry };
@@ -161,7 +163,7 @@ export function readWants(fields) {
 }
 
 /**
- * "I can help with that", one tap: the goal, and the helper's own goal to say who they are. Network OS
+ * "I can help", one tap: the goal, and the helper's own goal to say who they are. Network OS
  * takes the name, email and ways from that record, so nothing a caller types is carried.
  */
 export function readOffer(fields) {

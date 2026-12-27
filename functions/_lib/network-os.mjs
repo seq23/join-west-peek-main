@@ -30,11 +30,13 @@
  *        cards only, never an email; hidden ones not counted; TEST rows only with include_test=1
  *
  * /nye, next version (Scooter's flow of 25 Dec 2026, evening: replaces offer approval, the owner's message and
- * the wall totals). The same goals-2027 door, built in west-peek-network-os by the same job. The live page
- * shows the new steps and "I can help with that" only once the wall read carries `helping: true`, so neither
- * can ship ahead of the side that saves it.
+ * the wall totals; his 27 Dec tweak adds `need`). The same goals-2027 door, built in west-peek-network-os by
+ * the same job. The live page shows the new steps and "Offer help" only once the wall read carries
+ * `helping: true`, so neither can ship ahead of the side that saves it.
+ *   POST .../goals-2027  one goal also takes  need  ("What specifically do you need help with most", 180
+ *        characters). An older side ignores it.
  *   GET  .../goals-2027  adds  helping: true, and on each card open_to_intros (the owner ticked "Introduce me to
- *        people who could help") and matched. No offer or match totals.
+ *        people who could help"), matched, and need on open cards only. No offer or match totals.
  *   POST .../goals-2027  { kind: "wants", submission_id, email, wants: ["workshop" | "mastermind" | "dinner" |
  *        "pitch"], ways: ["intro" | "feedback" | "call" | "advice"] }  -> { ok }, on that goal only when
  *        submission_id and email match. `ways` is how this person could help someone else.
@@ -43,7 +45,8 @@
  *   POST .../goals-2027  { kind: "offer", submission_id (new, replay guard), host, goal_id, ref, email, test }
  *        -> { ok }. The helper is the goal whose submission id is `ref` with that `email`: their name, email and
  *        `ways` come from that record. It lands flagged on the partner's goals sheet (who offered, their email,
- *        the goal, how they can help); the partner makes every introduction by hand and marks it Matched.
+ *        the goal, what its owner said they need, how the helper can help); the partner makes every introduction
+ *        by hand and marks it Matched.
  *        Idempotent per helper and goal. Refused 404 helper_not_found, 404 goal_not_found, 409 not_open
  *        (the owner is not open to introductions). No email is ever sent automatically, to anyone.
  *

@@ -8,6 +8,8 @@
  * Scooter's flow of 25 Dec 2026, evening: the sticky-note wall (it stands still under a pop-up), and on a
  * branch preview only: one TEST goal, the card pop-up, the two optional steps, "Who can you help" with its
  * role filter and one tap, then a reload that still knows the guest ("Welcome back").
+ * His change of 27 Dec 2026: the second question, and "Offer help", the need, then "I can help" with the
+ * sent line; one offer is failed on purpose (nothing leaves the browser) to see the failure line alone.
  */
 import { chromium } from "@playwright/test";
 
@@ -16,6 +18,7 @@ const base = new URL(at > 0 ? process.argv[at + 1] : process.env.FIRST_RUN_URL |
 const host = new URL(base).hostname;
 // A branch preview, or a local server: the only places a TEST goal is ever added.
 const preview = host.endsWith(".west-peek-community.pages.dev") || host === "localhost";
+const shots = process.env.NYE_SHOTS;
 const fail = (what) => { throw new Error(what); };
 
 const browser = await chromium.launch();
@@ -89,7 +92,7 @@ try {
   }
   const page1 = await page.locator("body").innerText();
   if (/offers? approved|\d+ match(es)?\b|offers? of help/i.test(page1)) fail("/nye shows offer or match totals");
-  if (await page.locator("[data-filter]").isVisible() || await page.getByRole("button", { name: "I can help with that" }).count()) fail("a first visitor is offered the helping list before adding a goal");
+  if (await page.locator("[data-filter]").isVisible() || await page.getByRole("button", { name: /^(Offer help|I can help)$/ }).count()) fail("a first visitor is offered the helping list before adding a goal");
 
   const running = () => page.locator("[data-wall-list]").evaluate((l) => l.getAnimations({ subtree: true }).filter((a) => a.playState === "running" && a.effect.getTiming().iterations === Infinity).length);
   const pop = page.locator("[data-pop]");
@@ -101,6 +104,11 @@ try {
     await page.fill("#nye-city", "Brooklyn");
     await page.selectOption("#nye-describe", "student");
     await page.fill("#nye-goal", goal);
+    await page.fill("#nye-need", `TEST need ${stamp}: help setting up AI`);
+    if (shots) {
+      await page.evaluate(() => window.scrollBy(0, document.querySelector('label[for="nye-goal"]').getBoundingClientRect().top - 90));
+      await page.screenshot({ path: `${shots}/preview-form-390.png` });
+    }
     await page.check('input[name="intro_opt_in"]');
     await page.check('input[name="offer_opt_in"]');
     const posted = () => page.waitForResponse((r) => r.url().includes("/api/nye-goal") && r.request().method() === "POST", { timeout: 60000 });
@@ -142,7 +150,6 @@ try {
       await pop.getByRole("button", { name: "Skip" }).click();
     }
     await pop.getByRole("heading", { name: "Tell us a little more." }).waitFor({ timeout: 10000 });
-    await pop.getByLabel("What’s one thing that would move your goal forward?").fill("TEST next step");
     await pop.getByLabel("What’s been the biggest pain point?").fill("TEST pain point");
     await pop.getByLabel("What industry are you in?").fill("TEST industry");
     await pop.getByLabel("Where do you work?").fill("TEST School");
@@ -169,16 +176,34 @@ try {
       if (!labels.length && !(await page.locator("[data-browse-note]").isVisible())) fail(`filtered to ${role}, an empty list says nothing`);
     }
     await page.selectOption("[data-filter]", "");
-    // One tap, on an earlier TEST goal only: no real person is ever offered help by this walk.
-    const tap = page.locator(".nye-grid .nye-tile", { hasText: "TEST goal" }).getByRole("button", { name: "I can help with that" }).first();
-    if (wall.features.includes("offers") && await tap.count()) {
+    // One tap, on an earlier TEST goal only: no real person is ever offered help by this walk. A TEST goal
+    // that already says what it needs is taken first, so the offer record carries a need.
+    const tests = wall.goals.filter((g) => g.goal.startsWith("TEST goal") && g.open_to_intros && g.goal !== goal);
+    const pick = tests.find((g) => /^TEST need/.test(g.need || "")) || tests[0];
+    if (wall.features.includes("offers") && pick) {
+      const tile = page.locator(".nye-grid .nye-tile", { hasText: `“${pick.goal}”` }).first();
+      await tile.getByRole("button", { name: "Offer help" }).click();
+      const shown = (await tile.locator(".nye-tile__words").innerText()).trim();
+      if (shown !== (pick.need || "They haven’t said what they need yet.")) fail(`the card shows the need as ${JSON.stringify(shown)}`);
+      await page.waitForTimeout(600);
+      // The failure line, on purpose: this POST is answered inside the browser and reaches no server.
+      const down = (route) => route.request().method() === "POST" ? route.fulfill({ status: 503, json: { ok: false, error: "not_saved" } }) : route.fallback();
+      await page.route("**/api/nye-goal", down);
+      await tile.getByRole("button", { name: "I can help" }).click();
+      const line = page.locator("[data-offer-form] [data-form-status]");
+      await line.getByText("Sorry, something went wrong.").waitFor({ timeout: 60000 });
+      if ((await line.innerText()).trim() !== "Sorry, something went wrong. Please try again later.") fail(`a failed offer reads ${JSON.stringify(await line.innerText())}`);
+      if (shots) await page.screenshot({ path: `${shots}/preview-failed-390.png` });
+      await page.unroute("**/api/nye-goal", down);
+      if (shots) { await tile.scrollIntoViewIfNeeded(); await page.screenshot({ path: `${shots}/preview-wall-need-390.png` }); }
       const fourth = posted();
-      await tap.click();
+      await tile.getByRole("button", { name: "I can help" }).click();
       await saves(fourth, "offer");
-      await pop.getByText("If it’s a fit, Scooter will connect you by email himself. Nothing is sent automatically.").waitFor({ timeout: 10000 });
+      await pop.getByRole("heading", { name: "Your offer to help has been sent to Scooter and the West Peek team. If it's a good fit, they'll make the connection.", exact: true }).waitFor({ timeout: 10000 });
+      if (shots) await page.screenshot({ path: `${shots}/preview-sent-390.png` });
       await pop.getByRole("button", { name: "Help someone else" }).click();
       await page.getByRole("button", { name: "Offer sent" }).first().waitFor({ timeout: 5000 });
-      console.log("  one-tap TEST offer saved");
+      console.log(`  one-tap TEST offer saved on ${pick.goal_id}, need shown: ${shown}`);
     } else console.log("  offer not sent: no other TEST goal open to introductions, or Network OS cannot save offers yet");
     await page.getByRole("button", { name: "Back to the wall" }).click();
 
@@ -203,6 +228,7 @@ try {
     await page.fill("#nye-email", `first-run-nye-closed-${stamp}@example.test`);
     await page.fill("#nye-city", "Brooklyn");
     await page.fill("#nye-goal", `TEST goal ${stamp}: not open to helping`);
+    await page.fill("#nye-need", `TEST need ${stamp}: nobody should see this`);
     const shut = posted();
     await page.getByRole("button", { name: "Add your goal to the wall" }).click();
     await saves(shut, "second goal");

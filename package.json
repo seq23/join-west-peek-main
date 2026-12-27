@@ -7,6 +7,7 @@
     "validate": "npm run build && npm run test:lead && npm run test:nye-goal && npm run test:lead-watch && npm run test:give-take-setup && npm run test:network-os-link && npm run test:dashboard && npm run validate:dashboard-privacy && npm run validate:forms && npm run validate:disclosure && npm run validate:ventures-isolation && npm run validate:community-site && npm run validate:site-words",
     "validate:forms": "node scripts/validate_forms.mjs",
     "test:nye-goal": "node scripts/test_nye_goal.mjs",
+    "test:nye-page": "node scripts/test_nye_page.mjs",
     "validate:disclosure": "node scripts/validate_disclosure.mjs",
     "validate:ventures-isolation": "node scripts/validate_ventures_isolation.mjs",
     "lastmod": "node scripts/lastmod_from_git.mjs",

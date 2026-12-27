@@ -8,6 +8,7 @@
   var ENDPOINT = '/api/nye-goal';
   var SPEED = 30; // px a second
   var GAP = 24;
+  var DOUBLE_TAP_MS = 500;
   var DESCRIPTORS = { creative: 'A creative', entrepreneur: 'An entrepreneur', professional: 'A professional', student: 'A student', investor: 'An investor' };
 
   var wall = document.querySelector('[data-wall]');
@@ -44,6 +45,8 @@
   var helping = false; // Network OS can save answers and offers
   var me = remembered(); // { ref, email, first, goal, label, open, told, offered: [goal_id] }
   var sending = null; // the card an offer is being sent for
+  var opened = {}; // goal_id -> when its "Offer help" was tapped, so the need is showing
+  var gone = false; // the remembered goal is no longer known, so the form comes back on the wall
   var addedLine = ''; // said under the added goal whatever buttons show; empty once there is nothing to add
 
   function el(tag, className, text) {
@@ -298,7 +301,7 @@
   function helpable() {
     return goals.filter(function (g) { return g.open_to_intros && !(me && same(g, me)); });
   }
-  function tile(entry) {
+  function tile(entry, place) {
     var item = el('li', 'nye-tile');
     item.appendChild(el('p', 'nye-card__goal', quoted(entry.goal)));
     item.appendChild(el('p', 'nye-card__label', entry.label));
@@ -306,10 +309,31 @@
     item.appendChild(el('span', 'nye-tile__gap'));
     var sent = me.offered.indexOf(entry.goal_id) !== -1;
     var busy = !!sending && sending.goal_id === entry.goal_id;
-    var button = el('button', 'nye-btn', sent ? '\u2713 Offer sent' : busy ? 'Sending\u2026' : 'I can help with that');
+    var shown = !!opened[entry.goal_id] || sent || busy;
+    var need = null;
+    if (shown) {
+      need = el('div', 'nye-tile__need');
+      need.id = 'nye-need-' + place;
+      if (entry.need) need.appendChild(el('p', 'nye-tile__ask', 'Needs help with'));
+      need.appendChild(el('p', 'nye-tile__words', entry.need || 'They haven\u2019t said what they need yet.'));
+      item.appendChild(need);
+    }
+    var button = el('button', 'nye-btn', sent ? '\u2713 Offer sent' : busy ? 'Sending\u2026' : shown ? 'I can help' : 'Offer help');
     button.type = 'button';
-    button.disabled = sent || !!sending;
-    button.addEventListener('click', function () { offer(entry); });
+    button.disabled = sent || (shown && !!sending);
+    if (need) button.setAttribute('aria-describedby', need.id);
+    button.addEventListener('click', function () {
+      if (!shown) {
+        opened[entry.goal_id] = Date.now();
+        var next = tile(entry, place);
+        grid.replaceChild(next, item);
+        next.querySelector('button').focus({ preventScroll: true });
+        return;
+      }
+      // The second half of a double tap on "Offer help" must not send an offer nobody read.
+      if (Date.now() - (opened[entry.goal_id] || 0) < DOUBLE_TAP_MS) return;
+      offer(entry);
+    });
     item.appendChild(button);
     return item;
   }
@@ -318,7 +342,7 @@
     var role = filter.value;
     var shown = helpable().filter(function (g) { return !role || g.role === role; });
     while (grid.firstChild) grid.removeChild(grid.firstChild);
-    shown.forEach(function (g) { grid.appendChild(tile(g)); });
+    shown.forEach(function (g, place) { grid.appendChild(tile(g, place)); });
     var text = '';
     if (!shown.length) {
       if (unread) text = 'The wall is taking a moment. Please try again soon.';
@@ -348,7 +372,10 @@
     home.hidden = open;
     browse.hidden = !open;
     hold();
-    if (!open) { render(false); return; }
+    if (!open) {
+      if (gone) { gone = false; forget(); } else render(false);
+      return;
+    }
     say('[data-browse-title]', named('Who can you help', '?'));
     showGrid();
     window.scrollTo(0, 0);
@@ -384,9 +411,6 @@
       remember();
       offerForm.querySelector('[data-form-status]').textContent = '';
       showGrid();
-      say('[data-offer-title]', named('Offer sent', '.'));
-      say('[data-offer-goal]', quoted(target.goal));
-      say('[data-offer-label]', target.label);
       showStep('offer');
       return;
     }
@@ -416,13 +440,11 @@
     if (detail.lead_type !== 'nye_help_offer') return;
     sending = null;
     showGrid();
-    // The goal this browser remembers is gone: give the form back.
+    // The goal this browser remembers is gone. The line stays the same for every failure; the form
+    // comes back when they return to the wall, and on the next visit.
     if (detail.code === 'helper_not_found') {
-      forget();
-      showBrowse(false);
-      form.querySelector('[data-form-status]').textContent = 'We could not find your goal from this device, so nothing was sent. Add your goal again.';
-      form.scrollIntoView({ block: 'center' });
-      return;
+      gone = true;
+      try { window.localStorage.removeItem(STORE); } catch (e) { /* storage blocked */ }
     }
     offerForm.scrollIntoView({ block: 'nearest' });
   });

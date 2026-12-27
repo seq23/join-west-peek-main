@@ -3,10 +3,10 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>What&rsquo;s your goal in 2027? | West Peek</title>
+  <title>What do you want to accomplish in 2027? | West Peek</title>
   <meta name="description" content="Put your 2027 goal on the West Peek goal wall: a big idea or a small first step, and good people to help make things happen.">
   <link rel="canonical" href="https://joinwestpeek.com/nye"/>
-  <meta property="og:title" content="What&rsquo;s your goal in 2027? | West Peek">
+  <meta property="og:title" content="What do you want to accomplish in 2027? | West Peek">
   <meta property="og:description" content="Put your 2027 goal on the West Peek goal wall.">
   <meta property="og:image" content="https://joinwestpeek.com/assets/img/og-west-peek-wordmark.png">
   <meta property="og:url" content="https://joinwestpeek.com/nye">
@@ -24,7 +24,7 @@
 <main class="nye-main">
 <div data-home>
   <section class="nye-hero">
-    <h1>What&rsquo;s your goal<br>in <em>2027?</em></h1>
+    <h1 class="nye-question">What do you want to accomplish in <em>2027?</em></h1>
     <p class="nye-lead">Big idea or small first step. We&rsquo;re making space for good people to help each other make things happen.</p>
     <a class="nye-btn" href="#add" data-add-link>Add your goal</a>
     <button class="nye-btn" type="button" data-browse-open hidden>See who you can help &rarr;</button>
@@ -82,10 +82,14 @@
       <label for="nye-goal">What do you want to accomplish in 2027?</label>
       <textarea id="nye-goal" name="goal" rows="3" maxlength="180" placeholder="I want to&hellip;" required></textarea>
 
+      <label for="nye-need">What specifically do you need help with most to accomplish that goal?</label>
+      <textarea id="nye-need" name="need" rows="3" maxlength="180" placeholder="introductions, help setting up AI, help creating a deck, etc" aria-describedby="nye-need-shows" required></textarea>
+      <p class="nye-hint" id="nye-need-shows">If you tick the introductions box, this shows on the wall with your goal.</p>
+
       <label class="nye-check"><input type="checkbox" name="intro_opt_in" value="yes"> <span>Introduce me to people who could help with my goal.</span></label>
       <label class="nye-check"><input type="checkbox" name="offer_opt_in" value="yes"> <span>I&rsquo;m open to helping someone with theirs.</span></label>
 
-      <p class="nye-hint">The wall is public and anonymous: it shows your goal, how you describe yourself and your city.</p>
+      <p class="nye-hint">The wall is public and anonymous: it shows your goal, how you describe yourself and your city, plus what you need help with if you ask for introductions.</p>
 
       <button class="nye-btn" type="submit">Add your goal to the wall</button>
       <div class="small" data-form-status role="status" aria-live="polite"></div>
@@ -121,7 +125,7 @@
       </select>
     </p>
     <!-- One tap: the helper's own goal (kept on this device) says who they are, so nothing is typed. -->
-    <form class="nye-offerform" data-offer-form data-westpeek-form data-bot-check="turnstile" action="/api/nye-goal?form=1" method="POST" data-fallback-email="os@joinwestpeek.com" data-success="Offer sent.">
+    <form class="nye-offerform" data-offer-form data-westpeek-form data-bot-check="turnstile" action="/api/nye-goal?form=1" method="POST" data-fallback-email="os@joinwestpeek.com" data-success="Your offer to help has been sent to Scooter and the West Peek team. If it's a good fit, they'll make the connection." data-failure="Sorry, something went wrong. Please try again later.">
       <input type="hidden" name="lead_type" value="nye_help_offer">
       <input type="hidden" name="kind" value="offer">
       <input type="hidden" name="goal_id" value="">
@@ -190,7 +194,6 @@
         <input type="text" name="_gotcha" autocomplete="off" tabindex="-1" aria-hidden="true" style="display:none">
       <div class="nye-fields">
         <div class="nye-fields nye-wide" data-new-fields>
-          <label class="nye-field nye-wide">What&rsquo;s one thing that would move your goal forward?<input name="next_step" type="text" maxlength="200"></label>
           <label class="nye-field nye-wide">What&rsquo;s been the biggest pain point?<input name="pain_point" type="text" maxlength="200"></label>
           <label class="nye-field">What industry are you in?<input name="industry" type="text" maxlength="200"></label>
         </div>
@@ -218,10 +221,7 @@
 
   <div data-step="offer" hidden>
     <p class="nye-tick" aria-hidden="true">&#10003;</p>
-    <h2 data-offer-title tabindex="-1">Offer sent.</h2>
-    <p class="nye-goalquote"><span data-offer-goal></span><small data-offer-label></small></p>
-    <p>That&rsquo;s it. We already have your name and email.</p>
-    <p>If it&rsquo;s a fit, Scooter will connect you by email himself. Nothing is sent automatically.</p>
+    <h2 class="nye-said" tabindex="-1">Your offer to help has been sent to Scooter and the West Peek team. If it's a good fit, they'll make the connection.</h2>
     <button class="nye-btn nye-full" type="button" data-pop-close>Help someone else</button>
   </div>
 </dialog>

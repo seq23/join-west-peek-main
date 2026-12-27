@@ -182,6 +182,13 @@
     var address = form.getAttribute('data-fallback-email') || DEFAULT_FALLBACK_EMAIL;
     clear(el);
     el.setAttribute('data-state', 'error');
+    // A form that names its own failure line says that and nothing else: no cause, no address.
+    var only = form.getAttribute('data-failure');
+    if (only) {
+      el.appendChild(document.createTextNode(only));
+      announceError(form, code);
+      return;
+    }
     el.appendChild(
       document.createTextNode(lead + ' Please try again — if you’re still having trouble, email ')
     );
@@ -364,7 +371,10 @@
     if (code === 'invalid_email') return 'That email address does not look right, so nothing was sent.';
     // The 2027 goal wall (joinwestpeek.com/nye): the wall shows goal and city, so neither takes contact details.
     if (code === 'invalid_city') return 'Enter a city name without contact details, so nothing was sent yet.';
-    if (code === 'contact_in_goal') return 'Try a short goal without links or contact details, so nothing was sent yet.';
+    if (code === 'contact_in_goal') {
+      if (body.field === 'need') return 'Say what you need without links or contact details, so nothing was sent yet.';
+      return 'Try a short goal without links or contact details, so nothing was sent yet.';
+    }
     if (code === 'rate_limited') return 'We have had too many messages from this connection today, so nothing was sent.';
     if (code === 'helper_not_found') return 'We could not find your goal from this device, so nothing was sent.';
     if (code === 'goal_not_open') return 'That goal is not taking offers any more, so nothing was sent.';
