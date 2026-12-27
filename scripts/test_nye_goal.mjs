@@ -315,6 +315,26 @@ test('an oversized body is refused before it is read', async () => {
   assert.equal(w.posts.length, 0);
 });
 
+for (const length of [undefined, '1']) {
+  test(`an oversized body is refused with content-length ${length ?? 'missing'}`, async () => {
+    const w = world();
+    const headers = new Headers({
+      'content-type': 'application/json',
+      origin: `https://${HOST}`
+    });
+    if (length !== undefined) headers.set('content-length', length);
+    const request = new Request(`https://${HOST}/api/nye-goal`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(GUEST) + ' '.repeat(16 * 1024)
+    });
+    const response = await onRequestPost({ request, env: w.env });
+    assert.equal(response.status, 400);
+    assert.deepEqual(await response.json(), { ok: false, error: 'bad_request' });
+    assert.equal(w.posts.length, 0);
+  });
+}
+
 test('a door that is down or unset is a failure, never a success', async () => {
   // world() swaps the global fetch, so each one is built right before its own post.
   for (const down of [true, false]) {

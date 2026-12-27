@@ -71,10 +71,27 @@ export async function onRequestGet({ request, env }) {
 async function readFields(request) {
   if (Number(request.headers.get('content-length') || 0) > MAX_BODY_BYTES) return null;
   try {
+    if (!request.body) return null;
+    const reader = request.body.getReader();
+    const bytes = new Uint8Array(MAX_BODY_BYTES);
+    let length = 0;
+    try {
+      for (let chunk = await reader.read(); !chunk.done; chunk = await reader.read()) {
+        if (length + chunk.value.byteLength > MAX_BODY_BYTES) {
+          void reader.cancel().catch(() => {});
+          return null;
+        }
+        bytes.set(chunk.value, length);
+        length += chunk.value.byteLength;
+      }
+    } finally {
+      reader.releaseLock();
+    }
     const type = request.headers.get('content-type') || '';
+    const body = new Response(bytes.subarray(0, length), { headers: { 'content-type': type } });
     const raw = type.includes('application/json')
-      ? Object.entries((await request.json()) || {})
-      : [...(await request.formData()).entries()];
+      ? Object.entries((await body.json()) || {})
+      : [...(await body.formData()).entries()];
     return Object.fromEntries(raw.filter(([, v]) => typeof v === 'string'));
   } catch {
     return null;
