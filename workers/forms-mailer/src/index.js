@@ -31,14 +31,16 @@ export const DAILY_PROBE_SITES = ['westpeek.ventures'];
  * Daily caps on lead submissions (jwp-lead-lock, 23 Nov 2026), counted in the existing ALARMS KV.
  * 'unchecked' = no Turnstile verdict (widget blocked, or siteverify down): still delivered (her
  * 15 Nov ruling) but capped hard, because nothing proved a person sent it. 'checked' = Turnstile
- * passed. A day is a Chicago calendar day. Real volume is a handful a week, so these sit far above
- * a real day and only stop a flood that would burn the send quota.
+ * passed. A day is a Chicago calendar day. One connection is often a whole room: guests at a party
+ * share its wifi, and the goal wall (/nye) is made for that night, so a checked sender's caps fit a
+ * full room (26 Dec 2026: 10 per connection and 60 in all refused real guests, and one busy party
+ * could have shut the contact forms for everyone). They still stop a flood.
  */
 export const QUOTA = {
   perIpUnchecked: 3,
-  perIpAll: 10,
+  perIpAll: 150,
   globalUnchecked: 25,
-  globalChecked: 60
+  globalChecked: 500
 };
 const QUOTA_TTL_SECONDS = 2 * 24 * 60 * 60;
 
