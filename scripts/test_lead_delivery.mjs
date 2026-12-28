@@ -1813,6 +1813,13 @@ try {
       const gr2 = await go(good, ada(), deck);
       check(`deck with ${what}: emailed and handed to Deal flow, with no warning line`, gr2.status === 200 && allLeads(good).length >= 1 && good.wpos.calls.length === 1 && !leadText(good).includes('NOT added to Deal flow'), `${gr2.status} ${good.wpos.calls.length}`);
     }
+    for (const [what, answer] of [['the spam read unreachable', () => { throw new Error('service binding down'); }], ['a mailer with no spam read', async () => Response.json({ ok: false, error: 'not found' }, { status: 404 })]]) {
+      const down = world({ ai: reads('spam') });
+      const passOn = down.pagesEnv.FORMS_MAILER.fetch;
+      down.pagesEnv.FORMS_MAILER.fetch = (u, init) => (new URL(u).pathname === '/screen' ? answer() : passOn(u, init));
+      const dr = await go(down, ada(), deck);
+      check(`deck with ${what}: emailed and handed to Deal flow, never counted as spam`, dr.status === 200 && allLeads(down).length >= 1 && down.wpos.calls.length === 1 && !leadText(down).includes('NOT added to Deal flow'), `${dr.status} ${down.wpos.calls.length}`);
+    }
     // Bot check down: a founder's email says it is not in Deal flow; other entries and TEST say nothing.
     const blocked = world({ siteverify: 'down' });
     await go(blocked, ada());
