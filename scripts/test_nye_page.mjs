@@ -1,0 +1,283 @@
+#!/usr/bin/env node
+/**
+ * test:nye-page: the built /nye page and the real forms.js in a browser at 390 and 320 px, with the goal
+ * wall and the bot check faked in the page's network. Proves Scooter's changes of 27 Dec 2026:
+ *   - question 1, then question 2 (required, with his placeholder) directly under it;
+ *   - every card says "Offer help", shows what that person needs, then "I can help"; a goal with no need to
+ *     show (an older one) shows the goal alone, and can still be helped;
+ *   - each form carries one short privacy line; the rest is in closed fold-outs at the foot of the page;
+ *   - one tap sends one offer, and a double tap on "Offer help" sends none;
+ *   - sent says his sentence, and every failure says his one line and nothing else.
+ *
+ *   node scripts/test_nye_page.mjs            (set NYE_SHOTS=<folder> to keep screenshots)
+ */
+import assert from 'node:assert/strict';
+import { createServer } from 'node:http';
+import { readFile } from 'node:fs/promises';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { chromium } from '@playwright/test';
+
+const DIST = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'dist', 'community');
+const SENT = "Your offer to help has been sent to Scooter and the West Peek team. If it's a good fit, they'll make the connection.";
+const FAILED = 'Sorry, something went wrong. Please try again later.';
+const LINE = 'Your goal and the help you need show on the public wall. Privacy';
+const TYPES = { '.html': 'text/html; charset=utf-8', '.css': 'text/css', '.js': 'text/javascript' };
+const shots = process.env.NYE_SHOTS;
+
+const WALL = {
+  ok: true, count: 3, turnstile_site_key: 'site-key', features: ['help', 'offers'],
+  goals: [
+    { goal_id: 'goal_new', goal: 'Finish the record', label: 'A creative in Atlanta', role: 'creative', open_to_intros: true, matched: false, need: 'Introductions to <b>two</b> labels' },
+    { goal_id: 'goal_old', goal: 'Open a second shop', label: 'An entrepreneur in Memphis', role: 'entrepreneur', open_to_intros: false, matched: false, need: '' },
+    { goal_id: 'goal_long', goal: 'Run a marathon', label: 'A professional in Dallas', role: 'professional', open_to_intros: false, matched: false, need: 'x'.repeat(180) }
+  ]
+};
+// One widget per form, as the real one: execute(id) answers that form's callback and no other.
+const TURNSTILE = `window.turnstile = { all: [], render(el, opts) { this.all.push(opts); return 'w' + (this.all.length - 1); },
+  execute(id) { setTimeout(() => this.all[Number(id.slice(1))].callback('tok'), 20); }, reset() {}, remove() {}, getResponse() { return ''; } };`;
+
+const server = createServer(async (req, res) => {
+  const url = new URL(req.url, 'http://local').pathname;
+  const file = path.join(DIST, url === '/nye' ? 'nye.html' : path.normalize(url));
+  try {
+    const body = await readFile(file);
+    res.writeHead(200, { 'content-type': TYPES[path.extname(file)] || 'application/octet-stream' });
+    res.end(body);
+  } catch { res.writeHead(404); res.end(); }
+});
+await new Promise((done) => server.listen(0, '127.0.0.1', done));
+const base = `http://127.0.0.1:${server.address().port}`;
+const browser = await chromium.launch();
+
+/** A fresh visitor (or a remembered guest) on /nye. `answer` is what a POST gets back. */
+async function visit({ width = 390, guest = false, answer = () => ({ status: 200, body: { ok: true } }) } = {}) {
+  const context = await browser.newContext({ viewport: { width, height: 844 } });
+  const page = await context.newPage();
+  const posts = [];
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  await page.route((url) => url.origin !== base, (route) => (
+    route.request().url().startsWith('https://challenges.cloudflare.com/')
+      ? route.fulfill({ contentType: 'text/javascript', body: TURNSTILE })
+      : route.abort()));
+  await page.route('**/api/**', async (route) => {
+    const request = route.request();
+    if (!request.url().includes('/api/nye-goal')) return route.abort();
+    if (request.method() === 'GET') return route.fulfill({ json: WALL });
+    // forms.js sends FormData (multipart); read it the way the server would.
+    const type = request.headers()['content-type'] || '';
+    posts.push(type.includes('json') ? request.postDataJSON()
+      : Object.fromEntries(await new Response(request.postDataBuffer(), { headers: { 'content-type': type } }).formData()));
+    const reply = answer();
+    if (!reply) return route.abort('failed');
+    return route.fulfill({ status: reply.status, json: reply.body });
+  });
+  if (guest) {
+    await context.addInitScript(() => window.localStorage.setItem('wp-nye-me', JSON.stringify(
+      { ref: 'sub_0123456789ab', email: 'sam@example.test', first: 'Sam', goal: 'Mine', label: 'A student in Austin', open: true, offered: [] })));
+  }
+  await page.goto(`${base}/nye`);
+  await page.locator('[data-wall-list] .nye-card__goal').first().waitFor();
+  return { page, context, posts, errors };
+}
+
+const sideways = (page) => page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth);
+const shot = async (page, name) => { if (shots) await page.screenshot({ path: path.join(shots, `${name}.png`) }); };
+const card = (page, goal) => page.locator('.nye-grid .nye-tile', { hasText: goal });
+async function browse(page) {
+  await page.locator('.nye-hero').getByRole('button', { name: 'See who you can help' }).click();
+  await card(page, 'Finish the record').waitFor();
+}
+/** Open a card, wait past the double-tap guard, and press "I can help". */
+async function offer(page, goal) {
+  await card(page, goal).getByRole('button', { name: 'Offer help' }).click();
+  await page.waitForTimeout(600);
+  await card(page, goal).getByRole('button', { name: 'I can help' }).click();
+}
+const said = (page) => page.locator('[data-offer-form] [data-form-status]');
+
+const cases = [];
+const test = (name, fn) => cases.push([name, fn]);
+
+test('the two questions, in order, both required, with his placeholder, at 390 and 320 px', async () => {
+  for (const width of [390, 320]) {
+    const v = await visit({ width });
+    const goal = v.page.getByLabel('What do you want to accomplish in 2027?', { exact: true });
+    const need = v.page.getByLabel('What specifically do you need help with most to accomplish that goal?', { exact: true });
+    assert.equal(await goal.getAttribute('id'), 'nye-goal');
+    assert.equal(await need.getAttribute('id'), 'nye-need');
+    assert.equal(await need.getAttribute('placeholder'), 'introductions, help setting up AI, help creating a deck, etc');
+    assert.equal(await need.getAttribute('required'), '');
+    assert.equal(await need.getAttribute('maxlength'), '180');
+    // Nothing to fill sits between the two questions.
+    const fields = await v.page.locator('#nye-goal, #nye-goal ~ *, form input, form textarea, form select').evaluateAll(() => (
+      [...document.querySelector('#nye-goal').form.querySelectorAll('input:not([type=hidden]), textarea, select')].map((f) => f.id)));
+    assert.equal(fields.indexOf('nye-need'), fields.indexOf('nye-goal') + 1);
+    assert.equal((await v.page.locator('#nye-need-shows').innerText()).trim(), LINE);
+    assert.equal(await sideways(v.page), false, `sideways at ${width}`);
+    // Both questions in one picture, the first one under the header.
+    await v.page.evaluate(() => window.scrollBy(0, document.querySelector('label[for="nye-goal"]').getBoundingClientRect().top - 90));
+    await shot(v.page, `form-${width}`);
+    assert.deepEqual(v.errors, []);
+    await v.context.close();
+  }
+});
+
+test('"Offer help" shows the need as text, then "I can help" sends one offer and says his sentence', async () => {
+  for (const width of [390, 320]) {
+    const v = await visit({ width, guest: true });
+    await browse(v.page);
+    assert.equal(await v.page.getByText('two labels').count(), 0, 'the need shows before it is asked for');
+    assert.equal(await v.page.locator('.nye-grid').getByRole('button', { name: 'I can help' }).count(), 0);
+    await card(v.page, 'Finish the record').getByRole('button', { name: 'Offer help' }).click();
+    assert.equal(await card(v.page, 'Finish the record').locator('.nye-tile__words').innerText(), 'Introductions to <b>two</b> labels');
+    assert.equal(v.posts.length, 0, 'showing the need sent an offer');
+    assert.equal(await sideways(v.page), false, `sideways at ${width}`);
+    await card(v.page, 'Finish the record').scrollIntoViewIfNeeded();
+    await shot(v.page, `wall-need-${width}`);
+    await v.page.waitForTimeout(600);
+    await card(v.page, 'Finish the record').getByRole('button', { name: 'I can help' }).click();
+    await v.page.getByRole('heading', { name: SENT, exact: true }).waitFor();
+    assert.equal(v.posts.length, 1);
+    assert.equal(v.posts[0].goal_id, 'goal_new');
+    assert.equal(await sideways(v.page), false);
+    await shot(v.page, `sent-${width}`);
+    assert.equal((await v.page.locator('[data-pop] [data-step="offer"]').innerText()).replace(/\s+/g, ' ').trim(), `✓ ${SENT} Help someone else`);
+    await v.page.getByRole('button', { name: 'Help someone else' }).click();
+    assert.equal(await card(v.page, 'Finish the record').getByRole('button').isDisabled(), true);
+    assert.deepEqual(v.errors, []);
+    await v.context.close();
+  }
+});
+
+test('a goal not open to introductions and with no need to show: the goal alone, and it can still be helped', async () => {
+  const v = await visit({ guest: true });
+  await browse(v.page);
+  await card(v.page, 'Open a second shop').getByRole('button', { name: 'Offer help' }).click();
+  assert.equal(await card(v.page, 'Open a second shop').locator('.nye-tile__need').count(), 0);
+  await v.page.waitForTimeout(600);
+  await card(v.page, 'Open a second shop').getByRole('button', { name: 'I can help' }).click();
+  await v.page.getByRole('heading', { name: SENT, exact: true }).waitFor();
+  assert.equal(v.posts[0].goal_id, 'goal_old');
+  await v.context.close();
+});
+
+test('the longest need with no space in it stays on the screen at 390 and 320 px', async () => {
+  for (const width of [390, 320]) {
+    const v = await visit({ width, guest: true });
+    await browse(v.page);
+    await card(v.page, 'Run a marathon').getByRole('button', { name: 'Offer help' }).click();
+    const words = card(v.page, 'Run a marathon').locator('.nye-tile__words');
+    assert.equal(await words.innerText(), 'x'.repeat(180));
+    assert.equal(await words.evaluate((el) => el.scrollWidth <= el.clientWidth && el.getBoundingClientRect().right <= el.closest('.nye-tile').getBoundingClientRect().right + 1), true, `the need runs off its card at ${width}`);
+    assert.equal(await sideways(v.page), false, `sideways at ${width}`);
+    await v.context.close();
+  }
+});
+
+test('one privacy line per form, no longer than two lines on a phone, and the rest in closed fold-outs', async () => {
+  for (const width of [390, 320]) {
+    const v = await visit({ width });
+    const lines = await v.page.locator('.nye-add form .nye-hint, .nye-add form .wpc-form__privacy').count();
+    assert.equal(lines, 1, 'the goal form carries more than its one line');
+    for (const selector of ['#nye-need-shows', '#nye-details .wpc-form__privacy']) {
+      const rows = await v.page.locator(selector).evaluate((el) => {
+        const shut = el.closest('[hidden], dialog:not([open])');
+        const copy = el.cloneNode(true);
+        copy.style.width = `${shut ? Math.min(window.innerWidth - 72, 320) : el.clientWidth}px`;
+        (shut ? document.querySelector('.nye-add form') : el.parentElement).appendChild(copy);
+        const n = copy.getBoundingClientRect().height / parseFloat(getComputedStyle(copy).lineHeight);
+        copy.remove();
+        return n;
+      });
+      assert.ok(rows > 0 && rows <= 2.2, `${selector} wraps to ${rows.toFixed(1)} lines at ${width}`);
+    }
+    const faq = v.page.locator('.nye-faq details');
+    const count = await faq.count();
+    assert.ok(count >= 4 && count <= 6, `${count} questions`);
+    assert.equal(await v.page.locator('.nye-faq details[open]').count(), 0);
+    for (let i = 0; i < count; i += 1) await faq.nth(i).locator('summary').click();
+    assert.equal(await v.page.locator('.nye-faq details[open]').count(), count);
+    assert.ok((await v.page.locator('.nye-faq').innerText()).includes('We keep your contact info private and only email you when'));
+    assert.equal(await sideways(v.page), false, `sideways at ${width}`);
+    await shot(v.page, `faq-${width}`);
+    assert.deepEqual(v.errors, []);
+    await v.context.close();
+  }
+});
+
+test('the goal form tells Network OS its sender saw that the need is public', async () => {
+  const v = await visit();
+  await v.page.getByLabel('Name', { exact: true }).fill('TEST Person');
+  await v.page.getByLabel('Email', { exact: true }).first().fill('test@example.test');
+  await v.page.getByLabel('City', { exact: true }).fill('Atlanta');
+  await v.page.getByLabel('What do you want to accomplish in 2027?', { exact: true }).fill('TEST goal');
+  await v.page.getByLabel('What specifically do you need help with most to accomplish that goal?', { exact: true }).fill('TEST need');
+  await v.page.getByRole('button', { name: 'Add your goal to the wall' }).click();
+  for (let i = 0; i < 100 && !v.posts.length; i += 1) await v.page.waitForTimeout(100);
+  assert.equal(v.posts[0]?.need_public, 'yes');
+  await v.context.close();
+});
+
+test('a double tap on "Offer help" sends nothing', async () => {
+  const v = await visit({ guest: true });
+  await browse(v.page);
+  await card(v.page, 'Finish the record').getByRole('button', { name: 'Offer help' }).dblclick();
+  // A second tap that does land on the new button, as fast as a double tap, sends nothing either.
+  await card(v.page, 'Finish the record').getByRole('button', { name: 'I can help' }).click();
+  await v.page.waitForTimeout(700);
+  assert.equal(v.posts.length, 0, 'a double tap sent an offer nobody had read');
+  await card(v.page, 'Finish the record').getByRole('button', { name: 'I can help' }).click();
+  await v.page.getByRole('heading', { name: SENT, exact: true }).waitFor();
+  assert.equal(v.posts.length, 1);
+  await v.context.close();
+});
+
+test('every failed offer says the one line and nothing else', async () => {
+  const failures = {
+    'the door is down': () => ({ status: 503, body: { ok: false, error: 'not_saved' } }),
+    'a goal that takes no offer': () => ({ status: 409, body: { ok: false, error: 'goal_not_open' } }),
+    'a helper whose goal is gone': () => ({ status: 404, body: { ok: false, error: 'helper_not_found' } }),
+    'a failed bot check': () => ({ status: 400, body: { ok: false, error: 'bot_check' } }),
+    'the daily cap': () => ({ status: 429, body: { ok: false, error: 'daily_limit' } }),
+    'an answer that is not ours': () => ({ status: 502, body: {} }),
+    'no network': () => null
+  };
+  for (const [what, answer] of Object.entries(failures)) {
+    const v = await visit({ guest: true, answer });
+    await browse(v.page);
+    await offer(v.page, 'Finish the record');
+    await said(v.page).getByText(FAILED).waitFor({ timeout: 10000 }).catch(async () => {
+      const seen = await v.page.locator('[data-offer-form]').evaluateAll((els) => els.map((el) => `${el.hidden ? 'hidden ' : ''}${el.textContent.trim().replace(/\s+/g, ' ')}`));
+      assert.fail(`${what}: the line is not on screen (${v.posts.length} posts; offer form: ${seen.join(' | ')})`);
+    });
+    assert.equal((await said(v.page).innerText()).trim(), FAILED, what);
+    assert.equal(await said(v.page).locator('a').count(), 0, what);
+    const all = await v.page.locator('body').innerText();
+    assert.ok(!all.includes('os@joinwestpeek.com') && !all.includes(SENT), what);
+    if (what === 'the door is down') {
+      // The line is on screen where the thumb is, and the offer can be tried again.
+      assert.equal(await said(v.page).evaluate((el) => { const r = el.getBoundingClientRect(); return r.top >= 0 && r.bottom <= window.innerHeight; }), true);
+      assert.equal(await card(v.page, 'Finish the record').getByRole('button', { name: 'I can help' }).isEnabled(), true);
+      await shot(v.page, 'failed-390');
+    }
+    assert.deepEqual(v.errors, [], what);
+    await v.context.close();
+  }
+});
+
+let failed = 0;
+for (const [name, fn] of cases) {
+  try {
+    await fn();
+    console.log(`ok   ${name}`);
+  } catch (error) {
+    failed += 1;
+    console.log(`FAIL ${name}\n     ${error.message.split('\n').slice(0, 4).join('\n     ')}`);
+  }
+}
+await browser.close();
+server.close();
+console.log(failed ? `nye-page: ${failed} of ${cases.length} failed` : `nye-page: ${cases.length} of ${cases.length} passed`);
+process.exitCode = failed ? 1 : 0;
