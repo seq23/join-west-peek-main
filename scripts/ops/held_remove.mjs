@@ -8,9 +8,10 @@
 // usage (a signed-in wrangler):
 //   node scripts/ops/held_remove.mjs --email person@example.com                       (look only)
 //   node scripts/ops/held_remove.mjs --email person@example.com --confirm person@example.com  (delete)
-// Exit 0 with one "removed N" / "found N" / "0 ..." line for each kind (scanned M, unreadable U);
-// exit 2 NAMED STOP [HELD_REMOVE_UNREADABLE] when KV cannot be listed or a row cannot be deleted, so
-// "nothing found" is never printed on a failed read. Unreadable rows are counted, never skipped quietly.
+// Exit 0 with one "removed N" / "found N" / "0 ..." line for each kind (scanned M, unreadable 0);
+// exit 2 NAMED STOP [HELD_REMOVE_UNREADABLE] when KV cannot be listed, ANY row cannot be read, or a row
+// cannot be deleted. Each line then says "could not check", and it is not finished: "nothing found" is
+// never printed on a failed read.
 // An application that only mentions the address is named for a person to look at and is not removed.
 import { execFileSync } from 'node:child_process';
 import path from 'node:path';
@@ -37,19 +38,26 @@ if (doDelete && confirm !== email) { console.error('The --confirm address must b
 try {
   const r = await removeHeldByEmail(store, email, { dryRun: !doDelete });
   const tail = `scanned ${r.scanned}, unreadable ${r.unreadable}`;
-  if (doDelete) console.log(`removed ${r.removed.length} held row(s) for ${email} (${tail})`);
-  else if (r.matched.length) console.log(`found ${r.matched.length} held row(s) for ${email}: ${r.matched.join(', ')} (${tail}). Add --confirm ${email} to delete.`);
-  else console.log(`0 held rows hold this address (${tail})`);
+  const heldPart = r.unreadable ? 'could not check every held row; ' : '';
+  if (doDelete) console.log(`${heldPart}removed ${r.removed.length} held row(s) for ${email} (${tail})`);
+  else if (r.matched.length) console.log(`${heldPart}found ${r.matched.length} held row(s) for ${email}: ${r.matched.join(', ')} (${tail}). Add --confirm ${email} to delete.`);
+  else console.log(r.unreadable ? `${heldPart}none of those read hold this address (${tail})` : `0 held rows hold this address (${tail})`);
   const f = await removeFounderHandoffsByEmail(store, email, { dryRun: !doDelete });
   const seen = `scanned ${f.scanned}, unreadable ${f.unreadable.length}`;
-  if (doDelete) console.log(`removed ${f.removed.length} waiting founder application(s) for ${email} (${seen})`);
-  else if (f.matched.length) console.log(`found ${f.matched.length} waiting founder application(s) for ${email}: ${f.matched.join(', ')} (${seen}). Add --confirm ${email} to delete.`);
-  else console.log(`0 waiting founder applications are from this address (${seen})`);
+  const founderPart = f.unreadable.length ? 'could not check every waiting founder application; ' : '';
+  if (doDelete) console.log(`${founderPart}removed ${f.removed.length} waiting founder application(s) for ${email} (${seen})`);
+  else if (f.matched.length) console.log(`${founderPart}found ${f.matched.length} waiting founder application(s) for ${email}: ${f.matched.join(', ')} (${seen}). Add --confirm ${email} to delete.`);
+  else console.log(f.unreadable.length ? `${founderPart}none of those read is from this address (${seen})` : `0 waiting founder applications are from this address (${seen})`);
   for (const key of f.mentions) console.log(`CHECK BY HAND: ${key} mentions this address in another person's application; not removed`);
   for (const key of f.unreadable) console.log(`NOT CHECKED: ${key} could not be read`);
-  console.log('Applications already filed are in West Peek OS: run its scripts/ops/founder-remove.mjs next.');
-  process.exit(0);
+  const unread = r.unreadable + f.unreadable.length;
+  if (unread) {
+    console.error(`NAMED STOP [HELD_REMOVE_UNREADABLE] could not check ${unread} row(s), so this address may still be in them. Not finished: run this again, and do West Peek OS's removal only after it exits 0.`);
+    process.exitCode = 2;
+  } else {
+    console.log('Applications already filed are in West Peek OS: run its scripts/ops/founder-remove.mjs next.');
+  }
 } catch (e) {
-  console.error(`NAMED STOP [HELD_REMOVE_UNREADABLE] ${String((e && e.message) || e).slice(0, 160)}`);
-  process.exit(2);
+  console.error(`NAMED STOP [HELD_REMOVE_UNREADABLE] could not check or delete: ${String((e && e.message) || e).slice(0, 160)}. Not finished: run this again.`);
+  process.exitCode = 2;
 }

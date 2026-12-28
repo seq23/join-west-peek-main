@@ -12,7 +12,8 @@ import { resolve } from 'node:path';
 import { signProbe } from '../functions/_lib/lead-delivery.mjs';
 import worker from '../workers/forms-mailer/src/index.js';
 import { contactEmailHash } from '../functions/_lib/lead-watch.mjs';
-import { readFileSync, readdirSync } from 'node:fs';
+import { readFileSync, readdirSync, writeFileSync, mkdtempSync, chmodSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { spawnSync } from 'node:child_process';
 import { removeHeldByEmail, HELD_TTL_SECONDS } from '../functions/_lib/lead-screen.mjs';
 import { fakeD1 } from './lib/fake_d1.mjs';
@@ -1398,6 +1399,32 @@ try {
     const cli = (...a) => spawnSync(process.execPath, ['scripts/ops/held_remove.mjs', ...a], { encoding: 'utf8', timeout: 20000 });
     const cliNone = cli(); const cliMismatch = cli('--email', 'thomas@bot.example.test', '--confirm', 'other@bot.example.test');
     check('delete my info: the script refuses no address, and a --confirm that is not the same address, before touching KV', cliNone.status === 1 && cliMismatch.status === 1 && /same as --email/.test(cliMismatch.stderr), `${cliNone.status} ${cliMismatch.status} ${cliMismatch.stderr}`);
+    // The script itself against a stand-in wrangler: a row it cannot read is never "nothing found".
+    const fakeBin = mkdtempSync(resolve(tmpdir(), 'held-remove-'));
+    writeFileSync(resolve(fakeBin, 'npx'), `#!/usr/bin/env node
+const a = process.argv.slice(2);
+const rows = JSON.parse(process.env.FAKE_KV);
+const verb = a[a.indexOf('key') + 1];
+const at = a[a.indexOf('key') + 2];
+if (verb === 'list') {
+  const prefix = a[a.indexOf('--prefix') + 1];
+  console.log(JSON.stringify(Object.keys(rows).filter((k) => k.startsWith(prefix)).map((name) => ({ name }))));
+} else if (verb === 'get') {
+  if (rows[at] === null) process.exit(1);
+  process.stdout.write(rows[at]);
+}
+`);
+    chmodSync(resolve(fakeBin, 'npx'), 0o755);
+    const run = (rows, ...extra) => spawnSync(process.execPath, ['scripts/ops/held_remove.mjs', '--email', 'gone@invented.test', ...extra], { encoding: 'utf8', timeout: 20000, env: { ...process.env, PATH: `${fakeBin}:${process.env.PATH}`, FAKE_KV: JSON.stringify(rows) } });
+    const other = JSON.stringify({ fields: { email: 'stays@invented.test' } });
+    const clean = run({ 'held:1': other, 'founder:sub_1': other });
+    check('delete my info, the script: every row read and none theirs is exit 0 and points at West Peek OS next', clean.status === 0 && /0 held rows hold this address/.test(clean.stdout) && /0 waiting founder applications/.test(clean.stdout) && /founder-remove\.mjs next/.test(clean.stdout), `${clean.status} ${clean.stdout} ${clean.stderr}`);
+    for (const [kind, rows] of [['founder', { 'held:1': other, 'founder:sub_1': null }], ['held', { 'held:1': null, 'founder:sub_1': other }]]) {
+      for (const extra of [[], ['--confirm', 'gone@invented.test']]) {
+        const bad = run(rows, ...extra);
+        check(`delete my info, the script: an unreadable ${kind} row (${extra.length ? 'delete' : 'look'}) is exit 2, "could not check", and no "run next"`, bad.status === 2 && /could not check every/.test(bad.stdout) && /NAMED STOP \[HELD_REMOVE_UNREADABLE\] could not check 1 row/.test(bad.stderr) && !/founder-remove\.mjs next/.test(bad.stdout + bad.stderr) && !(kind === 'founder' ? /0 waiting founder applications/ : /0 held rows/).test(bad.stdout), `${bad.status} ${bad.stdout} ${bad.stderr}`);
+      }
+    }
   }
   // ---- the founder's "we received your note" email (owner, 27 Dec 2026): from now on only ----------
   {

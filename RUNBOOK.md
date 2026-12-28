@@ -112,7 +112,9 @@ end-to-end preview needs `npm run network-os:link-preview` pointed at the Networ
     from their address. When someone emails asking to be removed, also run
     `node scripts/ops/held_remove.mjs --email <address>` (looks only), then the same with
     `--confirm <address>` to delete their held rows and any founder application of theirs still waiting
-    for Deal flow; do it beside Network OS's `remove_person`, which cannot reach this KV. **Then** run
+    for Deal flow; do it beside Network OS's `remove_person`, which cannot reach this KV. Exit 2 means
+    a row could not be read or deleted: run it again until it exits 0 (a row that stays unreadable is
+    looked at by hand). **Then** run
     West Peek OS's `node scripts/ops/founder-remove.mjs --email <address>` (same `--confirm`) for what
     was already filed there. In that order, so a waiting application cannot be filed again afterwards;
     run close to :25 past the hour, run the West Peek OS one again a few minutes later.
