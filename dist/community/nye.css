@@ -115,7 +115,7 @@
 .nye-tile__gap { flex: 1; min-height: 14px; }
 .nye-tile__need { align-self: stretch; margin-bottom: 12px; border-left: 3px solid var(--nye-olive); padding-left: 12px; }
 .nye-tile .nye-tile__ask { font-size: 0.78rem; color: #6a6f62; }
-.nye-tile .nye-tile__words { font-weight: 700; color: var(--nye-ink); overflow-wrap: anywhere; }
+.nye-tile .nye-tile__words { font-weight: 700; color: var(--nye-ink); }
 /* A class with its own display would otherwise show what the page has hidden. */
 .nye [hidden] { display: none !important; }
 
