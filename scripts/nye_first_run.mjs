@@ -10,6 +10,8 @@
  * role filter and one tap, then a reload that still knows the guest ("Welcome back").
  * His change of 27 Dec 2026: the second question, and "Offer help", the need, then "I can help" with the
  * sent line; one offer is failed on purpose (nothing leaves the browser) to see the failure line alone.
+ * His second change of 27 Dec 2026: one privacy line per form, his longer line in the closed "Questions"
+ * fold-outs, and the need shown to everyone, introductions box or not (preview: a TEST goal without it).
  */
 import { chromium } from "@playwright/test";
 
@@ -60,7 +62,9 @@ try {
   if ((await page.getByRole("heading", { name: "How this works" }).count()) !== 1) fail('/nye lost the heading "How this works"');
   const bold = page.locator(".nye-story p").first().locator("strong");
   if ((await bold.count()) !== 1 || (await bold.innerText()) !== "West Peek" || Number(await bold.evaluate((el) => getComputedStyle(el).fontWeight)) < 600) fail('"West Peek" is not bold in the first paragraph');
-  if (!text.includes("We keep your contact info private and only email you when we have something that can help you, like an invite to a West Peek event or small group built around goals like yours.")) fail("/nye is missing the new privacy line");
+  if (!(await page.locator(".nye-faq").textContent()).includes("We keep your contact info private and only email you when we have something that can help you, like an invite to a West Peek event or small group built around goals like yours.")) fail("/nye is missing his privacy line");
+  if ((await page.locator("#nye-need-shows").innerText()).trim() !== "Your goal and the help you need show on the public wall. Privacy") fail("the goal form is missing its one line");
+  if (await page.locator(".nye-faq details[open]").count()) fail("a question is open before anyone taps it");
   if (/sell what you share/i.test(await page.locator("body").textContent())) fail("/nye still says the old privacy line");
   const about = page.getByRole("link", { name: "Learn more about West Peek" });
   if ((await about.getAttribute("href")) !== "/about") fail('"Learn more about West Peek" does not point to /about');
@@ -166,8 +170,9 @@ try {
     await page.getByRole("heading", { name: "Who can you help, TEST?" }).waitFor({ timeout: 10000 });
     if (await page.locator(".nye-grid", { hasText: goal }).count()) fail("the guest is offered their own goal");
     const listed = await page.locator(".nye-grid .nye-card__goal").allInnerTexts();
-    const closed = wall.goals.filter((g) => !g.open_to_intros).map((g) => `“${g.goal}”`);
-    if (listed.some((t) => closed.includes(t))) fail("a goal not open to introductions is listed");
+    // Every goal takes an offer (27 Dec 2026), so one without the introductions box is listed too.
+    const closed = wall.goals.filter((g) => !g.open_to_intros && g.goal !== goal).map((g) => `“${g.goal}”`);
+    if (closed.length && !listed.some((t) => closed.includes(t))) fail("no goal without the introductions box is listed");
     for (const role of ["student", "creative", "entrepreneur", "professional", "investor"]) {
       await page.selectOption("[data-filter]", role);
       const labels = await page.locator(".nye-grid .nye-card__label").allInnerTexts();
@@ -178,13 +183,15 @@ try {
     await page.selectOption("[data-filter]", "");
     // One tap, on an earlier TEST goal only: no real person is ever offered help by this walk. A TEST goal
     // that already says what it needs is taken first, so the offer record carries a need.
-    const tests = wall.goals.filter((g) => g.goal.startsWith("TEST goal") && g.open_to_intros && g.goal !== goal);
+    const tests = wall.goals.filter((g) => g.goal.startsWith("TEST goal") && g.goal !== goal);
     const pick = tests.find((g) => /^TEST need/.test(g.need || "")) || tests[0];
     if (wall.features.includes("offers") && pick) {
       const tile = page.locator(".nye-grid .nye-tile", { hasText: `“${pick.goal}”` }).first();
       await tile.getByRole("button", { name: "Offer help" }).click();
-      const shown = (await tile.locator(".nye-tile__words").innerText()).trim();
-      if (shown !== (pick.need || "They haven’t said what they need yet.")) fail(`the card shows the need as ${JSON.stringify(shown)}`);
+      // No need to show (a goal from before the form said it was public): the goal alone.
+      const words = tile.locator(".nye-tile__words");
+      const shown = (await words.count()) ? (await words.innerText()).trim() : "";
+      if (shown !== pick.need) fail(`the card shows the need as ${JSON.stringify(shown)}`);
       await page.waitForTimeout(600);
       if (shots) { await tile.scrollIntoViewIfNeeded(); await page.screenshot({ path: `${shots}/preview-wall-need-390.png` }); }
       // The failure line, on purpose: this POST is answered inside the browser and reaches no server.
@@ -205,7 +212,7 @@ try {
       await pop.getByRole("button", { name: "Help someone else" }).click();
       await page.getByRole("button", { name: "Offer sent" }).first().waitFor({ timeout: 5000 });
       console.log(`  one-tap TEST offer saved on ${pick.goal_id}, need shown: ${shown}`);
-    } else console.log("  offer not sent: no other TEST goal open to introductions, or Network OS cannot save offers yet");
+    } else console.log("  offer not sent: no other TEST goal, or Network OS cannot save offers yet");
     await page.getByRole("button", { name: "Back to the wall" }).click();
 
     const after = await open();
@@ -229,7 +236,7 @@ try {
     await page.fill("#nye-email", `first-run-nye-closed-${stamp}@example.test`);
     await page.fill("#nye-city", "Brooklyn");
     await page.fill("#nye-goal", `TEST goal ${stamp}: not open to helping`);
-    await page.fill("#nye-need", `TEST need ${stamp}: nobody should see this`);
+    await page.fill("#nye-need", `TEST need ${stamp}: shown without the introductions box`);
     const shut = posted();
     await page.getByRole("button", { name: "Add your goal to the wall" }).click();
     await saves(shut, "second goal");
@@ -243,6 +250,11 @@ try {
     await reachable("after adding");
     await open();
     await reachable("on return");
+    // Neither box ticked: the need is on the wall all the same (a held goal is not on the wall at all).
+    const last = await (await page.request.get(`${base}/api/nye-goal`)).json();
+    const bare = last.goals.find((g) => g.goal === `TEST goal ${stamp}: not open to helping`);
+    if (bare && bare.need !== `TEST need ${stamp}: shown without the introductions box`) fail(`a goal without the introductions box shows its need as ${JSON.stringify(bare.need)}`);
+    console.log(`  TEST goal without the introductions box: need on the wall ${JSON.stringify(bare ? bare.need : "(goal not on the wall)")}`);
     console.log(`  TEST goal ${saved.ref} and its answers saved (${saved.wall_status}); count ${before} -> ${after} after reload`);
   }
   if (errors.length) fail(`page errors: ${errors.join(" | ")}`);

@@ -84,16 +84,16 @@
 
       <label for="nye-need">What specifically do you need help with most to accomplish that goal?</label>
       <textarea id="nye-need" name="need" rows="3" maxlength="180" placeholder="introductions, help setting up AI, help creating a deck, etc" aria-describedby="nye-need-shows" required></textarea>
-      <p class="nye-hint" id="nye-need-shows">If you tick the introductions box, this shows on the wall with your goal.</p>
+      <!-- Sent with the goal so Network OS knows this sender read the line above the button. A cached older page sends none. -->
+      <input type="hidden" name="need_public" value="yes">
 
       <label class="nye-check"><input type="checkbox" name="intro_opt_in" value="yes"> <span>Introduce me to people who could help with my goal.</span></label>
       <label class="nye-check"><input type="checkbox" name="offer_opt_in" value="yes"> <span>I&rsquo;m open to helping someone with theirs.</span></label>
 
-      <p class="nye-hint">The wall is public and anonymous: it shows your goal, how you describe yourself and your city, plus what you need help with if you ask for introductions.</p>
+      <p class="nye-hint" id="nye-need-shows">Your goal and the help you need show on the public wall. <a href="/privacy">Privacy</a></p>
 
       <button class="nye-btn" type="submit">Add your goal to the wall</button>
       <div class="small" data-form-status role="status" aria-live="polite"></div>
-      <p class="small wpc-form__privacy">We keep your contact info private and only email you when we have something that can help you, like an invite to a West Peek event or small group built around goals like yours. <a href="/privacy">How we handle it</a>.</p>
     </form>
     <div class="nye-added" data-added hidden>
       <h2 data-added-title>Your goal is on the wall.</h2>
@@ -104,6 +104,30 @@
     </div>
   </section>
   </div>
+
+  <section class="nye-faq" aria-labelledby="faq-title">
+    <h2 class="nye-kicker" id="faq-title">Questions</h2>
+    <details>
+      <summary>What shows on the wall?</summary>
+      <p>Your goal, the help you need, how you describe yourself and your city. We never add your name or contact details.</p>
+    </details>
+    <details>
+      <summary>Is my contact info private?</summary>
+      <p>We keep your contact info private and only email you when we have something that can help you, like an invite to a West Peek event or small group built around goals like yours.</p>
+    </details>
+    <details>
+      <summary>What happens when someone offers help?</summary>
+      <p>Their offer goes to Scooter and the West Peek team. If it&rsquo;s a good fit, they&rsquo;ll make the connection.</p>
+    </details>
+    <details>
+      <summary>Do I have to tick the introductions box?</summary>
+      <p>No. Your goal and the help you need show either way, and people can still offer to help.</p>
+    </details>
+    <details>
+      <summary>Can I take my goal down?</summary>
+      <p>Yes. Email <a href="mailto:info@westpeek.ventures">info@westpeek.ventures</a> and we&rsquo;ll remove it.</p>
+    </details>
+  </section>
 
   <p class="nye-more"><a href="/about">Learn more about West Peek</a></p>
   <p class="nye-more nye-more__line">West Peek is a community for the world&rsquo;s top creatives, entrepreneurs and professionals to learn, partner and connect.</p>
@@ -207,7 +231,7 @@
         <button class="nye-btn" type="submit">Finish</button>
         <button class="nye-link" type="button" data-skip-details>Skip</button>
       </div>
-      <p class="small wpc-form__privacy">We keep your contact info private and only email you when we have something that can help you, like an invite to a West Peek event or small group built around goals like yours. <a href="/privacy">How we handle it</a>.</p>
+      <p class="small wpc-form__privacy">These answers never show on the wall. <a href="/privacy">Privacy</a></p>
     </form>
   </div>
 

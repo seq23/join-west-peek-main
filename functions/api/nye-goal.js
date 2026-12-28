@@ -80,8 +80,9 @@ export async function onRequestGet({ request, env }) {
   const goals = data.goals.map((g) => ({
     goal_id: String(g.goal_id), goal: String(g.goal), label: String(g.label), role: roleOf(String(g.label)),
     open_to_intros: g.open_to_intros === true, matched: g.matched === true,
-    // What they need help with: only a goal open to introductions can be offered help, so only it says.
-    ...(g.open_to_intros === true ? { need: String(g.need || '') } : {})
+    // What they need help with, on every goal. Network OS sends one only where its sender was told it shows;
+    // one carrying an email, phone number or link (the form refuses those) is left off.
+    need: CONTACT_IN_GOAL.test(String(g.need || '')) ? '' : String(g.need || '')
   }));
   // Network OS says `helping` only once it can save the answers and one-tap offers.
   const features = data.helping === true ? ['help', 'offers'] : [];
@@ -126,6 +127,8 @@ export function readEntry(fields) {
   for (const key of ['goal', 'need']) if (CONTACT_IN_GOAL.test(entry[key])) return { error: 'contact_in_goal', field: key };
   entry.describe = entry.describe.toLowerCase();
   if (!DESCRIBES.includes(entry.describe)) return { error: 'invalid', field: 'describe' };
+  // The page's hidden field: its sender saw "the help you need show on the public wall".
+  if (fields.need_public === 'yes') entry.need_public = true;
   return { entry };
 }
 

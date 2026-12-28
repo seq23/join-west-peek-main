@@ -297,9 +297,9 @@
     form.elements.name.focus();
   });
 
-  // "Who can you help": goals open to introductions, never the guest's own.
+  // "Who can you help": every goal on the wall (Scooter, 27 Dec 2026), never the guest's own.
   function helpable() {
-    return goals.filter(function (g) { return g.open_to_intros && !(me && same(g, me)); });
+    return goals.filter(function (g) { return !(me && same(g, me)); });
   }
   function tile(entry, place) {
     var item = el('li', 'nye-tile');
@@ -311,11 +311,12 @@
     var busy = !!sending && sending.goal_id === entry.goal_id;
     var shown = !!opened[entry.goal_id] || sent || busy;
     var need = null;
-    if (shown) {
+    // A goal with no need to show (an older one) shows the goal alone.
+    if (shown && entry.need) {
       need = el('div', 'nye-tile__need');
       need.id = 'nye-need-' + place;
-      if (entry.need) need.appendChild(el('p', 'nye-tile__ask', 'Needs help with'));
-      need.appendChild(el('p', 'nye-tile__words', entry.need || 'They haven\u2019t said what they need yet.'));
+      need.appendChild(el('p', 'nye-tile__ask', 'Needs help with'));
+      need.appendChild(el('p', 'nye-tile__words', entry.need));
       item.appendChild(need);
     }
     var button = el('button', 'nye-btn', sent ? '\u2713 Offer sent' : busy ? 'Sending\u2026' : shown ? 'I can help' : 'Offer help');
@@ -347,7 +348,7 @@
     if (!shown.length) {
       if (unread) text = 'The wall is taking a moment. Please try again soon.';
       else if (!loaded) text = 'Loading goals\u2026';
-      else text = role ? 'No goals from ' + filter.options[filter.selectedIndex].text + ' are open to introductions yet. Try anyone.' : 'No goals are open to introductions yet. Check back soon.';
+      else text = role ? 'No goals from ' + filter.options[filter.selectedIndex].text + ' to help with yet. Try anyone.' : 'No goals to help with yet. Check back soon.';
     }
     browseNote.textContent = text;
     browseNote.hidden = !text;

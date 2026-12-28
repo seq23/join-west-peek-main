@@ -89,8 +89,7 @@ test('the wall carries named fields only, never an email or a name', async () =>
   const w = world();
   const r = await get(w);
   assert.equal(r.status, 200);
-  assert.deepEqual(r.body.goals, [{ goal_id: 'g1', goal: 'Ship it', label: 'A creative in Atlanta', role: 'creative', open_to_intros: false, matched: false }]);
-  assert.ok(!('need' in r.body.goals[0]));
+  assert.deepEqual(r.body.goals, [{ goal_id: 'g1', goal: 'Ship it', label: 'A creative in Atlanta', role: 'creative', open_to_intros: false, matched: false, need: '' }]);
   assert.equal(r.body.count, 1);
   assert.equal(r.body.turnstile_site_key, 'site-key');
   assert.ok(!JSON.stringify(r.body).includes('@'));
@@ -251,16 +250,31 @@ test('the second question is required, capped at 180 and free of contact details
   assert.equal(w.posts[0].need, 'x'.repeat(180));
 });
 
-test('what somebody needs reaches the wall only on a goal open to introductions, and nothing else private does', async () => {
+test('what somebody needs reaches the wall on every goal Network OS sends it for, and nothing else private does', async () => {
   const card = { label: 'A creative in Atlanta', need: 'A lawyer', email: 'leak@gmail.com', pain_point: 'private', work: 'private' };
   const w = world({ wall: { ok: true, count: 3, goals: [
     { ...card, goal_id: 'open', goal: 'One', open_to_intros: true },
     { ...card, goal_id: 'closed', goal: 'Two', open_to_intros: false },
-    { ...card, goal_id: 'old', goal: 'Three', open_to_intros: true, need: undefined }
+    { ...card, goal_id: 'old', goal: 'Three', open_to_intros: false, need: undefined }
   ] } });
   const { goals } = (await get(w)).body;
-  assert.deepEqual(goals.map((g) => g.need), ['A lawyer', undefined, '']);
+  assert.deepEqual(goals.map((g) => g.need), ['A lawyer', 'A lawyer', '']);
   assert.ok(!JSON.stringify(goals).includes('private') && !JSON.stringify(goals).includes('@'));
+});
+
+test('a stored need holding an email, phone number or link never reaches the wall; its goal still does', async () => {
+  const needs = ['write me at ada@gmail.com', 'call 404 555 0199', 'see www.example.com', 'A lawyer'];
+  const w = world({ wall: { ok: true, count: 4, goals: needs.map((need, i) => ({ goal_id: `g${i}`, goal: 'Ship it', label: 'A creative in Atlanta', open_to_intros: true, need })) } });
+  const { goals } = (await get(w)).body;
+  assert.deepEqual(goals.map((g) => g.need), ['', '', '', 'A lawyer']);
+});
+
+test('Network OS is told the sender saw that the need is public only when the page sent that field', async () => {
+  const w = world();
+  await post(w, { need_public: 'yes' });
+  await post(w);
+  assert.equal(w.posts[0].need_public, true);
+  assert.equal('need_public' in w.posts[1], false);
 });
 
 test('a wall name sent by an old page is dropped: the label is always role and city', async () => {

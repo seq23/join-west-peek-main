@@ -83,7 +83,7 @@
       "description": "2027 goal wall on /nye: name, email, city, how they describe themselves, goal, what they need help with, and two optional introduction boxes",
       "destination": "sheet",
       "via": "functions/api/nye-goal.js -> west-peek-network-os /api/intake/goals-2027 (contacts tab plus the goals_2027 tab, read in Network OS > 2027 Goals)",
-      "note": "Scooter, 2027 goals page: 'save every submission in Network OS so everyone who submits is added as a community member and their goal is linked to their record.' The public wall shows the goal, how the guest describes themselves and their city, plus what they need help with when they ask for introductions, never the name or email."
+      "note": "Scooter, 2027 goals page: 'save every submission in Network OS so everyone who submits is added as a community member and their goal is linked to their record.' The public wall shows the goal, what they need help with, how the guest describes themselves and their city, never the name or email."
     },
     {
       "repo": "join-west-peek-main",

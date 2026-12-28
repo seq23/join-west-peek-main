@@ -43,14 +43,17 @@ His words pinned by `first-run`: the privacy line under the forms, "Learn more a
   wall as the demo's taped sticky notes, and the demo's wording on the page, form and pop-ups. The letter stays.
 - **Two questions** (Scooter, 27 Dec 2026): "What do you want to accomplish in 2027?" and, directly under it,
   "What specifically do you need help with most to accomplish that goal?" (required, 180 characters, no contact
-  details or links). The need is public only for a goal open to introductions. The old step-2 question about
-  moving the goal forward is gone.
+  details or links). The old step-2 question about moving the goal forward is gone.
+- **Who sees the need** (Scooter, 27 Dec 2026): everyone, whether or not the introductions box is ticked. The form
+  sends a hidden `need_public`; Network OS shows a need only where that marker was saved, or where the goal ticked
+  introductions (what the older form promised). An older goal without either shows the goal alone.
+- **One line each** (Scooter, 27 Dec 2026): each form carries one short privacy line at most; the rest is in the
+  closed "Questions" fold-outs at the foot of the page.
 - **Flow**: everyone starts with the form (no helper-only link). After a goal a pop-up shows their card with "Tell us
   more about your goal" and, if open to helping, "Or see who you can help". Step 1 is taps only (what would help most;
   how they could help), step 2 the questions and links. All optional.
-- **Who can you help**: the "I want to help [anyone]" filter and only goals open to introductions, never your own.
-  Each card says "Offer help"; that shows what they need ("They haven't said what they need yet." for a goal from
-  before the question) and then "I can help", one tap: the sender is named by their goal's reference and email,
+- **Who can you help**: the "I want to help [anyone]" filter and every goal on the wall, never your own.
+  Each card says "Offer help"; that shows what they need, where it may be shown, and then "I can help", one tap: the sender is named by their goal's reference and email,
   Network OS takes the rest from that record and flags it, with the need, on the partner's goals sheet. The offer
   says one line when sent and one line when it fails, whatever the cause (no address). The partner makes every introduction by hand and
   marks it Matched. No offer approval, no message to the owner, no offer or match totals, no automated intro emails.
