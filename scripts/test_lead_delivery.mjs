@@ -600,6 +600,10 @@ try {
         && !lead.isTestInquiry({ email: 'owner+test@ourfund.vc' }, prod, {}) && !lead.isTestInquiry({ email: 'owner+testament@ourfund.vc' }, prod, ours));
       const pm = lead.productionsInquiryMail({ name: 'Owner', email: 'owner+test@ourfund.vc' }, 'https://westpeekproductions.com/api/lead', new Date(), ours);
       check('inquiry: the productions email reads our +test inbox as TEST too (subject TEST:)', pm.test === true && /^TEST: /.test(pm.subject), pm.subject);
+      check('inquiry: a real person on a project\'s bare pages.dev alias (the live site) is never TEST; a name marked TEST there still is',
+        ['west-peek-ventures', 'west-peek-community', 'west-peek-productions', 'join-west-peek-main'].every((h) =>
+          !lead.isTestInquiry({ name: 'Celeste Moore', email: 'celeste@gmail.com' }, `https://${h}.pages.dev/api/lead`)
+          && lead.isTestInquiry({ name: 'TEST Claude', email: 'celeste@gmail.com' }, `https://${h}.pages.dev/api/lead`)));
       check('inquiry: any preview host is TEST whatever the name', lead.isTestInquiry({ name: 'Celeste Moore', email: 'celeste@gmail.com' }, 'https://abc.west-peek-ventures.pages.dev/api/lead'));
     }
     check('inquiry: a test address on production is TEST too', lead.isTestInquiry({ email: 'scooter+x@example.test', name: 'Scooter' }, 'https://westpeekproductions.com/api/lead') && !lead.isTestInquiry({ email: 'a@testament.org', name: 'Testament Fund' }, 'https://westpeekproductions.com/api/lead'));

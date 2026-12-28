@@ -200,7 +200,7 @@ export function writesToSheet(hostname, form) {
  *      production run removes if it is ever found there);
  *   2. the host is localhost or a branch preview, never a project's bare pages.dev alias.
  */
-const PROJECT_ALIASES = ['west-peek-community.pages.dev', 'join-west-peek-main.pages.dev'];
+const PROJECT_ALIASES = ['west-peek-community.pages.dev', 'join-west-peek-main.pages.dev', 'west-peek-ventures.pages.dev', 'west-peek-productions.pages.dev'];
 export function mayReturnTestCode(env, hostname) {
   if (String(env?.GIVE_TAKE_PREVIEW_LINKS || '').trim() !== 'on') return false;
   const host = String(hostname || '').toLowerCase();
@@ -881,7 +881,8 @@ export function isOurTest(fields, env, requestUrl) {
 }
 
 /**
- * A submission is a TEST when it came through a preview deployment (pages.dev, localhost), its email
+ * A submission is a TEST when it came through a preview deployment (<branch or hash>.<project>.pages.dev,
+ * localhost; never a project's bare alias, which is the live site), its email
  * is at a reserved domain no person can own (.test, example.com/.org/.net, RFC 2606), its name or
  * organization is marked with the word TEST in capitals, or it comes from our own test inbox
  * (env.LEAD_TEST_TO) with a +test tag (the email-only newsletter form has no name to mark). Never a
@@ -890,7 +891,8 @@ export function isOurTest(fields, env, requestUrl) {
  */
 export function isTestInquiry(fields, requestUrl, env = {}) {
   const host = new URL(requestUrl).hostname.toLowerCase();
-  if (isPreviewHost(host)) return true;
+  // A project's bare pages.dev alias serves the live site: a founder who applied there on 26 Dec 2026 was marked TEST.
+  if (isPreviewHost(host) && !PROJECT_ALIASES.includes(host)) return true;
   const email = clean(fields.email).toLowerCase();
   if (/\.test$/.test(email) || /@(?:[^@]+\.)?example\.(?:com|org|net)$/.test(email)) return true;
   const tagged = email.match(/^([^@+]+)\+test(?:[-_.][^@]*)?@(.+)$/);
