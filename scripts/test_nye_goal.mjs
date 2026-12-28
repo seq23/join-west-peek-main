@@ -262,8 +262,8 @@ test('what somebody needs reaches the wall on every goal Network OS sends it for
   assert.ok(!JSON.stringify(goals).includes('private') && !JSON.stringify(goals).includes('@'));
 });
 
-test('a stored need holding an email, phone number or link never reaches the wall; its goal still does', async () => {
-  const needs = ['write me at ada@gmail.com', 'call 404 555 0199', 'see www.example.com', 'A lawyer'];
+test('a stored need holding an email, phone number or web address never reaches the wall; its goal still does', async () => {
+  const needs = ['write me at ada@gmail.com', 'call 404 555 0199', 'see https://example.com', 'A lawyer'];
   const w = world({ wall: { ok: true, count: 4, goals: needs.map((need, i) => ({ goal_id: `g${i}`, goal: 'Ship it', label: 'A creative in Atlanta', open_to_intros: true, need })) } });
   const { goals } = (await get(w)).body;
   assert.deepEqual(goals.map((g) => g.need), ['', '', '', 'A lawyer']);
