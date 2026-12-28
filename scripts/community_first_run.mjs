@@ -92,6 +92,16 @@ const homeTile = (name) => (new RegExp(`data-tile="${name}"[\\s\\S]*?</section>`
 ok('About: "Our history"; Pitch: "Apply now"; Workshops: "Coming soon"', />Our history<\/a>/.test(homeTile("about")) && />Apply now<\/a>/.test(homeTile("pitch")) && />Coming soon</.test(homeTile("workshops")) && !/wpc-btn/.test(homeTile("workshops")));
 ok('no red "Join the community" button in the hero', !/>Join the community</.test(heroHtml));
 ok("About is his paragraph (1 Dec 2026) and the 2020 story is gone", home.text.includes("West Peek is a community for creatives, professionals, and entrepreneurs to learn, partner, and connect. We believe good people should meet good people, and together we can accomplish our goals. To accomplish your biggest dreams, you need like-minded people who can help you along the way.") && !/Started in 2020/.test(home.text));
+// /about starts at Origin, then the flyer lists (Scooter, 25 Dec 2026); his two paragraphs word for word.
+const aboutRes = await get("/about");
+const aboutMain = text(aboutRes.text.replace(/ data-edit(?:-img)?="[^"]*"/g, ""));
+ok("/about 200", aboutRes.status === 200, aboutRes.status);
+ok("/about: no old hero, date or Event History heading", !/The history of West Peek<\/h1>|West Peek began on Sunday|>March 22, 2020<|Event History|virtual events during the 2020 pandemic/.test(aboutRes.text.replace(/^[\s\S]*?<body[^>]*>/, "").replace(/ data-edit="[^"]*"/g, "")));
+ok("/about: Origin is the heading, his two paragraphs, then the flyer lists", /Origin<\/h1>\s*<p[^>]*>On Sunday, March 22, 2020, 5,000 people[^<]*continuation of that\.<\/p>\s*<p[^>]*>From there we hosted 30\+ virtual events through 2020 and early 2021, career fairs to mental health days\. Below are the community's own flyers from the time\.<\/p>\s*<div class="wpc-history-list" id="history-list">/.test(aboutRes.text), aboutMain.slice(0, 200));
+const eventsRes = await get("/assets/data/history-events.json");
+let events = []; try { events = JSON.parse(eventsRes.text); } catch {}
+ok("/about: the flyer lists have their events", events.length === 12, events.length);
+
 const winRes = await get("/assets/data/winners.json");
 let winners = [];
 try { winners = JSON.parse(winRes.text); } catch {}

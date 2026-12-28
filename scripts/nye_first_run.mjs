@@ -12,7 +12,11 @@
  * sent line; one offer is failed on purpose (nothing leaves the browser) to see the failure line alone.
  * His second change of 27 Dec 2026: one privacy line per form, his longer line in the closed "Questions"
  * fold-outs, and the need shown to everyone, introductions box or not (preview: a TEST goal without it).
+ * When today's per-address cap is already used up and this branch changes nothing a goal is saved
+ * through, the TEST goal is reported NOT TESTED.
  */
+import { execFileSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import { chromium } from "@playwright/test";
 
 const at = process.argv.indexOf("--url");
@@ -22,6 +26,13 @@ const host = new URL(base).hostname;
 const preview = host.endsWith(".west-peek-community.pages.dev") || host === "localhost";
 const shots = process.env.NYE_SHOTS;
 const fail = (what) => { throw new Error(what); };
+// Whether this branch changes anything a goal is saved through. A git that cannot answer throws.
+const savePathChanged = () => {
+  const cwd = fileURLToPath(new URL("..", import.meta.url));
+  const git = (...args) => execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
+  return git("diff", "--name-only", git("merge-base", "origin/main", "HEAD"))
+    .split("\n").some((f) => /^(functions\/|workers\/|shared\/assets\/js\/|sites\/community\/nye\.(html|js)$|wrangler)/.test(f));
+};
 
 const browser = await chromium.launch();
 try {
@@ -100,7 +111,8 @@ try {
 
   const running = () => page.locator("[data-wall-list]").evaluate((l) => l.getAnimations({ subtree: true }).filter((a) => a.playState === "running" && a.effect.getTiming().iterations === Infinity).length);
   const pop = page.locator("[data-pop]");
-  if (preview) {
+  let capped = false;
+  testGoal: if (preview) {
     const stamp = Date.now().toString(36);
     const goal = `TEST goal ${stamp}: first-run check`;
     await page.fill("#nye-name", "TEST First Run");
@@ -124,7 +136,12 @@ try {
     };
     const first = posted();
     await page.getByRole("button", { name: "Add your goal to the wall" }).click();
-    const saved = await saves(first, "goal");
+    // A day's goals from one address are capped (workers/forms-mailer QUOTA). Repeat runs from one machine
+    // can use them up; that is the guard working, so a branch that leaves the save path alone says NOT TESTED.
+    const answered = await first;
+    capped = answered.status() === 429 && (await answered.json()).error === "rate_limited" && !savePathChanged();
+    if (capped) break testGoal;
+    const saved = await saves(answered, "goal");
 
     await pop.getByRole("heading", { name: /(on the wall|goal is in)/ }).waitFor({ timeout: 20000 });
     if (await running()) fail("the wall kept moving behind the pop-up");
@@ -258,7 +275,7 @@ try {
     console.log(`  TEST goal ${saved.ref} and its answers saved (${saved.wall_status}); count ${before} -> ${after} after reload`);
   }
   if (errors.length) fail(`page errors: ${errors.join(" | ")}`);
-  console.log(`FIRST_RUN OK /nye on ${host}${preview ? " with a TEST goal" : " (read only)"}`);
+  console.log(`FIRST_RUN OK /nye on ${host}${capped ? " (read only; TEST goal NOT TESTED: today's per-address cap is used up, and this branch leaves the save path alone)" : preview ? " with a TEST goal" : " (read only)"}`);
 } catch (error) {
   console.error(`FIRST_RUN FAIL /nye on ${host}: ${error.message}`);
   process.exitCode = 1;
