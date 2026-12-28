@@ -256,10 +256,15 @@ export async function onRequestPost({ request, env }) {
   const label = `${DESCRIPTORS[entry.describe] || DESCRIPTORS['community member']} in ${entry.city}`;
   // `ref` lets this guest, and nobody else, add "Tell us more" answers. A held spam read gets one too,
   // so the two replies cannot be told apart.
-  // The same goal sent again keeps its id, so a retry after a slow save never adds a second one.
+  // The same goal sent again keeps its id, so a retry after a slow save never adds a second one. `goal_key` is
+  // the page's own random value, kept until the goal is saved, so knowing the words and the email is not enough
+  // to rebuild `ref`. A page without one (cached from before) gets the id it always got.
+  const key = String(fields.goal_key ?? '');
+  const nonce = /^[0-9a-f]{32}$/.test(key) ? [key] : [];
   const flags = { intro_opt_in: String(fields.intro_opt_in ?? '') === 'yes', offer_help: String(fields.offer_opt_in ?? '') === 'yes' };
-  const test = isTestInquiry(fields, request.url, env);
-  const id = await goalSubmissionId(env, [host, entry, flags, test]);
+  // A goal that is only the word TEST, or opens with the TEST marker, is never public (Scooter, 28 Dec 2026).
+  const test = isTestInquiry(fields, request.url, env) || /^\W*test\W*$/i.test(entry.goal) || /^\W*TEST(?![A-Za-z])/.test(entry.goal);
+  const id = await goalSubmissionId(env, [host, entry, flags, test, ...nonce]);
   if (read?.action === 'hold') {
     console.error('nye held', JSON.stringify({ reason: 'spam_read', lane, host }));
     return json({ ok: true, card: { goal: entry.goal, label }, wall_status: 'held', ref: id }, 200);
@@ -275,5 +280,6 @@ export async function onRequestPost({ request, env }) {
     test
   });
   if (saved.state !== 'ok' || saved.data?.ok !== true) return notSaved(saved, host);
-  return json({ ok: true, card: { goal: entry.goal, label }, wall_status: wallStatus, ref: id }, 200);
+  // A retry lands on the first row, so the answer is that row's own status, never this try's screen.
+  return json({ ok: true, card: { goal: entry.goal, label }, wall_status: saved.data.wall_status === 'shown' ? 'shown' : 'held', ref: id }, 200);
 }
