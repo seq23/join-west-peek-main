@@ -630,7 +630,8 @@ West Peek OS Deal flow, with their answers and deck (owner, 27 Dec 2026). Code a
 
 - **Path**: `lead.js` -> the mailer's `/founder-deal` (service binding and its secret) -> West Peek OS
   `FounderDoor.file()` over the mailer's service binding `WPOS`. No public address, no new key.
-- **Who is sent**: ventures site, bot check passed, never a probe, never a TEST. A submission held as
+- **Who is sent**: ventures site, bot check passed, a company description given (a deck is optional), never a probe, never a
+  TEST, never anyone from joinwestpeek.com. A submission held as
   spam, or accepted while the bot check was down, is not sent: it arrives by email only.
 - **It never slows or fails the form.** The mailer keeps each hand-off in KV (`founder:` keys in
   `west-peek-forms-alarms`, 30 days, then gone) and the :25 cron retries until West Peek OS answers,

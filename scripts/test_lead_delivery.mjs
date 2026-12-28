@@ -1604,15 +1604,16 @@ try {
       ['an example address', world(), ada({ email: 'founder@example.com' }), {}],
       ['the community site', world(), ada(), { host: 'joinwestpeek.com' }],
       ['another form', world(), ada({ lead_type: 'community_join' }), {}],
+      ['an application that says nothing about the company', world(), ada({ description: '' }), {}],
       ['the unchecked lane (bot check down)', world({ siteverify: 'down' }), ada(), {}]
     ];
     for (const [what, world_, body, opts] of no) {
       const res = await submit(world_, { host: V, body, ...opts });
       check(`founder deal: never for ${what}`, res.status === 200 && world_.wpos.calls.length === 0 && held(world_).length === 0, `${res.status} ${world_.wpos.calls.length}`);
     }
-    const yes = { site: 'ventures', leadType: 'founder_apply', lane: 'checked', isProbe: false, isTest: false };
+    const yes = { site: 'ventures', leadType: 'founder_apply', lane: 'checked', isProbe: false, isTest: false, description: 'We sell X.' };
     check('founder deal: who is filed', founderDealWanted(yes) && founderDealWanted({ ...yes, leadType: 'founder_pitch' }));
-    for (const [key, value] of [['site', 'productions'], ['leadType', 'lp_interest'], ['lane', 'unchecked'], ['lane', 'probe'], ['isProbe', true], ['isTest', true]]) {
+    for (const [key, value] of [['site', 'productions'], ['leadType', 'lp_interest'], ['lane', 'unchecked'], ['lane', 'probe'], ['isProbe', true], ['isTest', true], ['site', 'community'], ['description', ''], ['description', '  '], ['description', undefined]]) {
       check(`founder deal: not when ${key} is ${value}`, founderDealWanted({ ...yes, [key]: value }) === false);
     }
 

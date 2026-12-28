@@ -27,8 +27,13 @@ export const DOOR_WAIT_MS = 6000;
 export const DRAIN_WAIT_MS = 20000;
 export const DRAIN_LIMIT = 10;
 
-export function founderDealWanted({ site, leadType, lane, isProbe, isTest }) {
-  return site === 'ventures' && FOUNDER_FORMS.includes(leadType) && lane === 'checked' && isProbe === false && isTest === false;
+/**
+ * Who goes to Deal flow (owner, 28 Dec 2026: "real description, deck optional"; joinwestpeek.com people never do). A deck is
+ * not asked for: 10 of the 40 real founders to that date sent none. Whether the words are real is the spam read's call
+ * (lead-screen.mjs), made in lead.js before this: an entry it holds never gets here.
+ */
+export function founderDealWanted({ site, leadType, lane, isProbe, isTest, description }) {
+  return site === 'ventures' && FOUNDER_FORMS.includes(leadType) && lane === 'checked' && isProbe === false && isTest === false && Boolean(String(description ?? '').trim());
 }
 
 export function founderHandoff({ submissionId, host, form, fields, deck, delivered, receivedAt }) {

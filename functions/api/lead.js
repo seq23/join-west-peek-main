@@ -844,7 +844,7 @@ async function handlePost({ request, env, waitUntil }) {
   const answered = !delivered && !nosMail ? (bothUnconfigured ? 503 : 502) : 200;
   // A founder's application also becomes a new deal in West Peek OS (_lib/founder-deal.mjs), whether
   // or not the email went out. In the background: it never changes or delays this answer.
-  const founderDeal = founderDealWanted({ site: siteForHost(host), leadType: clean(fields.lead_type), lane, isProbe, isTest: isTestInquiry(fields, request.url, env) })
+  const founderDeal = founderDealWanted({ site: siteForHost(host), leadType: clean(fields.lead_type), lane, isProbe, isTest: isTestInquiry(fields, request.url, env), description: fields.description })
     ? sendFounderDeal(env, founderHandoff({
         submissionId: newSubmissionId(), host, form: clean(fields.lead_type), fields, delivered,
         receivedAt: new Date(startedAt).toISOString(),
