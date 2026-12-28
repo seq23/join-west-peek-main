@@ -40,13 +40,29 @@ function check(name, cond, detail = '') {
 function memKV() {
   const m = new Map();
   const opts = new Map();
-  return { map: m, opts, get: async (k) => (m.has(k) ? m.get(k) : null), put: async (k, v, o) => { m.set(k, v); opts.set(k, o); }, delete: async (k) => { m.delete(k); } };
+  return { map: m, opts, get: async (k) => (m.has(k) ? m.get(k) : null), put: async (k, v, o) => { m.set(k, v); opts.set(k, o); }, delete: async (k) => { m.delete(k); }, list: async ({ prefix = '' } = {}) => ({ keys: [...m.keys()].filter((k) => k.startsWith(prefix)).sort().map((name) => ({ name })), list_complete: true }) };
+}
+
+/** West Peek OS's FounderDoor as the mailer sees it over the service binding. */
+function founderDoor() {
+  return {
+    mode: 'filed',
+    calls: [],
+    async file(handoff) {
+      this.calls.push(handoff);
+      if (this.mode === 'down') throw new Error('Network connection lost');
+      if (this.mode === 'refuses') return { ok: false, retry: false, reason: 'no_company' };
+      if (this.mode === 'busy') return { ok: false, retry: true, reason: 'busy' };
+      if (this.mode === 'hangs') return new Promise(() => {});
+      return { ok: true, outcome: 'filed' };
+    }
+  };
 }
 
 /** A KV that cannot be read (or written): what an outage or the free-plan write limit looks like. */
 function deadKV() {
   const boom = async () => { throw new Error('KV GET failed: 503 Service Unavailable'); };
-  return { map: new Map(), get: boom, put: boom, delete: boom };
+  return { map: new Map(), get: boom, put: boom, delete: boom, list: boom };
 }
 
 /** A real-looking PDF and a fake one. Only the first five bytes decide. */
@@ -65,7 +81,7 @@ let nextIp = 1;
 const SITES = ['joinwestpeek.com', 'westpeek.ventures', 'westpeekproductions.com'];
 
 /** A world: Cloudflare email up or down, Resend up or down, one shared KV and one clock. */
-function world({ cloudflare = 'up', resend = 'up', kv = memKV(), unverified = [], pages = {}, siteverify = 'up', sheetDoor = 'up', mailer = 'current', ai = null, note = 'up' } = {}) {
+function world({ cloudflare = 'up', resend = 'up', kv = memKV(), unverified = [], pages = {}, siteverify = 'up', sheetDoor = 'up', mailer = 'current', ai = null, note = 'up', wpos = founderDoor() } = {}) {
   // noteCalls: every attempt at the founder's "it arrived" note, and what had already happened by then.
   const sent = { cloudflare: [], resend: [], noteCalls: [] };
   let release;
@@ -84,6 +100,7 @@ function world({ cloudflare = 'up', resend = 'up', kv = memKV(), unverified = []
     RESEND_API_KEY: 're_test',
     EMAIL_FROM: 'West Peek <hello@joinwestpeek.com>',
     ALARMS: kv,
+    WPOS: wpos,
     SCREEN_TIMEOUT_MS: '150',
     ...(ai ? { AI: ai } : {}),
     EMAIL: {
@@ -177,6 +194,8 @@ function world({ cloudflare = 'up', resend = 'up', kv = memKV(), unverified = []
     FORMS_MAILER: { fetch: (u, init) => {
       const path = new URL(u).pathname;
       if ((mailer === 'old' || mailer === 'noclaim') && path === '/note-claim') return Promise.resolve(Response.json({ ok: false, error: 'not_found' }, { status: 404 }));
+      // 'nodeal': a deployed Worker with no /founder-deal door yet.
+      if ((mailer === 'old' || mailer === 'nodeal') && path === '/founder-deal') return Promise.resolve(Response.json({ ok: false, error: 'not found' }, { status: 404 }));
       if (mailer === 'old' && path === '/report') return Promise.resolve(Response.json({ ok: true, alarms: [], fixed: [], sent: [] }));
       return worker.fetch(new Request(u, init), workerEnv);
     } },
@@ -186,7 +205,7 @@ function world({ cloudflare = 'up', resend = 'up', kv = memKV(), unverified = []
     WP_NETWORK_OS_INTAKE_SECRET: 'intake-secret',
     ...pages
   };
-  return { sent, workerEnv, pagesEnv, fetchStub: (u, i) => fetchStub(u, i), kv, verify, sheet, nos, release: () => release(), releaseSave: () => releaseSave(), setHost: (h) => { currentHost = h; } };
+  return { sent, wpos, workerEnv, pagesEnv, fetchStub: (u, i) => fetchStub(u, i), kv, verify, sheet, nos, release: () => release(), releaseSave: () => releaseSave(), setHost: (h) => { currentHost = h; } };
 }
 
 /**
@@ -1542,6 +1561,187 @@ try {
     for (const [key, value] of [['site', 'community'], ['leadType', 'community_join'], ['lane', 'unchecked'], ['quota', 'unreadable'], ['delivered', false], ['isProbe', true], ['isTest', true]]) {
       check(`who gets one: not when ${key} is ${value}`, noteWanted({ ...yes, [key]: value }) === false);
     }
+  }
+
+  // ---- A founder's application becomes a new deal in West Peek OS (owner, 27 Dec 2026) ----
+  {
+    const V = 'westpeek.ventures';
+    const { founderDealWanted, founderHandoff, sendFounderDeal, fileFounderDeal, drainFounderDeals, HELD_TTL_SECONDS, SITE_WAIT_MS, DOOR_WAIT_MS, DRAIN_LIMIT } = await import('../functions/_lib/founder-deal.mjs');
+    const { WATCH_CRON } = await import('../functions/_lib/lead-watch.mjs');
+    // Invented founder. Not a .test or example address: those are marked TEST and never filed.
+    const ada = (extra = {}) => ({ email: 'ada@quillfern.co', name: 'Ada Lovelace', company: 'Quillfern', company_website: 'quillfern.co', city: 'Austin', description: 'We build things.', primary_customer: 'Bakeries', community_leverage: 'A bakers circle', lead_type: 'founder_apply', utm_source: 'x', ...extra });
+    const go = (w, body = ada(), opts = {}) => submit(w, { host: V, body, ...opts });
+    const mailOf = (w) => [...w.sent.cloudflare, ...w.sent.resend];
+    const dealAlarms = (w) => alarmsIn(mailOf(w)).filter((m) => /founder_deal_/.test(m.subject) && String(m.to).includes('alarm-a@'));
+    const held = (w) => [...w.kv.map.keys()].filter((k) => k.startsWith('founder:'));
+    // Every alarm goes to each of the three alarm inboxes: count the first one's copy.
+    const codesOf = (w) => dealAlarms(w).map((m) => /(founder_deal_[a-z]+)/.exec(m.subject)[1]);
+    const PII = /Ada|Lovelace|Quillfern|quillfern|ada@/;
+    // The :25 cron itself, as Cloudflare runs it: the drain sits beside the lead watch.
+    const cron = async (w, at) => {
+      const pending = [];
+      const real = globalThis.fetch;
+      globalThis.fetch = w.fetchStub;
+      try {
+        await worker.scheduled({ cron: WATCH_CRON, scheduledTime: at }, w.workerEnv, { waitUntil: (p) => pending.push(p) });
+        await Promise.allSettled(pending);
+      } finally { globalThis.fetch = real; }
+    };
+    const HOUR = 3600 * 1000;
+
+    const w = world();
+    const r = await go(w, ada({ lead_type: 'founder_pitch' }), { file: { bytes: PDF, name: 'Quillfern deck.pdf' } });
+    const sent = w.wpos.calls[0];
+    check('founder deal: a checked founder submission reaches West Peek OS once', r.status === 200 && w.wpos.calls.length === 1, `${r.status} ${w.wpos.calls.length}`);
+    check('founder deal: what the door is told', sent?.form === 'founder_pitch' && sent.host === V && sent.lane === 'checked' && sent.test === false && /^[A-Za-z0-9_-]{8,80}$/.test(sent.submission_id) && !Number.isNaN(Date.parse(sent.received_at)), JSON.stringify({ ...sent, deck: undefined }));
+    check('founder deal: only the answers the door reads leave the site', JSON.stringify(Object.keys(sent?.fields || {}).sort()) === JSON.stringify(['city', 'community_leverage', 'company', 'company_website', 'description', 'email', 'name', 'primary_customer']), Object.keys(sent?.fields || {}).join());
+    check('founder deal: the deck goes with it, byte for byte', sent?.deck?.filename === 'Quillfern deck.pdf' && Buffer.from(sent.deck.content, 'base64').equals(Buffer.from(PDF)), sent?.deck?.filename);
+    check('founder deal: nothing stays held once filed, and nothing alarms', held(w).length === 0 && dealAlarms(w).length === 0, `${held(w)} ${codesOf(w)}`);
+
+    // Who is never filed. Each of these still answers as before.
+    const no = [
+      ['a TEST', world(), ada({ name: 'TEST Founder' }), {}],
+      ['an example address', world(), ada({ email: 'founder@example.com' }), {}],
+      ['the community site', world(), ada(), { host: 'joinwestpeek.com' }],
+      ['another form', world(), ada({ lead_type: 'community_join' }), {}],
+      ['an application that says nothing about the company', world(), ada({ description: '' }), {}],
+      ['the unchecked lane (bot check down)', world({ siteverify: 'down' }), ada(), {}]
+    ];
+    for (const [what, world_, body, opts] of no) {
+      const res = await submit(world_, { host: V, body, ...opts });
+      check(`founder deal: never for ${what}`, res.status === 200 && world_.wpos.calls.length === 0 && held(world_).length === 0, `${res.status} ${world_.wpos.calls.length}`);
+    }
+    const yes = { site: 'ventures', leadType: 'founder_apply', lane: 'checked', isProbe: false, isTest: false, description: 'We sell X.' };
+    check('founder deal: who is filed', founderDealWanted(yes) && founderDealWanted({ ...yes, leadType: 'founder_pitch' }));
+    for (const [key, value] of [['site', 'productions'], ['leadType', 'lp_interest'], ['lane', 'unchecked'], ['lane', 'probe'], ['isProbe', true], ['isTest', true], ['site', 'community'], ['description', ''], ['description', '  '], ['description', undefined]]) {
+      check(`founder deal: not when ${key} is ${value}`, founderDealWanted({ ...yes, [key]: value }) === false);
+    }
+
+    // The email failing does not lose the deal.
+    const nomail = world({ cloudflare: 'down', resend: 'down' });
+    const nm = await go(nomail);
+    check('founder deal: filed even when both email channels fail', nm.status === 502 && nomail.wpos.calls.length === 1 && nomail.wpos.calls[0].delivered === false, `${nm.status} ${nomail.wpos.calls.length}`);
+
+    // West Peek OS slow: the visitor is already answered.
+    const slow = world();
+    let free;
+    slow.wpos.file = () => new Promise((done) => { free = () => done({ ok: true, outcome: 'filed' }); });
+    const s = await go(slow, ada(), { noWait: true });
+    check('founder deal: the visitor is answered while West Peek OS is still working', s.status === 200 && s.body.ok === true, JSON.stringify(s.body));
+    for (let i = 0; i < 200 && !free; i += 1) await new Promise((done) => setTimeout(done, 5));
+    free?.();
+    await Promise.all(s.pending);
+    const plain = await go(world({ mailer: 'nodeal' }));
+    check('founder deal: the answer is the same whether or not it was handed over', plain.text === s.text && s.text === (await go(world())).text, plain.text);
+
+    // West Peek OS down: kept, tried again every hour, one alarm a day, "fixed" when it gets through.
+    const down = world();
+    down.wpos.mode = 'down';
+    const dr = await go(down, ada(), { file: { bytes: PDF } });
+    check('founder deal: West Peek OS down, the visitor is not told', dr.status === 200 && dr.body.ok === true, `${dr.status}`);
+    check('founder deal: and the hand-off is held, deck and all, for 30 days', held(down).length === 1 && JSON.parse(down.kv.map.get(held(down)[0])).deck?.content?.length > 0 && down.kv.opts.get(held(down)[0])?.expirationTtl === HELD_TTL_SECONDS && HELD_TTL_SECONDS === 30 * 86400, `${held(down)}`);
+    check('founder deal: held is not yet an alarm', dealAlarms(down).length === 0, codesOf(down).join());
+    const t0 = Date.now() + HOUR;
+    await cron(down, t0);
+    check('founder deal: still down an hour later, one alarm', codesOf(down).join() === 'founder_deal_waiting' && held(down).length === 1, `${codesOf(down)} ${held(down)}`);
+    check('founder deal: the alarm names nobody', !PII.test(dealAlarms(down)[0]?.subject + dealAlarms(down)[0]?.text), dealAlarms(down)[0]?.text);
+    await cron(down, t0 + HOUR);
+    check('founder deal: not again within the day', dealAlarms(down).length === 1, `${dealAlarms(down).length}`);
+    down.wpos.mode = 'filed';
+    const before = down.wpos.calls.length;
+    await cron(down, t0 + 2 * HOUR);
+    check('founder deal: the next cron files the same hand-off', down.wpos.calls.length === before + 1 && down.wpos.calls.at(-1).submission_id === down.wpos.calls[0].submission_id && held(down).length === 0, `${down.wpos.calls.length - before} ${held(down)}`);
+    check('founder deal: and says it is fixed', fixedIn(mailOf(down)).some((m) => /founder_deal_waiting/.test(m.subject)), fixedIn(mailOf(down)).map((m) => m.subject).join());
+    const b = world();
+    b.wpos.mode = 'busy';
+    await go(b);
+    check('founder deal: "busy, try later" keeps it held', held(b).length === 1 && dealAlarms(b).length === 0, `${held(b)}`);
+
+    // Refused for good: somebody has to add it by hand, every time.
+    const bad = world();
+    bad.wpos.mode = 'refuses';
+    await go(bad);
+    await go(bad, ada({ email: 'bo@quillfern.co' }));
+    check('founder deal: each refusal alarms, and nothing is left to retry', codesOf(bad).join() === 'founder_deal_refused,founder_deal_refused' && held(bad).length === 0, `${codesOf(bad)} ${held(bad)}`);
+    check('founder deal: a refusal says why and when, never who', /reason no_company/.test(dealAlarms(bad)[0]?.text || '') && /received 2\d{3}-/.test(dealAlarms(bad)[0]?.text || '') && !PII.test(dealAlarms(bad).map((m) => m.subject + m.text).join()), dealAlarms(bad)[0]?.text);
+    const later = world();
+    later.wpos.mode = 'down';
+    await go(later);
+    later.wpos.mode = 'refuses';
+    await cron(later, Date.now() + HOUR);
+    check('founder deal: a refusal found by the cron alarms too', codesOf(later).join() === 'founder_deal_refused' && held(later).length === 0, `${codesOf(later)} ${held(later)}`);
+
+    // A refusal is only dropped once somebody has been told.
+    const mute = world();
+    mute.wpos.mode = 'refuses';
+    const row = founderHandoff({ submissionId: 'sub_1_refused0', host: V, form: 'founder_apply', fields: ada(), deck: null, delivered: true, receivedAt: '2026-12-28T00:00:00.000Z' });
+    await fileFounderDeal(mute.workerEnv, row, { send: async () => ({ sent: 0 }) });
+    check('founder deal: a refusal no alarm reached anyone about stays held', held(mute).length === 1, `${held(mute)}`);
+    await drainFounderDeals(mute.workerEnv, { send: async () => ({ sent: 0 }) });
+    check('founder deal: and stays held through a cron that could not tell anyone either', held(mute).length === 1, `${held(mute)}`);
+    const told = [];
+    await drainFounderDeals(mute.workerEnv, { send: async (m) => { told.push(m); return { sent: 1 }; } });
+    check('founder deal: and goes once the alarm gets through', held(mute).length === 0 && told.some((m) => /founder_deal_refused/.test(m.subject)), `${held(mute)} ${told.map((m) => m.subject)}`);
+    const nowhere = world({ kv: deadKV() });
+    nowhere.wpos.mode = 'refuses';
+    await go(nowhere);
+    check('founder deal: refused with nowhere to keep it, the site alarms', codesOf(nowhere).includes('founder_deal_unsent'), codesOf(nowhere).join());
+
+    // Nobody took it: the deployed Worker is old, or unreachable, or cannot keep it.
+    for (const mailer of ['nodeal', 'old']) {
+      const u = world({ mailer });
+      const res = await go(u);
+      check(`founder deal: mailer '${mailer}' cannot take it: the visitor is unaffected and it is alarmed`, res.status === 200 && codesOf(u).includes('founder_deal_unsent') && u.wpos.calls.length === 0, `${res.status} ${codesOf(u)}`);
+    }
+    const noBinding = world({ wpos: null });
+    await go(noBinding);
+    check('founder deal: no binding yet, it waits', held(noBinding).length === 1, `${held(noBinding)}`);
+    const nokv = world({ kv: deadKV() });
+    nokv.wpos.mode = 'down';
+    await go(nokv);
+    check('founder deal: cannot be held and cannot be filed is never "handed over"', codesOf(nokv).includes('founder_deal_unsent'), codesOf(nokv).join());
+    const nokvUp = world({ kv: deadKV() });
+    await go(nokvUp);
+    check('founder deal: KV down but West Peek OS up still files', nokvUp.wpos.calls.length === 1 && !codesOf(nokvUp).includes('founder_deal_unsent'), `${nokvUp.wpos.calls.length} ${codesOf(nokvUp)}`);
+
+    // The waits.
+    const handoff = founderHandoff({ submissionId: 'sub_1_abcdefgh', host: V, form: 'founder_apply', fields: ada(), deck: null, delivered: true, receivedAt: '2026-12-28T00:00:00.000Z' });
+    let asked = 0;
+    const flaky = async () => { asked += 1; if (asked === 1) throw new TypeError('fetch failed'); return Response.json({ ok: true, status: 'filed' }); };
+    check('founder deal: the site tries a second time', (await sendFounderDeal({}, handoff, { callMailer: flaky })) === 'ok' && asked === 2, `${asked}`);
+    check('founder deal: a mailer that never answers is a failure', (await sendFounderDeal({}, handoff, { callMailer: () => new Promise(() => {}), waitMs: 10 })) === 'failed');
+    check('founder deal: an answer that is not "ok" is a failure', (await sendFounderDeal({}, handoff, { callMailer: async () => Response.json({ ok: false, error: 'not_held' }, { status: 503 }) })) === 'failed');
+    const hang = world();
+    hang.wpos.mode = 'hangs';
+    const hr = await fileFounderDeal(hang.workerEnv, handoff, { send: async () => {}, waitMs: 10 });
+    check('founder deal: a West Peek OS that never answers is held', hr.ok === true && hr.status === 'queued' && held(hang).length === 1, JSON.stringify(hr));
+    check('founder deal: two waits of the site, and the mailer under one of them, inside 30 s', SITE_WAIT_MS * 2 < 30000 && DOOR_WAIT_MS < SITE_WAIT_MS, `${SITE_WAIT_MS} ${DOOR_WAIT_MS}`);
+    for (const wrong of [null, {}, { ...handoff, submission_id: 'x y' }, { ...handoff, form: 'community_join' }]) {
+      const m = world();
+      const res = await fileFounderDeal(m.workerEnv, wrong, { send: async () => {} });
+      check(`founder deal: the mailer refuses a malformed hand-off (${JSON.stringify(wrong)?.slice(0, 40)})`, res.ok === false && res.status === 400 && m.wpos.calls.length === 0 && held(m).length === 0, JSON.stringify(res));
+    }
+    const stranger = await worker.fetch(new Request('https://forms-mailer.internal/founder-deal', { method: 'POST', body: JSON.stringify(handoff) }), world().workerEnv);
+    check('founder deal: the mailer door needs the mailer secret', stranger.status === 401, `${stranger.status}`);
+
+    // The queue: unreadable is never "clear", and a long queue is not "clear" after one pass.
+    const sends = [];
+    const send = async (m) => sends.push(m);
+    const open = async () => { const q = world(); await q.kv.put('incident:founder_deal_waiting', JSON.stringify({ code: 'founder_deal_waiting', first_seen: 'x', count: 1, delivered: 0, lost: 1, last_alarm_at: 0 })); return q; };
+    const unlisted = await open();
+    unlisted.kv.list = async () => { throw new Error('KV list failed'); };
+    const ur = await drainFounderDeals(unlisted.workerEnv, { send });
+    check('founder deal: a queue that cannot be listed is a named stop, never "fixed"', ur.stop === 'FOUNDER_QUEUE_UNREADABLE' && sends.length === 0 && unlisted.kv.map.has('incident:founder_deal_waiting'), JSON.stringify(ur));
+    const garbled = await open();
+    await garbled.kv.put('founder:sub_1_garbled', '{not json');
+    const gr = await drainFounderDeals(garbled.workerEnv, { send });
+    check('founder deal: a held row that cannot be read is never "fixed"', gr.unread === 1 && sends.length === 0 && garbled.kv.map.has('incident:founder_deal_waiting'), JSON.stringify(gr));
+    const long = await open();
+    for (let i = 0; i < DRAIN_LIMIT + 1; i += 1) await long.kv.put(`founder:sub_1_long${String(i).padStart(3, '0')}`, JSON.stringify(handoff));
+    const lr = await drainFounderDeals(long.workerEnv, { send });
+    check('founder deal: one pass takes ten and does not say "fixed" with one left', lr.filed === DRAIN_LIMIT && held(long).length === 1 && sends.length === 0, `${JSON.stringify(lr)} ${sends.length}`);
+    await drainFounderDeals(long.workerEnv, { send });
+    check('founder deal: the next pass clears it and says so', held(long).length === 0 && sends.length === 1 && /Fixed: founder_deal_waiting/.test(sends[0].subject), sends.map((m) => m.subject).join());
   }
 } finally {
   console.error = quiet;

@@ -646,6 +646,33 @@ A note that should have gone and did not is logged as a count (no name or addres
 `founder_note_failed`; the submission still counts as delivered. **The mailer deploys by hand**
 (`npm run mailer:deploy`): until it has `/note-claim`, no note goes and each one raises that alarm.
 
+## Founders into Deal flow
+
+A founder who sends `founder_apply` or `founder_pitch` on westpeek.ventures also becomes a new deal in
+West Peek OS Deal flow, with their answers and deck (owner, 27 Dec 2026). Code and the full why:
+`functions/_lib/founder-deal.mjs`; tests: the founder-deal block of `scripts/test_lead_delivery.mjs`.
+
+- **Path**: `lead.js` -> the mailer's `/founder-deal` (service binding and its secret) -> West Peek OS
+  `FounderDoor.file()` over the mailer's service binding `WPOS`. No public address, no new key.
+- **Who is sent**: ventures site, bot check passed, a company description given (a deck is optional), never a probe, never a
+  TEST, never anyone from joinwestpeek.com. A submission held as
+  spam, or accepted while the bot check was down, is not sent: it arrives by email only.
+- **It never slows or fails the form.** The mailer keeps each hand-off in KV (`founder:` keys in
+  `west-peek-forms-alarms`, 30 days, then gone) and the :25 cron retries until West Peek OS answers,
+  ten an hour. West Peek OS files one deal per company however often a hand-off arrives.
+- **Alarms** (to `FORMS_ALARM_TO`; none names a founder): `founder_deal_waiting` (held, retried, once
+  a day), `founder_deal_refused` (every time: add that founder by hand), `founder_deal_unsent` (the
+  site could not hand it over: check Deal flow and add by hand).
+- **Deploy order**: West Peek OS first (it has to have `FounderDoor`), then `npm run mailer:deploy`,
+  then merge to the sites.
+- **Founders who applied before this existed** (once, supervised, after the deploys): from the
+  `west-peek-os` checkout, `npm run -s vault:run -- node <this repo>/scripts/backfill_founder_deals.mjs`
+  is a dry run that prints counts only. Check `distinct_founders` against Network OS, then add
+  `--apply --mailer-url <the mailer's workers.dev URL>`. It reads the lead emails (read-only), sends each
+  founder to the mailer's `/founder-deal` with the deck, and emails nobody; a rerun files nothing twice.
+  A mail whose file was never attached is counted and left for a person. One limit: an application with
+  no file that came in while the bot check was down reads like any other in its email.
+
 ## Hourly lead watch
 
 The second line of defence behind the real-time alarms above (her ask, 10 Dec 2026: "P&P and WPV forms
