@@ -640,6 +640,13 @@ West Peek OS Deal flow, with their answers and deck (owner, 27 Dec 2026). Code a
   site could not hand it over: check Deal flow and add by hand).
 - **Deploy order**: West Peek OS first (it has to have `FounderDoor`), then `npm run mailer:deploy`,
   then merge to the sites.
+- **Founders who applied before this existed** (once, supervised, after the deploys): from the
+  `west-peek-os` checkout, `npm run -s vault:run -- node <this repo>/scripts/backfill_founder_deals.mjs`
+  is a dry run that prints counts only. Check `distinct_founders` against Network OS, then add
+  `--apply --mailer-url <the mailer's workers.dev URL>`. It reads the lead emails (read-only), sends each
+  founder to the mailer's `/founder-deal` with the deck, and emails nobody; a rerun files nothing twice.
+  A mail whose file was never attached is counted and left for a person. One limit: an application with
+  no file that came in while the bot check was down reads like any other in its email.
 
 ## Hourly lead watch
 

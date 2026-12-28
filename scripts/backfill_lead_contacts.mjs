@@ -190,7 +190,7 @@ export function stillMissing(plan, contactEmails) {
 
 // ---- Google (read-only) ----
 const b64url = (b) => Buffer.from(b).toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-async function googleToken(credsJson, scope, sub) {
+export async function googleToken(credsJson, scope, sub) {
   let creds;
   try { creds = JSON.parse(credsJson || ''); } catch { throw stop('CREDENTIAL_MISSING', 3, 'a Google service account JSON is missing; run under the west-peek-os vault'); }
   const now = Math.floor(Date.now() / 1000);
@@ -202,12 +202,12 @@ async function googleToken(credsJson, scope, sub) {
   if (!body.access_token) throw stop(res.status >= 500 ? 'GOOGLE_UNREACHABLE' : 'CREDENTIAL_REFUSED', res.status >= 500 ? 75 : 3, `Google refused a token for ${scope.split('/').pop()} (${res.status})`);
   return body.access_token;
 }
-async function getJson(url, token, what) {
+export async function getJson(url, token, what) {
   const res = await fetch(url, { headers: { Authorization: `Bearer ${token}` } });
   if (!res.ok) throw stop(res.status >= 500 ? 'GOOGLE_UNREACHABLE' : 'GOOGLE_READ_REFUSED', res.status >= 500 ? 75 : 3, `${what} read answered ${res.status}`);
   return res.json();
 }
-function plainText(part) {
+export function plainText(part) {
   if (!part) return '';
   if (part.mimeType === 'text/plain' && part.body && part.body.data) return Buffer.from(part.body.data, 'base64url').toString('utf8');
   for (const p of part.parts || []) { const t = plainText(p); if (t) return t; }
