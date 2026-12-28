@@ -213,7 +213,7 @@ end-to-end preview needs `npm run network-os:link-preview` pointed at the Networ
   "Your college or university", `college`), "Where do you work?" (`company`) and "What are you looking
   to accomplish in the next 12 months?" (`description`): the same field names as `/join`. The button
   reads **"Join the other X community members"**, X from `/api/member-count` (`functions/api/member-count.js`:
-  Network OS's `GET /api/intake/member-count`, the door secret, 60-second edge cache keyed per host and invalidated immediately when `lead.js` writes a `community_join` / `community_join_home` row to the sheet; only a whole
+  Network OS's `GET /api/intake/member-count`, the door secret, edge copy kept per host: fresh 60 seconds, one visitor reads for everyone, the last good number stands in for up to 15 minutes when a read fails, and it is read again when `lead.js` writes a `community_join` / `community_join_home` row to the sheet; only a whole
   number 1 to 10,000,000 passes, anything else is 503 and the button keeps "Join West Peek"; on the live
   site first-run fails without a real count). `/join` carries the same intro line, fields (including Student -> college/university and "Where do you work?") and live count button. "Goes up every time someone joins" means each page load
   reads the count afresh (immediately after a join on that host, and at most 60 seconds behind Network OS otherwise); it does not tick inside a page already
