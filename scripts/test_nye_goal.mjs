@@ -5,6 +5,7 @@
  *   - the public wall never carries an email or a name, only named fields;
  *   - "what would help" and the one-tap "I can help" refuse bad input, act only on a goal named
  *     by reference and email, and never report a save the door did not confirm;
+ *   - a crowd shares one wall read, and a failed read shows the last good wall for 15 minutes at most;
  *   - a wall that cannot be read says so (503, no count), never "0 goals";
  *   - a goal is public only when the spam read says 'real' AND the bot check passed; no model, a
  *     failed model or an unreachable bot check all keep it held;
@@ -182,6 +183,78 @@ test('the live wall never asks for TEST rows; a preview does', async () => {
   const preview = world();
   await get(preview, PREVIEW);
   assert.deepEqual(preview.gets, ['/api/intake/goals-2027?include_test=1']);
+});
+
+/** Cloudflare's edge cache and a clock, both ours for the length of one test. */
+async function atTheEdge(run) {
+  const store = new Map();
+  const real = Date.now;
+  let clock = real();
+  Date.now = () => clock;
+  globalThis.caches = { default: {
+    match: async (k) => store.get(k.url)?.clone(),
+    put: async (k, r) => { store.set(k.url, r); }
+  } };
+  try { await run({ later: (ms) => { clock += ms; } }); } finally { delete globalThis.caches; Date.now = real; }
+}
+
+test('a crowd shares one wall read, and the kept copy never holds an email', () => atTheEdge(async () => {
+  const w = world();
+  await get(w);
+  const crowd = await Promise.all(Array.from({ length: 50 }, () => get(w)));
+  assert.ok(crowd.every((r) => r.status === 200 && r.body.count === 1 && r.body.turnstile_site_key === 'site-key'));
+  assert.equal(w.gets.length, 1);
+  assert.doesNotMatch(JSON.stringify(crowd), /leak@gmail|Real Name/);
+}));
+
+test('the wall refreshes: a new count shows after the kept copy is past its time', () => atTheEdge(async ({ later }) => {
+  await get(world());
+  const now = world({ wall: { ok: true, count: 9, goals: [] } });
+  later(46_000);
+  await get(now);
+  assert.equal((await get(now)).body.count, 9);
+  // Nobody came for a while: the next visitor waits for a real read, never an old wall.
+  later(121_000);
+  assert.equal((await get(world({ wall: { ok: true, count: 12, goals: [] } }))).body.count, 12);
+}));
+
+test('a failed read shows the last good wall for 15 minutes, then says so', () => atTheEdge(async ({ later }) => {
+  await get(world());
+  const down = world({ door: 'down' });
+  later(5 * 60_000);
+  assert.deepEqual([(await get(down)).body.count, (await get(down)).status], [1, 200]);
+  assert.equal(down.gets.length, 1, 'a refused read is not repeated by the next visitor');
+  later(11 * 60_000);
+  const r = await get(down);
+  assert.equal(r.status, 503);
+  assert.ok(!('count' in r.body));
+}));
+
+test('a preview always reads fresh and never touches the live copy', () => atTheEdge(async () => {
+  const w = world();
+  await get(w, PREVIEW);
+  await get(w, PREVIEW);
+  await get(w);
+  assert.deepEqual(w.gets, ['/api/intake/goals-2027?include_test=1', '/api/intake/goals-2027?include_test=1', '/api/intake/goals-2027']);
+}));
+
+test('the same goal sent again keeps its id; any change, or another person, gets a new one', async () => {
+  const w = world();
+  const first = await post(w);
+  const again = await post(w);
+  await post(w, { goal: 'Finish the second record' });
+  await post(w, { email: 'grace@gmail.com' });
+  await post(w, { intro_opt_in: 'yes' });
+  const ids = w.posts.map((p) => p.submission_id);
+  assert.equal(ids[0], ids[1]);
+  assert.equal(first.body.ref, again.body.ref);
+  assert.equal(new Set(ids).size, 4);
+  assert.ok(ids.every((id) => /^sub_[0-9a-f]{40}$/.test(id)));
+  // Without the door's secret the id cannot be worked out.
+  const other = world();
+  other.env.WP_NETWORK_OS_INTAKE_SECRET = 'another-secret';
+  await post(other);
+  assert.notEqual(other.posts[0].submission_id, ids[0]);
 });
 
 test('a wall that cannot be read is 503 with no count', async () => {

@@ -52,6 +52,10 @@ His words pinned by `first-run`: the privacy line under the forms, "Learn more a
 - **Flow**: everyone starts with the form (no helper-only link). After a goal a pop-up shows their card with "Tell us
   more about your goal" and, if open to helping, "Or see who you can help". Step 1 is taps only (what would help most;
   how they could help), step 2 the questions and links. All optional.
+- **Crowds (28 Dec 2026):** the live wall is kept at the edge: at most 45 seconds old while people are visiting, up to 2 minutes
+  for the first visitor after a quiet spell. Google Sheets allows few reads a minute, and 12 visitors at once got 5 errors.
+  If a read fails, the last good wall shows for up to 15 minutes. A goal hidden or removed can linger that long. Previews always read fresh.
+- **Retries (28 Dec 2026):** the same goal sent twice keeps one id, so a slow save never puts it on the wall twice. The site waits 20 seconds for a save.
 - **Who can you help**: the "I want to help [anyone]" filter and every goal on the wall, never your own.
   Each card says "Offer help"; that shows what they need, where it may be shown, and then "I can help", one tap: the sender is named by their goal's reference and email,
   Network OS takes the rest from that record and flags it, with the need, on the partner's goals sheet. The offer

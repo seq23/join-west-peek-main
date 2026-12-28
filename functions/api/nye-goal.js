@@ -22,7 +22,7 @@ import {
   siteForHost, isLocalHost, isPreviewHost, sameOrigin, turnstileState, verifyTurnstile, looksLikeEmail,
   isTestInquiry, countSubmission, screenRead, HONEYPOT_FIELDS, TURNSTILE_FIELD, FALLBACK_EMAIL
 } from './lead.js';
-import { fetchGoals, postGoal, submissionId } from '../_lib/network-os.mjs';
+import { fetchGoals, goalSubmissionId, postGoal, submissionId } from '../_lib/network-os.mjs';
 
 export const FORM_NAME = 'nye_goal_2027';
 // The same limits the Network OS door holds (functions/api/intake/goals-2027.ts there).
@@ -62,19 +62,42 @@ function communityHost(request) {
   return siteForHost(host) === 'community' || isLocalHost(host) ? host : null;
 }
 
-export async function onRequestGet({ request, env }) {
-  const host = communityHost(request);
-  if (!host) return json({ ok: false, error: 'not_found' }, 404);
-  const key = turnstileState(env, host) === 'ok' ? String(env.TURNSTILE_SITE_KEY).trim() : '';
-  const bot = key ? { turnstile_site_key: key } : {};
-  // Previews show the TEST rows so the wall can be tried end to end; the live wall never does.
-  if (new URL(request.url).searchParams.has('form')) return json({ ok: true, ...bot }, 200);
-  const preview = isPreviewHost(host);
+// One wall read costs Network OS several reads of a Google sheet, and Google allows only so many a minute:
+// twelve people opening the page together got five errors (28 Dec 2026). So the live wall is kept at the edge.
+// Under FRESH it is served as is; under EASY it is served while one visitor's request refreshes it; older
+// than that it is read first, and the kept copy (up to LAST) stands in only when that read fails.
+const FRESH_MS = 45_000;
+const EASY_MS = 120_000;
+const LAST_MS = 15 * 60_000;
+const RETRY_MS = 10_000;
+
+function edgeCache() {
+  try { return globalThis.caches && globalThis.caches.default ? globalThis.caches.default : null; } catch { return null; }
+}
+const wallKey = (host) => new Request(`https://${host}/__edge/nye-wall-v1`);
+
+async function keptWall(cache, host) {
+  try {
+    const hit = await cache.match(wallKey(host));
+    const kept = hit ? await hit.json() : null;
+    return kept && Number.isFinite(kept.read_at) && Number.isFinite(kept.next_at) && kept.wall ? kept : null;
+  } catch { return null; }
+}
+async function keepWall(cache, host, kept) {
+  try {
+    await cache.put(wallKey(host), new Response(JSON.stringify(kept), {
+      headers: { 'content-type': 'application/json', 'cache-control': `public, max-age=${LAST_MS / 1000}` }
+    }));
+  } catch { /* not kept: the next visitor reads the wall */ }
+}
+
+/** The wall as Network OS has it now, in named fields only, or null when it could not be read. */
+async function readWall(env, preview) {
   const wall = await fetchGoals(env, { includeTest: preview });
   const data = wall.state === 'ok' ? wall.data : null;
   if (!data || !Array.isArray(data.goals) || !Number.isInteger(data.count)) {
     console.error('nye wall unread', JSON.stringify({ state: wall.state }));
-    return json({ ok: false, error: 'wall_unread', ...bot }, 503);
+    return null;
   }
   // Named fields only: whatever else the door ever sends stays server-side.
   const goals = data.goals.map((g) => ({
@@ -85,9 +108,50 @@ export async function onRequestGet({ request, env }) {
     need: CONTACT_IN_GOAL.test(String(g.need || '')) ? '' : String(g.need || '')
   }));
   // Network OS says `helping` only once it can save the answers and one-tap offers.
-  const features = data.helping === true ? ['help', 'offers'] : [];
-  if (preview && !features.includes('offers')) goals.unshift(SAMPLE_CARD);
-  return json({ ok: true, count: data.count, goals, features, preview, ...bot }, 200);
+  return { count: data.count, goals, features: data.helping === true ? ['help', 'offers'] : [] };
+}
+
+async function liveWall(env, host, waitUntil) {
+  const cache = edgeCache();
+  if (!cache) return readWall(env, false);
+  const now = Date.now();
+  const kept = await keptWall(cache, host);
+  const age = kept ? now - kept.read_at : Infinity;
+  const refresh = async () => {
+    const wall = await readWall(env, false);
+    if (wall) await keepWall(cache, host, { wall, read_at: Date.now(), next_at: Date.now() + FRESH_MS });
+    return wall;
+  };
+  if (kept && age < EASY_MS) {
+    if (now >= kept.next_at) {
+      // Claim the refresh first, so the others arriving now keep using the kept copy.
+      await keepWall(cache, host, { ...kept, next_at: now + RETRY_MS });
+      const job = refresh().catch(() => null);
+      if (waitUntil) waitUntil(job); else await job;
+    }
+    return kept.wall;
+  }
+  // The last refresh failed moments ago: do not send everyone to a sheet that is refusing reads.
+  if (kept && age < LAST_MS && now < kept.next_at) return kept.wall;
+  const wall = await refresh();
+  if (wall || !kept || age >= LAST_MS) return wall;
+  await keepWall(cache, host, { ...kept, next_at: now + RETRY_MS });
+  return kept.wall;
+}
+
+export async function onRequestGet({ request, env, waitUntil }) {
+  const host = communityHost(request);
+  if (!host) return json({ ok: false, error: 'not_found' }, 404);
+  const key = turnstileState(env, host) === 'ok' ? String(env.TURNSTILE_SITE_KEY).trim() : '';
+  const bot = key ? { turnstile_site_key: key } : {};
+  if (new URL(request.url).searchParams.has('form')) return json({ ok: true, ...bot }, 200);
+  // Previews show the TEST rows so the wall can be tried end to end, always read fresh; the live wall never does.
+  const preview = isPreviewHost(host);
+  const wall = preview ? await readWall(env, true) : await liveWall(env, host, waitUntil);
+  if (!wall) return json({ ok: false, error: 'wall_unread', ...bot }, 503);
+  const { count, features } = wall;
+  const goals = preview && !features.includes('offers') ? [SAMPLE_CARD, ...wall.goals] : wall.goals;
+  return json({ ok: true, count, goals, features, preview, ...bot }, 200);
 }
 
 /** The body as strings, or null when it cannot be read or is far too big for this form. */
@@ -233,7 +297,10 @@ export async function onRequestPost({ request, env }) {
   const label = `${DESCRIPTORS[entry.describe] || DESCRIPTORS['community member']} in ${entry.city}`;
   // `ref` lets this guest, and nobody else, add "Tell us more" answers. A held spam read gets one too,
   // so the two replies cannot be told apart.
-  const id = submissionId();
+  // The same goal sent again keeps its id, so a retry after a slow save never adds a second one.
+  const flags = { intro_opt_in: String(fields.intro_opt_in ?? '') === 'yes', offer_help: String(fields.offer_opt_in ?? '') === 'yes' };
+  const test = isTestInquiry(fields, request.url, env);
+  const id = await goalSubmissionId(env, [host, entry, flags, test]);
   if (read?.action === 'hold') {
     console.error('nye held', JSON.stringify({ reason: 'spam_read', lane, host }));
     return json({ ok: true, card: { goal: entry.goal, label }, wall_status: 'held', ref: id }, 200);
@@ -244,10 +311,9 @@ export async function onRequestPost({ request, env }) {
     submission_id: id,
     host,
     ...entry,
-    intro_opt_in: String(fields.intro_opt_in ?? '') === 'yes',
-    offer_help: String(fields.offer_opt_in ?? '') === 'yes',
+    ...flags,
     wall_status: wallStatus,
-    test: isTestInquiry(fields, request.url, env)
+    test
   });
   if (saved.state !== 'ok' || saved.data?.ok !== true) return notSaved(saved, host);
   return json({ ok: true, card: { goal: entry.goal, label }, wall_status: wallStatus, ref: id }, 200);
