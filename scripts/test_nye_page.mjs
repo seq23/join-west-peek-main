@@ -51,7 +51,7 @@ const base = `http://127.0.0.1:${server.address().port}`;
 const browser = await chromium.launch();
 
 /** A fresh visitor (or a remembered guest) on /nye. `answer` is what a POST gets back. */
-async function visit({ width = 390, guest = false, answer = () => ({ status: 200, body: { ok: true } }) } = {}) {
+async function visit({ width = 390, guest = false, block = null, answer = () => ({ status: 200, body: { ok: true } }) } = {}) {
   const context = await browser.newContext({ viewport: { width, height: 844 } });
   const page = await context.newPage();
   const posts = [];
@@ -73,6 +73,7 @@ async function visit({ width = 390, guest = false, answer = () => ({ status: 200
     if (!reply) return route.abort('failed');
     return route.fulfill({ status: reply.status, json: reply.body });
   });
+  if (block) await page.route(block, (route) => route.abort());
   if (guest) {
     await context.addInitScript(() => window.localStorage.setItem('wp-nye-me', JSON.stringify(
       { ref: 'sub_0123456789ab', email: 'sam@example.test', first: 'Sam', goal: 'Mine', label: 'A student in Austin', open: true, offered: [] })));
@@ -265,6 +266,101 @@ test('every failed offer says the one line and nothing else', async () => {
     assert.deepEqual(v.errors, [], what);
     await v.context.close();
   }
+});
+
+// Analytics (Scooter, 28 Dec 2026): one event for each confirmed save, its name and the page path only.
+// The page's own click events are left out; everything else the page pushed is compared whole.
+const events = (page) => page.evaluate(() => (window.dataLayer || []).map((a) => Array.from(a))
+  .filter((a) => a[0] === 'event' && !a[1].startsWith('cta_')).map((a) => a.slice(1)));
+const sent = (...names) => names.map((name) => [name, { page_path: '/nye' }]);
+async function addGoal(page) {
+  await page.getByLabel('Name', { exact: true }).fill('TEST Person');
+  await page.getByLabel('Email', { exact: true }).first().fill('test@example.test');
+  await page.getByLabel('City', { exact: true }).fill('Atlanta');
+  await page.getByLabel('What do you want to accomplish in 2027?', { exact: true }).fill('TEST goal');
+  await page.getByLabel('What specifically do you need help with most to accomplish that goal?', { exact: true }).fill('TEST need');
+  await page.getByRole('button', { name: 'Add your goal to the wall' }).click();
+}
+const saved = () => ({ status: 200, body: { ok: true, ref: 'sub_0123456789ab', wall_status: 'shown' } });
+
+test('a new goal, what would help and tell us more each send one event, name and page path only', async () => {
+  const v = await visit({ answer: saved });
+  await addGoal(v.page);
+  await v.page.locator('[data-step="card"] [data-tell-more]').click();
+  assert.deepEqual(await events(v.page), sent('form_submit_goal'));
+  await v.page.getByLabel('A workshop on it').check();
+  await v.page.getByRole('button', { name: 'Continue', exact: true }).click();
+  await v.page.locator('#nye-details').waitFor();
+  assert.deepEqual(await events(v.page), sent('form_submit_goal', 'form_submit_what_would_help'));
+  await v.page.getByLabel('Where do you work?').fill('TEST Works');
+  await v.page.getByRole('button', { name: 'Finish', exact: true }).click();
+  await v.page.locator('[data-step="done"]').waitFor();
+  assert.deepEqual(await events(v.page), sent('form_submit_goal', 'form_submit_what_would_help', 'form_submit_tell_us_more'));
+  assert.equal(v.posts.length, 3);
+  assert.deepEqual(v.errors, []);
+  await v.context.close();
+});
+
+test('skipping both follow-ups sends no event for them', async () => {
+  const v = await visit({ answer: saved });
+  await addGoal(v.page);
+  await v.page.locator('[data-step="card"] [data-tell-more]').click();
+  await v.page.getByRole('button', { name: 'Continue', exact: true }).click(); // nothing ticked: a skip
+  await v.page.locator('#nye-details').getByRole('button', { name: 'Skip' }).click();
+  await v.page.locator('[data-step="done"]').waitFor();
+  assert.deepEqual(await events(v.page), sent('form_submit_goal'));
+  assert.equal(v.posts.length, 1);
+  await v.context.close();
+});
+
+test('a failed goal save sends no event; the retry that saves sends one', async () => {
+  let tries = 0;
+  const v = await visit({ answer: () => ((tries += 1) === 1 ? { status: 503, body: { ok: false, error: 'not_saved' } } : saved()) });
+  await addGoal(v.page);
+  await v.page.locator('form', { has: v.page.getByRole('button', { name: 'Add your goal to the wall' }) })
+    .locator('[data-form-status]').filter({ hasText: /\S/ }).waitFor();
+  await v.page.waitForTimeout(300);
+  assert.deepEqual(await events(v.page), []);
+  await v.page.getByRole('button', { name: 'Add your goal to the wall' }).click();
+  await v.page.locator('[data-step="card"]').waitFor();
+  assert.deepEqual(await events(v.page), sent('form_submit_goal'));
+  assert.equal(v.posts.length, 2);
+  await v.context.close();
+});
+
+test('a help offer sends one event when saved, and none when refused or unreachable', async () => {
+  for (const [what, answer, want] of [
+    ['saved', () => ({ status: 200, body: { ok: true } }), sent('form_submit_help_offer')],
+    ['refused', () => ({ status: 409, body: { ok: false, error: 'goal_not_open' } }), []],
+    ['no network', () => null, []]
+  ]) {
+    const v = await visit({ guest: true, answer });
+    await browse(v.page);
+    await offer(v.page, 'Finish the record');
+    if (want.length) await v.page.getByRole('heading', { name: SENT, exact: true }).waitFor();
+    else await said(v.page).getByText(FAILED).waitFor({ timeout: 10000 });
+    assert.deepEqual(await events(v.page), want, what);
+    await v.context.close();
+  }
+});
+
+test('a name, email or goal in the page address never reaches Analytics', async () => {
+  const v = await visit();
+  await v.page.goto(`${base}/nye?email=sam%40example.test&goal=Mine&utm_source=sam%40example.test#Sam`);
+  const set = await v.page.evaluate(() => (window.dataLayer || []).map((a) => Array.from(a)).find((a) => a[0] === 'set')[1]);
+  assert.equal(set.page_location, `${base}/nye`);
+  assert.equal(set.page_referrer, '');
+  await v.context.close();
+});
+
+test('with the Analytics script blocked, a goal still saves and the card still shows', async () => {
+  const w = await visit({ answer: saved, block: '**/assets/js/wp-analytics.js' });
+  await addGoal(w.page);
+  await w.page.locator('[data-step="card"]').waitFor();
+  assert.equal(await w.page.evaluate(() => !!window.WestPeekAnalytics), false, 'the script was not blocked');
+  assert.deepEqual(await events(w.page), []);
+  assert.deepEqual(w.errors, []);
+  await w.context.close();
 });
 
 let failed = 0;
