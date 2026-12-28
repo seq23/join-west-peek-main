@@ -115,7 +115,7 @@
 .nye-tile__gap { flex: 1; min-height: 14px; }
 .nye-tile__need { align-self: stretch; margin-bottom: 12px; border-left: 3px solid var(--nye-olive); padding-left: 12px; }
 .nye-tile .nye-tile__ask { font-size: 0.78rem; color: #6a6f62; }
-.nye-tile .nye-tile__words { font-weight: 700; color: var(--nye-ink); }
+.nye-tile .nye-tile__words { font-weight: 700; color: var(--nye-ink); overflow-wrap: anywhere; }
 /* A class with its own display would otherwise show what the page has hidden. */
 .nye [hidden] { display: none !important; }
 
@@ -137,6 +137,13 @@
 .nye-add form .nye-btn { width: 100%; margin-top: 20px; }
 .nye-add [data-form-status] { margin-top: 12px; }
 .nye .nye-add a { color: var(--nye-olive); }
+.nye-faq { max-width: 34rem; margin: 40px auto 0; }
+.nye .nye-faq h2 { margin: 0 0 8px; }
+.nye-faq details { border-bottom: 1px solid var(--nye-line); }
+.nye-faq summary { min-height: 48px; padding: 12px 0; cursor: pointer; font-weight: 700; color: var(--nye-ink); }
+.nye-faq summary:focus-visible { outline: 3px solid var(--nye-ink); outline-offset: 3px; border-radius: 4px; }
+.nye-faq details p { margin: 0 0 14px; }
+.nye .nye-faq a { color: var(--nye-olive); overflow-wrap: anywhere; }
 .nye-more { margin: 40px 0 0; font-weight: 700; }
 .nye .nye-more a { display: inline-flex; align-items: center; min-height: 44px; color: var(--nye-ink); text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 3px; }
 .nye .nye-more a:focus-visible { outline: 3px solid var(--nye-ink); outline-offset: 3px; border-radius: 4px; }
