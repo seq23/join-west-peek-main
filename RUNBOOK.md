@@ -113,12 +113,23 @@ end-to-end preview needs `npm run network-os:link-preview` pointed at the Networ
     Everything else is delivered, and so is every failure: no AI binding, an old mailer without
     `/screen`, a timeout, a model error, an unreadable answer, a hold that cannot be written. A signed
     probe is never read, and an entry with an attached deck is never held (a held row keeps no
-    file). A held row keeps every typed field whole. No word list, no language filter. Read the held list with
+    file): a founder's deck entry the read calls spam is still emailed, with a `deal_flow:` line saying it
+    was not added to Deal flow. A held row keeps every typed field whole. No word list, no language filter. Read the held list with
     `node scripts/ops/held_list.mjs [--since YYYY-MM-DD]`; a real person wrongly held is answered by hand
-    from their address. When someone emails asking to be removed, also run
+    from their address. When someone emails asking to be removed, first confirm the request came from
+    that address (neither removal script checks who asked), then run
     `node scripts/ops/held_remove.mjs --email <address>` (looks only), then the same with
-    `--confirm <address>` to delete their held rows; do it beside Network OS's `remove_person`, which
-    cannot reach this KV. The model call sits on the mailer, so `npm run mailer:deploy` ships it.
+    `--confirm <address>` to delete the held rows and any founder application still waiting for Deal
+    flow whose own email answer is that address; do it beside Network OS's `remove_person`, which cannot
+    reach this KV. Exit 2 with `HELD_REMOVE_UNREADABLE` means a row could not be read or deleted: run it
+    again until that stop is gone (a row that stays unreadable is looked at by hand). Exit 2 with
+    `HELD_REMOVE_CHECK_BY_HAND` means a row mentions the address but is somebody else's: it is kept,
+    read it by hand (a rerun names it again). **Then** run
+    West Peek OS's `node scripts/ops/founder-remove.mjs --email <address>` (same `--confirm`) for what
+    was already filed there. In that order, so a waiting application cannot be filed again afterwards;
+    run close to :25 past the hour, run the West Peek OS one again a few minutes later. Save the first
+    run's `NOT SETTLED` lines: a rerun exiting 0 does not cancel them, each is still settled by hand.
+    The model call sits on the mailer, so `npm run mailer:deploy` ships it.
   The hidden `website` honeypot stays. Every form carries `data-bot-check="turnstile"`; `forms.js`
   renders the widget with `execution: "execute"` and mints a token only on submit (a token minted at
   page load is never verified, which is what Cloudflare's "siteverify isn't being called" alert
@@ -666,11 +677,15 @@ West Peek OS Deal flow, with their answers and deck (owner, 27 Dec 2026). Code a
 - **Path**: `lead.js` -> the mailer's `/founder-deal` (service binding and its secret) -> West Peek OS
   `FounderDoor.file()` over the mailer's service binding `WPOS`. No public address, no new key.
 - **Who is sent**: ventures site, bot check passed, a company description given (a deck is optional), never a probe, never a
-  TEST, never anyone from joinwestpeek.com. A submission held as
-  spam, or accepted while the bot check was down, is not sent: it arrives by email only.
+  TEST, never anyone from joinwestpeek.com.
+- **Who is not sent, and where you see it**: an entry the spam read holds (no deck) is not emailed and
+  not sent: it is only on the held list (`node scripts/ops/held_list.mjs`). A founder's entry accepted
+  while the bot check was down, or with a deck the spam read calls spam, is emailed with a `deal_flow:`
+  line saying it is NOT in Deal flow: add a real one by hand. A reader that is down never counts as spam.
 - **It never slows or fails the form.** The mailer keeps each hand-off in KV (`founder:` keys in
   `west-peek-forms-alarms`, 30 days, then gone) and the :25 cron retries until West Peek OS answers,
-  ten an hour. West Peek OS files one deal per company however often a hand-off arrives.
+  ten an hour, oldest first; with more than ten waiting, each hour carries on where the last stopped.
+  West Peek OS files one deal per company however often a hand-off arrives.
 - **Alarms** (to `FORMS_ALARM_TO`; none names a founder): `founder_deal_waiting` (held, retried, once
   a day), `founder_deal_refused` (every time: add that founder by hand), `founder_deal_unsent` (the
   site could not hand it over: check Deal flow and add by hand).

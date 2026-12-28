@@ -14,6 +14,7 @@
  * report carries a name, an address or a company.
  */
 import { applyOutcome, alarmEmail, fixedEmail } from './lead-delivery.mjs';
+import { removalAddress, wholeAddress } from './lead-screen.mjs';
 
 export const FOUNDER_FORMS = ['founder_apply', 'founder_pitch'];
 /** The answers West Peek OS reads. Nothing else a form sends leaves this site for it. */
@@ -29,8 +30,8 @@ export const DRAIN_LIMIT = 10;
 
 /**
  * Who goes to Deal flow (owner, 28 Dec 2026: "real description, deck optional"; joinwestpeek.com people never do). A deck is
- * not asked for: 10 of the 40 real founders to that date sent none. Whether the words are real is the spam read's call
- * (lead-screen.mjs), made in lead.js before this: an entry it holds never gets here.
+ * not asked for. Whether the words are real is the spam read's call (lead-screen.mjs), made in lead.js beside this: an
+ * entry it holds never gets here, and one with a deck (never held) that it reads as spam is emailed but not handed over.
  */
 export function founderDealWanted({ site, leadType, lane, isProbe, isTest, description }) {
   return site === 'ventures' && FOUNDER_FORMS.includes(leadType) && lane === 'checked' && isProbe === false && isTest === false && Boolean(String(description ?? '').trim());
@@ -135,15 +136,23 @@ export async function fileFounderDeal(env, handoff, { send, waitMs = DOOR_WAIT_M
 export async function drainFounderDeals(env, { send, waitMs = DRAIN_WAIT_MS, now = Date.now() } = {}) {
   const count = { filed: 0, refused: 0, waiting: 0, unread: 0 };
   let stuck = null;
+  const keys = [];
   let listed;
   try {
-    listed = await env.ALARMS.list({ prefix: HELD_PREFIX });
+    do {
+      listed = await env.ALARMS.list({ prefix: HELD_PREFIX, ...(listed?.cursor ? { cursor: listed.cursor } : {}) });
+      keys.push(...(listed.keys || []));
+    } while (listed.list_complete === false && listed.cursor);
   } catch (err) {
     console.error(`NAMED STOP [FOUNDER_QUEUE_UNREADABLE] ${String(err?.message || err).slice(0, 200)}`);
     return { ...count, stop: 'FOUNDER_QUEUE_UNREADABLE' };
   }
-  const names = (listed.keys || []).map((k) => k.name);
-  for (const key of names.slice(0, DRAIN_LIMIT)) {
+  // Oldest first (a row expires HELD_TTL_SECONDS after it was written; KV itself lists by name). With more than
+  // DRAIN_LIMIT waiting, each hour starts where the last one stopped and wraps round, so rows that stay stuck never
+  // keep the others from a try.
+  const names = keys.sort((a, b) => (a.expiration || 0) - (b.expiration || 0) || a.name.localeCompare(b.name)).map((k) => k.name);
+  const start = names.length > DRAIN_LIMIT ? (Math.floor(now / 3600000) * DRAIN_LIMIT) % names.length : 0;
+  for (const key of [...names.slice(start), ...names.slice(0, start)].slice(0, DRAIN_LIMIT)) {
     let handoff;
     try {
       const raw = await env.ALARMS.get(key);
@@ -164,4 +173,32 @@ export async function drainFounderDeals(env, { send, waitMs = DRAIN_WAIT_MS, now
   else if (!count.unread && names.length <= DRAIN_LIMIT && listed.list_complete !== false) await alarm(env, { founder_deal: 'drained' }, send, now);
   if (names.length) console.log(`OUTPUT founder-deal drain ${JSON.stringify({ held: names.length, ...count })}`);
   return count;
+}
+
+/**
+ * "Delete my info": the waiting hand-offs (kept 30 days, deck included) of ONE person, meaning the rows whose own email
+ * answer is that address. A row that only mentions it is somebody else's: listed for a person to look at, never
+ * removed. `store` is removeHeldByEmail's. A row that cannot be read is listed in `unreadable`; a failed list or delete
+ * throws, so "nothing found" is never said on a failed read.
+ */
+export async function removeFounderHandoffsByEmail(store, email, { dryRun = false } = {}) {
+  const want = removalAddress(email);
+  const whole = wholeAddress(want);
+  const keys = await store.list(HELD_PREFIX);
+  const matched = [];
+  const removed = [];
+  const mentions = [];
+  const unreadable = [];
+  for (const key of keys) {
+    let fields = null;
+    try { fields = JSON.parse(await store.get(key)).fields; } catch { fields = null; }
+    if (!fields || typeof fields !== 'object') { unreadable.push(key); continue; }
+    if (String(fields.email || '').trim().toLowerCase() !== want) {
+      if (Object.values(fields).some((v) => whole.test(String(v).toLowerCase()))) mentions.push(key);
+      continue;
+    }
+    matched.push(key);
+    if (!dryRun) { await store.delete(key); removed.push(key); }
+  }
+  return { matched, removed, mentions, unreadable, scanned: keys.length };
 }

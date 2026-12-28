@@ -11,7 +11,7 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { leadMailLines } from '../functions/api/lead.js';
+import { leadMailLines, DEAL_FLOW_UNCHECKED_LINE, DEAL_FLOW_SPAM_LINE } from '../functions/api/lead.js';
 import { planFounderDeals, applyPlan, deckPart } from './backfill_founder_deals.mjs';
 
 let checks = 0;
@@ -21,8 +21,8 @@ const ok = (c, m) => { assert.ok(c, m); checks += 1; };
 const URL_V = 'https://westpeek.ventures/api/lead';
 const founder = (over = {}) => ({ lead_type: 'founder_apply', name: 'Ada Founder', email: 'ada@startup.example.co', company: 'Ada Co', description: 'We sell X.', ...over });
 const PDF = { filename: 'ada-deck.pdf', body: { attachmentId: 'att1' } };
-const mail = (id, fields, { url = URL_V, subject = 'New enquiry from westpeek.ventures', deck, pdf = null, at = '2026-12-25T15:00:00Z' } = {}) =>
-  ({ id, subject, text: `${leadMailLines(fields, deck, new Date(at))}\n\nSubmitted from: ${url}`, deckPart: pdf });
+const mail = (id, fields, { url = URL_V, subject = 'New enquiry from westpeek.ventures', deck, dealFlow = null, pdf = null, at = '2026-12-25T15:00:00Z' } = {}) =>
+  ({ id, subject, text: `${leadMailLines(fields, deck, new Date(at), dealFlow)}\n\nSubmitted from: ${url}`, deckPart: pdf });
 
 // 1. Buckets.
 {
@@ -41,15 +41,18 @@ const mail = (id, fields, { url = URL_V, subject = 'New enquiry from westpeek.ve
     mail('12', founder({ email: 'not-an-address' })),
     mail('13', founder({ description: 'quoting\ncompany: another' })),
     { id: '14', subject: 'New enquiry from westpeek.ventures', text: 'hello there', deckPart: null },
+    mail('15', founder(), { dealFlow: DEAL_FLOW_UNCHECKED_LINE }),
+    mail('16', founder({ deck_file: 'junk.pdf' }), { dealFlow: DEAL_FLOW_SPAM_LINE, pdf: PDF }),
   ];
   const { counts, plan } = planFounderDeals(mails);
   eq(plan.map((r) => r.id), ['2', '3', '1'], 'only checked founder mails are handed over, oldest first');
-  eq(counts.mails, 14, 'every mail is counted');
+  eq(counts.mails, 16, 'every mail is counted');
   eq([counts.probe, counts.test], [1, 3], 'a probe, a TEST subject, a TEST name and a preview never enter the pipeline');
-  eq(counts.held_back_unchecked, 1, 'a file the bot check never cleared waits for a person');
+  eq(counts.held_back_unchecked, 2, 'an entry or a file the bot check never cleared waits for a person');
+  eq(counts.held_back_spam, 1, 'an entry the spam read kept out of Deal flow is never handed over by the backfill');
   eq(counts.held_back_deck_missing, 1, 'a named deck that is not there holds the mail: it is never filed without its deck');
   eq([counts.to_file, counts.with_deck, counts.distinct_founders], [3, 1, 2], 'two applications from one address are one founder');
-  eq(counts.probe + counts.test + counts.not_a_founder_form + counts.held_back_unreadable + counts.held_back_unchecked + counts.held_back_deck_missing + counts.to_file, counts.mails, 'each mail is in exactly one bucket');
+  eq(counts.probe + counts.test + counts.not_a_founder_form + counts.held_back_unreadable + counts.held_back_unchecked + counts.held_back_spam + counts.held_back_deck_missing + counts.to_file, counts.mails, 'each mail is in exactly one bucket');
   ok(!/@|Ada|example/.test(JSON.stringify(counts)), 'the counts name nobody');
 }
 

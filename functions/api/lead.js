@@ -360,16 +360,20 @@ export function networkSheetPayload(fields, site, submissionId) {
  * The raw field list of a lead email (every site but productions): one `key: value` line per field,
  * traps left out, then `submitted_at`. scripts/backfill_lead_contacts.mjs reads it back.
  */
-export function leadMailLines(fields, deck, now = new Date()) {
+export function leadMailLines(fields, deck, now = new Date(), dealFlowLine = null) {
   return Object.entries(fields)
     .filter(([k]) => !HONEYPOT_FIELDS.includes(k) && k !== TURNSTILE_FIELD)
     .map(([k, v]) => (k === FILE_FIELD && v ? `${k}: ${clean(v)}${DECK_ATTACHED_SUFFIX}` : `${k}: ${clean(v)}`))
     .concat(deck === 'not_attached' ? [DECK_NOT_ATTACHED_LINE] : [])
+    .concat(dealFlowLine ? [dealFlowLine] : [])
     .concat([`submitted_at: ${now.toISOString()}`])
     .join('\n');
 }
 export const DECK_NOT_ATTACHED_LINE = 'deck_file: a file was sent but NOT attached (the bot check could not run), so the sender was asked to email it';
 export const DECK_ATTACHED_SUFFIX = ' (attached to this email)';
+// A founder application kept out of Deal flow says why on its email, so a real founder is added by hand.
+export const DEAL_FLOW_UNCHECKED_LINE = 'deal_flow: NOT added to Deal flow (the bot check could not run). Add this founder by hand if the application is real.';
+export const DEAL_FLOW_SPAM_LINE = 'deal_flow: NOT added to Deal flow (the spam read takes this for an automated entry). Add this founder by hand if the application is real.';
 
 /**
  * Post one submission to the Network OS intake door.
@@ -461,10 +465,10 @@ async function screenHolds(env, entry) {
  * refused call, a timeout, bad JSON). The goal wall reads the reason as well: a card is public only
  * on a positive 'real', never on the absence of a hold.
  */
-export async function screenRead(env, { host, form, lane, fields }) {
+export async function screenRead(env, { host, form, lane, fields, noHold = false }) {
   if (!mailerReady(env)) return null;
   try {
-    const res = await within(callMailer(env, '/screen', { host, form, lane, fields, skipKeys: HONEYPOT_FIELDS }), SCREEN_WAIT_MS, null);
+    const res = await within(callMailer(env, '/screen', { host, form, lane, fields, skipKeys: HONEYPOT_FIELDS, ...(noHold ? { noHold: true } : {}) }), SCREEN_WAIT_MS, null);
     if (!res || !res.ok) return null;
     const body = await res.json().catch(() => null);
     return body && body.ok === true ? body : null;
@@ -723,11 +727,19 @@ async function handlePost({ request, env, waitUntil }) {
   // dropped replay gets, so a bot learns nothing. Anything else, and EVERY failure of the screen
   // (no mailer, an old mailer, no model, a timeout, bad JSON, a hold that could not be written),
   // delivers as before: a real person is never lost to this check. A signed probe is never read.
-  // Nor is an entry with an attached deck: a held row keeps no file, so a hold would lose it.
+  // Nor is an entry with an attached deck ever HELD: a held row keeps no file, so a hold would lose it.
   if (!isProbe && !deckFile && (await screenHolds(env, { host, form: formName, lane, fields }))) {
     console.error('lead held', JSON.stringify({ reason: 'spam_read', lane, form: formName, host }));
     return json({ ok: true, sheet: 'skipped' }, 202);
   }
+  // A founder application that would become a deal if the bot check passed (_lib/founder-deal.mjs).
+  const founder = { site: siteForHost(host), leadType: clean(fields.lead_type), isProbe, isTest: isTestInquiry(fields, request.url, env), description: fields.description };
+  const founderEntry = founderDealWanted({ ...founder, lane: 'checked' });
+  // One with a deck is still read, so junk with a PDF is emailed but kept out of Deal flow. It is read, never
+  // held (noHold); no answer from the reader changes nothing.
+  const deckReadAsSpam = Boolean(deckFile) && founderEntry && (await screenRead(env, { host, form: formName, lane, fields, noHold: true }))?.action === 'hold';
+  const toDealFlow = founderDealWanted({ ...founder, lane }) && !deckReadAsSpam;
+  const keptOutLine = founderEntry && !toDealFlow ? (lane === 'unchecked' ? DEAL_FLOW_UNCHECKED_LINE : DEAL_FLOW_SPAM_LINE) : null;
 
   const leadSource = clean(fields.lead_source);
   const isCommunityViabilityAssessment = leadSource === 'community_viability_assessment';
@@ -800,7 +812,7 @@ async function handlePost({ request, env, waitUntil }) {
 
   // Only the traps are stripped from the notification. company_website is real
   // founder-supplied data the fund wants, so it stays in the email body.
-  const lines = leadMailLines(fields, deck);
+  const lines = leadMailLines(fields, deck, new Date(), keptOutLine);
   // A productions inquiry is read on Scooter's phone (Scooter, 15 Nov 2026): his own layout, no
   // empty or tracking lines, a link to Inquiries. Every other site keeps its raw field list.
   const inquiry = siteForHost(host) === 'productions' ? productionsInquiryMail(fields, request.url, new Date(), env) : null;
@@ -844,7 +856,7 @@ async function handlePost({ request, env, waitUntil }) {
   const answered = !delivered && !nosMail ? (bothUnconfigured ? 503 : 502) : 200;
   // A founder's application also becomes a new deal in West Peek OS (_lib/founder-deal.mjs), whether
   // or not the email went out. In the background: it never changes or delays this answer.
-  const founderDeal = founderDealWanted({ site: siteForHost(host), leadType: clean(fields.lead_type), lane, isProbe, isTest: isTestInquiry(fields, request.url, env), description: fields.description })
+  const founderDeal = toDealFlow
     ? sendFounderDeal(env, founderHandoff({
         submissionId: newSubmissionId(), host, form: clean(fields.lead_type), fields, delivered,
         receivedAt: new Date(startedAt).toISOString(),

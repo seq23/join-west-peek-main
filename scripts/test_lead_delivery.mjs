@@ -12,7 +12,8 @@ import { resolve } from 'node:path';
 import { signProbe } from '../functions/_lib/lead-delivery.mjs';
 import worker from '../workers/forms-mailer/src/index.js';
 import { contactEmailHash } from '../functions/_lib/lead-watch.mjs';
-import { readFileSync, readdirSync } from 'node:fs';
+import { readFileSync, readdirSync, writeFileSync, mkdtempSync, chmodSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { spawnSync } from 'node:child_process';
 import { removeHeldByEmail, HELD_TTL_SECONDS } from '../functions/_lib/lead-screen.mjs';
 import { fakeD1 } from './lib/fake_d1.mjs';
@@ -40,7 +41,13 @@ function check(name, cond, detail = '') {
 function memKV() {
   const m = new Map();
   const opts = new Map();
-  return { map: m, opts, get: async (k) => (m.has(k) ? m.get(k) : null), put: async (k, v, o) => { m.set(k, v); opts.set(k, o); }, delete: async (k) => { m.delete(k); }, list: async ({ prefix = '' } = {}) => ({ keys: [...m.keys()].filter((k) => k.startsWith(prefix)).sort().map((name) => ({ name })), list_complete: true }) };
+  const expires = new Map();
+  const put = async (k, v, o) => {
+    m.set(k, v); opts.set(k, o);
+    const at = o?.expiration ?? (o?.expirationTtl ? Math.floor(Date.now() / 1000) + o.expirationTtl : null);
+    if (at === null) expires.delete(k); else expires.set(k, at);
+  };
+  return { map: m, opts, get: async (k) => (m.has(k) ? m.get(k) : null), put, delete: async (k) => { m.delete(k); }, list: async ({ prefix = '' } = {}) => ({ keys: [...m.keys()].filter((k) => k.startsWith(prefix)).sort().map((name) => ({ name, ...(expires.has(name) ? { expiration: expires.get(name) } : {}) })), list_complete: true }) };
 }
 
 /** West Peek OS's FounderDoor as the mailer sees it over the service binding. */
@@ -1381,10 +1388,11 @@ try {
     await dk.put('watch:lead:keep-me', JSON.stringify({ fields: { email: 'thomas@bot.example.test' } }));
     const storeOf = (kv) => ({ list: async (p) => [...kv.map.keys()].filter((k) => k.startsWith(p)).sort(), get: async (k) => kv.map.get(k), delete: async (k) => { kv.map.delete(k); } });
     const look = await removeHeldByEmail(storeOf(dk), 'thomas@bot.example.test', { dryRun: true });
-    check('delete my info: a look finds the address in an email field (any case, padded) and inside a message, and deletes nothing', look.matched.length === 3 && look.removed.length === 0 && dk.map.size === 8, JSON.stringify(look));
+    check('delete my info: a look finds the rows from the address (any case, padded), names the one that only mentions it, and deletes nothing', look.matched.length === 2 && look.mentions.join() === 'held:2026-12-23T03:00:00.000Z:aa000003' && look.removed.length === 0 && dk.map.size === 8, JSON.stringify(look));
     const del = await removeHeldByEmail(storeOf(dk), 'Thomas@Bot.Example.test');
     const left = [...dk.map.keys()];
-    check('delete my info: the three rows with that address are removed', del.removed.length === 3 && !left.includes('held:2026-12-23T01:00:00.000Z:aa000001') && !left.includes('held:2026-12-23T02:00:00.000Z:aa000002') && !left.includes('held:2026-12-23T03:00:00.000Z:aa000003'), JSON.stringify(del));
+    check('delete my info: the two rows from that address are removed', del.removed.length === 2 && !left.includes('held:2026-12-23T01:00:00.000Z:aa000001') && !left.includes('held:2026-12-23T02:00:00.000Z:aa000002'), JSON.stringify(del));
+    check('delete my info: another person\'s held row that only mentions the address is kept and named to check by hand', left.includes('held:2026-12-23T03:00:00.000Z:aa000003') && del.mentions.join() === 'held:2026-12-23T03:00:00.000Z:aa000003' && !del.matched.includes('held:2026-12-23T03:00:00.000Z:aa000003'), JSON.stringify(del));
     check('delete my info: a different address that only contains it (othomas@, .au) and other people stay', left.includes('held:2026-12-23T04:00:00.000Z:aa000004') && left.includes('held:2026-12-23T05:00:00.000Z:aa000005') && left.includes('held:2026-12-23T06:00:00.000Z:aa000006'), left.join());
     check('delete my info: only held: rows are touched, and an unreadable row is counted and kept, never skipped quietly', left.includes('watch:lead:keep-me') && left.includes('held:2026-12-23T07:00:00.000Z:aa000007') && del.unreadable === 1 && del.scanned === 7, JSON.stringify(del));
     const failList = await removeHeldByEmail({ list: async () => { throw new Error('KV list 500'); }, get: async () => null, delete: async () => {} }, 'thomas@bot.example.test').then(() => 'ok', (e) => `threw ${e.message}`);
@@ -1393,10 +1401,48 @@ try {
     check('delete my info: a delete that fails throws, never reports removed', failDel === 'threw KV delete 500', failDel);
     const notEmail = await removeHeldByEmail(storeOf(dk), 'a').then(() => 'ok', (e) => 'threw');
     const emptyEmail = await removeHeldByEmail(storeOf(dk), '').then(() => 'ok', (e) => 'threw');
-    check('delete my info: a part of an address, or none, deletes nothing (it cannot clear the list)', notEmail === 'threw' && emptyEmail === 'threw' && dk.map.size === 5,`${notEmail} ${emptyEmail} ${dk.map.size}`);
+    check('delete my info: a part of an address, or none, deletes nothing (it cannot clear the list)', notEmail === 'threw' && emptyEmail === 'threw' && dk.map.size === 6,`${notEmail} ${emptyEmail} ${dk.map.size}`);
     const cli = (...a) => spawnSync(process.execPath, ['scripts/ops/held_remove.mjs', ...a], { encoding: 'utf8', timeout: 20000 });
     const cliNone = cli(); const cliMismatch = cli('--email', 'thomas@bot.example.test', '--confirm', 'other@bot.example.test');
     check('delete my info: the script refuses no address, and a --confirm that is not the same address, before touching KV', cliNone.status === 1 && cliMismatch.status === 1 && /same as --email/.test(cliMismatch.stderr), `${cliNone.status} ${cliMismatch.status} ${cliMismatch.stderr}`);
+    // The script itself against a stand-in wrangler: a row it cannot read is never "nothing found".
+    const fakeBin = mkdtempSync(resolve(tmpdir(), 'held-remove-'));
+    writeFileSync(resolve(fakeBin, 'npx'), `#!/usr/bin/env node
+const a = process.argv.slice(2);
+const rows = JSON.parse(process.env.FAKE_KV);
+const verb = a[a.indexOf('key') + 1];
+const at = a[a.indexOf('key') + 2];
+if (verb === 'list') {
+  const prefix = a[a.indexOf('--prefix') + 1];
+  console.log(JSON.stringify(Object.keys(rows).filter((k) => k.startsWith(prefix)).map((name) => ({ name }))));
+} else if (verb === 'get') {
+  if (rows[at] === null) process.exit(1);
+  process.stdout.write(rows[at]);
+} else if (verb === 'delete') {
+  require('fs').appendFileSync(process.env.FAKE_DELETED, at + ',');
+}
+`);
+    chmodSync(resolve(fakeBin, 'npx'), 0o755);
+    const deletedLog = resolve(fakeBin, 'deleted');
+    const run = (rows, ...extra) => spawnSync(process.execPath, ['scripts/ops/held_remove.mjs', '--email', 'gone@invented.test', ...extra], { encoding: 'utf8', timeout: 20000, env: { ...process.env, PATH: `${fakeBin}:${process.env.PATH}`, FAKE_KV: JSON.stringify(rows), FAKE_DELETED: deletedLog } });
+    const other = JSON.stringify({ fields: { email: 'stays@invented.test' } });
+    const clean = run({ 'held:1': other, 'founder:sub_1': other });
+    check('delete my info, the script: every row read and none theirs is exit 0 and points at West Peek OS next', clean.status === 0 && /0 held rows are from this address/.test(clean.stdout) && /0 waiting founder applications/.test(clean.stdout) && /founder-remove\.mjs next/.test(clean.stdout), `${clean.status} ${clean.stdout} ${clean.stderr}`);
+    // Two people: the one asking, and another whose own entry names them.
+    const theirs = JSON.stringify({ fields: { email: 'gone@invented.test' } });
+    const names = JSON.stringify({ fields: { email: 'stays@invented.test', message: 'My co-founder is gone@invented.test' } });
+    for (const [kind, mine, mention] of [['held', 'held:1', 'held:2'], ['founder', 'founder:sub_1', 'founder:sub_2']]) {
+      writeFileSync(deletedLog, '');
+      const two = run({ [mine]: theirs, [mention]: names }, '--confirm', 'gone@invented.test');
+      const gone = readFileSync(deletedLog, 'utf8');
+      check(`delete my info, the script, two people (${kind}): only the asker's row is deleted; the other's is CHECK BY HAND and exit 2`, gone === `${mine},` && two.status === 2 && two.stdout.includes(`CHECK BY HAND: ${mention} `) && /NAMED STOP \[HELD_REMOVE_CHECK_BY_HAND\] 1 row/.test(two.stderr) && !/founder-remove\.mjs next/.test(two.stdout), `${two.status} [${gone}] ${two.stdout} ${two.stderr}`);
+    }
+    for (const [kind, rows] of [['founder', { 'held:1': other, 'founder:sub_1': null }], ['held', { 'held:1': null, 'founder:sub_1': other }]]) {
+      for (const extra of [[], ['--confirm', 'gone@invented.test']]) {
+        const bad = run(rows, ...extra);
+        check(`delete my info, the script: an unreadable ${kind} row (${extra.length ? 'delete' : 'look'}) is exit 2, "could not check", and no "run next"`, bad.status === 2 && /could not check every/.test(bad.stdout) && /NAMED STOP \[HELD_REMOVE_UNREADABLE\] could not check 1 row/.test(bad.stderr) && !/founder-remove\.mjs next/.test(bad.stdout + bad.stderr) && !(kind === 'founder' ? /0 waiting founder applications/ : /0 held rows/).test(bad.stdout), `${bad.status} ${bad.stdout} ${bad.stderr}`);
+      }
+    }
   }
   // ---- the founder's "we received your note" email (owner, 27 Dec 2026): from now on only ----------
   {
@@ -1599,7 +1645,7 @@ try {
   // ---- A founder's application becomes a new deal in West Peek OS (owner, 27 Dec 2026) ----
   {
     const V = 'westpeek.ventures';
-    const { founderDealWanted, founderHandoff, sendFounderDeal, fileFounderDeal, drainFounderDeals, HELD_TTL_SECONDS, SITE_WAIT_MS, DOOR_WAIT_MS, DRAIN_LIMIT } = await import('../functions/_lib/founder-deal.mjs');
+    const { founderDealWanted, founderHandoff, sendFounderDeal, fileFounderDeal, drainFounderDeals, removeFounderHandoffsByEmail, HELD_TTL_SECONDS, SITE_WAIT_MS, DOOR_WAIT_MS, DRAIN_LIMIT } = await import('../functions/_lib/founder-deal.mjs');
     const { WATCH_CRON } = await import('../functions/_lib/lead-watch.mjs');
     // Invented founder. Not a .test or example address: those are marked TEST and never filed.
     const ada = (extra = {}) => ({ email: 'ada@quillfern.co', name: 'Ada Lovelace', company: 'Quillfern', company_website: 'quillfern.co', city: 'Austin', description: 'We build things.', primary_customer: 'Bakeries', community_leverage: 'A bakers circle', lead_type: 'founder_apply', utm_source: 'x', ...extra });
@@ -1655,15 +1701,16 @@ try {
     const nm = await go(nomail);
     check('founder deal: filed even when both email channels fail', nm.status === 502 && nomail.wpos.calls.length === 1 && nomail.wpos.calls[0].delivered === false, `${nm.status} ${nomail.wpos.calls.length}`);
 
-    // West Peek OS slow: the visitor is already answered.
+    // A hand-off that never answers: the page is answered long before the mailer gives up on West Peek OS
+    // (DOOR_WAIT_MS), and the application is then held for the hourly retry.
     const slow = world();
-    let free;
-    slow.wpos.file = () => new Promise((done) => { free = () => done({ ok: true, outcome: 'filed' }); });
-    const s = await go(slow, ada(), { noWait: true });
-    check('founder deal: the visitor is answered while West Peek OS is still working', s.status === 200 && s.body.ok === true, JSON.stringify(s.body));
-    for (let i = 0; i < 200 && !free; i += 1) await new Promise((done) => setTimeout(done, 5));
-    free?.();
-    await Promise.all(s.pending);
+    slow.wpos.mode = 'hangs';
+    let tooLong;
+    const s = await Promise.race([go(slow, ada(), { noWait: true }), new Promise((done) => { tooLong = setTimeout(() => done(null), DOOR_WAIT_MS / 2); })]);
+    clearTimeout(tooLong);
+    check('founder deal: the visitor is answered while West Peek OS never answers', s?.status === 200 && s.body.ok === true, s ? JSON.stringify(s.body) : 'the page waited on the hand-off');
+    await Promise.all(s?.pending || []);
+    check('founder deal: and the unanswered hand-off is held for the retry', held(slow).length === 1, `${held(slow)}`);
     const plain = await go(world({ mailer: 'nodeal' }));
     check('founder deal: the answer is the same whether or not it was handed over', plain.text === s.text && s.text === (await go(world())).text, plain.text);
 
@@ -1775,6 +1822,80 @@ try {
     check('founder deal: one pass takes ten and does not say "fixed" with one left', lr.filed === DRAIN_LIMIT && held(long).length === 1 && sends.length === 0, `${JSON.stringify(lr)} ${sends.length}`);
     await drainFounderDeals(long.workerEnv, { send });
     check('founder deal: the next pass clears it and says so', held(long).length === 0 && sends.length === 1 && /Fixed: founder_deal_waiting/.test(sends[0].subject), sends.map((m) => m.subject).join());
+
+    // Stuck rows never keep the others from a try: oldest first, then on from where the last hour stopped.
+    // Ten old rows stay busy and sort LAST by name; a newer one sorts first. The list comes four keys at a time.
+    const many = world();
+    const tried = [];
+    many.wpos.file = async (h) => { tried.push(h.submission_id); return h.submission_id.startsWith('zz_stuck') ? { ok: false, retry: true, reason: 'busy' } : { ok: true, outcome: 'filed' }; };
+    for (let i = 0; i < DRAIN_LIMIT; i += 1) await many.kv.put(`founder:zz_stuck_${i}`, JSON.stringify({ ...handoff, submission_id: `zz_stuck_${i}` }), { expiration: 1000 + i });
+    await many.kv.put('founder:aa_newer_one', JSON.stringify({ ...handoff, submission_id: 'aa_newer_one' }), { expiration: 5000 });
+    const listAll = many.kv.list;
+    many.kv.list = async ({ prefix, cursor }) => {
+      const all = (await listAll({ prefix })).keys;
+      if (prefix !== 'founder:') return { keys: all, list_complete: true };
+      const from = Number(cursor || 0);
+      return from + 4 < all.length ? { keys: all.slice(from, from + 4), list_complete: false, cursor: String(from + 4) } : { keys: all.slice(from), list_complete: true };
+    };
+    const eleventh = Math.ceil(Date.now() / (HOUR * 11)) * HOUR * 11; // an hour whose pass starts at the oldest
+    await drainFounderDeals(many.workerEnv, { send: async () => {}, now: eleventh });
+    check('founder deal: a pass takes the oldest ten first, over every page of the list', tried.length === DRAIN_LIMIT && tried.every((id, i) => id === `zz_stuck_${i}`), tried.join());
+    await drainFounderDeals(many.workerEnv, { send: async () => {}, now: eleventh + HOUR });
+    check('founder deal: ten stuck rows do not starve the next one', tried.includes('aa_newer_one') && !many.kv.map.has('founder:aa_newer_one'), tried.join());
+
+    // An entry with a deck is never held, but one the spam read calls spam stays out of Deal flow: still emailed,
+    // the email saying so. A reader that is down, throws or is not there never counts as spam.
+    const reads = (verdict) => ({ run: async () => { if (verdict instanceof Error) throw verdict; return { response: { verdict, confidence: 0.97, reason: 'r' } }; } });
+    const spamRows = (w) => [...w.kv.map.keys()].filter((k) => k.startsWith('held:'));
+    const leadText = (w) => String(allLeads(w)[0]?.text || '');
+    const deck = { file: { bytes: PDF } };
+    const junk = world({ ai: reads('spam') });
+    const jr = await go(junk, ada(), deck);
+    check('spam deck: emailed with its PDF, never held', jr.status === 200 && jr.body.deck === 'attached' && allLeads(junk)[0]?.attachments?.length === 1 && spamRows(junk).length === 0, `${jr.status} ${spamRows(junk)}`);
+    check('spam deck: not handed to Deal flow, and the email says so', junk.wpos.calls.length === 0 && held(junk).length === 0 && leadText(junk).includes('NOT added to Deal flow (the spam read'), `${junk.wpos.calls.length} ${leadText(junk).slice(-300)}`);
+    for (const [what, ai] of [['a reader that calls it real', reads('real')], ['a reader that throws', reads(new Error('AI 503'))], ['no reader at all', null]]) {
+      const good = world({ ai });
+      const gr2 = await go(good, ada(), deck);
+      check(`deck with ${what}: emailed and handed to Deal flow, with no warning line`, gr2.status === 200 && allLeads(good).length >= 1 && good.wpos.calls.length === 1 && !leadText(good).includes('NOT added to Deal flow'), `${gr2.status} ${good.wpos.calls.length}`);
+    }
+    for (const [what, answer] of [['the spam read unreachable', () => { throw new Error('service binding down'); }], ['a mailer with no spam read', async () => Response.json({ ok: false, error: 'not found' }, { status: 404 })]]) {
+      const down = world({ ai: reads('spam') });
+      const passOn = down.pagesEnv.FORMS_MAILER.fetch;
+      down.pagesEnv.FORMS_MAILER.fetch = (u, init) => (new URL(u).pathname === '/screen' ? answer() : passOn(u, init));
+      const dr = await go(down, ada(), deck);
+      check(`deck with ${what}: emailed and handed to Deal flow, never counted as spam`, dr.status === 200 && allLeads(down).length >= 1 && down.wpos.calls.length === 1 && !leadText(down).includes('NOT added to Deal flow'), `${dr.status} ${down.wpos.calls.length}`);
+    }
+    // Bot check down: a founder's email says it is not in Deal flow; other entries and TEST say nothing.
+    const blocked = world({ siteverify: 'down' });
+    await go(blocked, ada());
+    check('unchecked founder: the email says it is NOT in Deal flow', blocked.wpos.calls.length === 0 && leadText(blocked).includes('NOT added to Deal flow (the bot check could not run)'), leadText(blocked).slice(-300));
+    for (const [what, body, host] of [['a TEST', ada({ name: 'TEST Founder' }), V], ['another form', ada({ lead_type: 'community_join' }), V], ['the community site', ada(), 'joinwestpeek.com']]) {
+      const other = world({ siteverify: 'down' });
+      const res = await submit(other, { host, body });
+      check(`unchecked ${what}: no Deal flow line`, res.status === 200 && allLeads(other).length >= 1 && !leadText(other).includes('Deal flow'), `${res.status} ${leadText(other).slice(-200)}`);
+    }
+
+    // "Delete my info": an application still waiting here, deck and all, goes too.
+    const queue = world();
+    const put = (id, fields) => queue.kv.put(`founder:${id}`, JSON.stringify({ submission_id: id, fields, deck: { filename: 'd.pdf', content: 'eA==' } }));
+    await put('sub_mine_one', { email: 'Ada@Quillfern.co', name: 'Ada' });
+    await put('sub_mine_two', { email: 'ada@quillfern.co', name: 'Ada' });
+    await put('sub_longer', { email: 'nada@quillfern.co', description: 'x' });
+    await put('sub_mentions', { email: 'bo@other.co', community_leverage: 'Ask ada@quillfern.co about us.' });
+    await queue.kv.put('founder:sub_garbled', '{not json');
+    await queue.kv.put('watch:lead:ada@quillfern.co', 'keep');
+    const storeFor = (kv) => ({ list: async (p) => [...kv.map.keys()].filter((k) => k.startsWith(p)).sort(), get: async (k) => kv.map.get(k), delete: async (k) => { kv.map.delete(k); } });
+    const looked = await removeFounderHandoffsByEmail(storeFor(queue.kv), 'ada@quillfern.co', { dryRun: true });
+    check('delete my info: a dry run names the waiting applications and removes none', looked.matched.length === 2 && looked.removed.length === 0 && held(queue).length === 5, JSON.stringify(looked));
+    const gone = await removeFounderHandoffsByEmail(storeFor(queue.kv), 'ADA@quillfern.co');
+    check('delete my info: that person\'s waiting applications go, deck and all', gone.removed.join() === 'founder:sub_mine_one,founder:sub_mine_two', JSON.stringify(gone));
+    check('delete my info: another address and another person\'s application that mentions it stay, the mention named', held(queue).join() === 'founder:sub_longer,founder:sub_mentions,founder:sub_garbled' && gone.mentions.join() === 'founder:sub_mentions' && queue.kv.map.has('watch:lead:ada@quillfern.co'), `${held(queue)} ${gone.mentions}`);
+    check('delete my info: a row that cannot be read is named, never skipped quietly', gone.unreadable.join() === 'founder:sub_garbled' && gone.scanned === 5, JSON.stringify(gone));
+    const said = (p) => p.then(() => 'ok', (e) => `threw ${e.message}`);
+    const noList = await said(removeFounderHandoffsByEmail({ list: async () => { throw new Error('KV list 500'); } }, 'ada@quillfern.co'));
+    const noDelete = await said(removeFounderHandoffsByEmail({ list: async () => ['founder:x'], get: async () => JSON.stringify({ fields: { email: 'ada@quillfern.co' } }), delete: async () => { throw new Error('KV delete 500'); } }, 'ada@quillfern.co'));
+    const part = await said(removeFounderHandoffsByEmail(storeFor(queue.kv), 'ada'));
+    check('delete my info: a failed list or delete throws, and part of an address removes nothing', noList === 'threw KV list 500' && noDelete === 'threw KV delete 500' && part.startsWith('threw') && held(queue).length === 3, `${noList} | ${noDelete} | ${part}`);
   }
 } finally {
   console.error = quiet;

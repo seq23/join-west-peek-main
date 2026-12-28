@@ -27,7 +27,7 @@
 import { createSign } from 'node:crypto';
 import { readFileSync, readdirSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
-import { networkSheetPayload, writesToSheet, isTestInquiry, looksLikeEmail, DECK_NOT_ATTACHED_LINE, DECK_ATTACHED_SUFFIX } from '../functions/api/lead.js';
+import { networkSheetPayload, writesToSheet, isTestInquiry, looksLikeEmail, DECK_NOT_ATTACHED_LINE, DECK_ATTACHED_SUFFIX, DEAL_FLOW_UNCHECKED_LINE, DEAL_FLOW_SPAM_LINE } from '../functions/api/lead.js';
 
 export const DOOR = 'https://network.joinwestpeek.com/api/intake/site-form';
 const SUBJECTS = ['New enquiry from', 'New Community Viability Assessment'];
@@ -105,7 +105,8 @@ export function parseLeadMail(text, forms = FORMS) {
   const fields = {};
   let last = null;
   for (const line of lines) {
-    if (line === DECK_NOT_ATTACHED_LINE) { last = null; continue; }
+    // Lines this site adds itself, not anything the person typed.
+    if (line === DECK_NOT_ATTACHED_LINE || line === DEAL_FLOW_UNCHECKED_LINE || line === DEAL_FLOW_SPAM_LINE) { last = null; continue; }
     const m = line.match(/^([a-z][a-z0-9_]*): ?(.*)$/);
     if (m && RESERVED.includes(m[1])) return { ambiguous: `reserved:${m[1]}` };
     if (m && (fieldNames.has(m[1]) || m[1] === 'submitted_at')) {

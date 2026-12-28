@@ -12,7 +12,7 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { leadMailLines, networkSheetPayload } from '../functions/api/lead.js';
+import { leadMailLines, networkSheetPayload, DEAL_FLOW_UNCHECKED_LINE, DEAL_FLOW_SPAM_LINE } from '../functions/api/lead.js';
 import { doorMailCount, parseLeadMail, planBackfill, replay, stillMissing } from './backfill_lead_contacts.mjs';
 
 let checks = 0;
@@ -40,6 +40,13 @@ const founder = (over = {}) => ({ lead_type: 'founder_apply', name: 'Ada Founder
   eq(crlf.fields.description, founder().description, 'CRLF mail text reads the same');
   eq(parseLeadMail('New inquiry: Someone\nEvent date: May 2\nGuests: 40'), null, 'a mail with no field list (productions layout) is not read as one');
   eq(parseLeadMail(''), null, 'an empty body is nothing');
+}
+
+// The lines the site adds about Deal flow are not answers either.
+for (const line of [DEAL_FLOW_UNCHECKED_LINE, DEAL_FLOW_SPAM_LINE]) {
+  const fields = founder();
+  const parsed = parseLeadMail(`${leadMailLines(fields, undefined, new Date('2026-11-20T15:00:00Z'), line)}\n\nSubmitted from: ${URL_V}`);
+  ok(parsed && !JSON.stringify(parsed.fields).includes('Deal flow'), 'a Deal flow notice is not read as an answer');
 }
 
 // 1b. A line inside an answer that looks like a field (reviewer finding, 10 Dec 2026).
