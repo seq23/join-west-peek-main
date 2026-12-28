@@ -9,7 +9,8 @@
 // WHAT: a model reads the entry's meaning. Clear spam is HELD (KV ALARMS, key held:<time>:<id>, kept
 // 365 days then it expires by itself, never emailed, never written to the sheet; removeHeldByEmail
 // deletes a person's rows when they ask to be removed) and the sender is answered as if
-// it was kept, so a bot learns nothing. EVERYTHING else is delivered: no model, a model that throws,
+// it was kept, so a bot learns nothing. An entry with a deck is read with `noHold`: no row, still
+// emailed, and lead.js keeps it out of Deal flow. EVERYTHING else is delivered: no model, a model that throws,
 // times out, answers badly, is unsure or less than HOLD_CONFIDENCE sure, or a hold that cannot be
 // written all end in "deliver". Never a word list, never a language filter.
 //
@@ -121,7 +122,8 @@ function heldKey(now) {
  */
 export async function screenEntry(env, input, now = Date.now()) {
   if (!env || !env.AI || typeof env.AI.run !== 'function') return { ok: true, action: 'deliver', reason: 'no_model' };
-  if (!env.ALARMS) return { ok: true, action: 'deliver', reason: 'no_hold_store' };
+  // noHold: the caller keeps the entry whatever this says (it has a file no held row could keep), so nothing is written.
+  if (!env.ALARMS && !input.noHold) return { ok: true, action: 'deliver', reason: 'no_hold_store' };
   let read;
   try { read = await readEntry(env.AI, input, { timeoutMs: Number(env.SCREEN_TIMEOUT_MS) || SCREEN_TIMEOUT_MS }); } catch (err) {
     console.error(`OUTPUT screen model_failed ${String(err && err.message ? err.message : err).slice(0, 160)}`);
@@ -130,6 +132,7 @@ export async function screenEntry(env, input, now = Date.now()) {
   if (read.verdict !== 'spam' || read.confidence < HOLD_CONFIDENCE) {
     return { ok: true, action: 'deliver', reason: read.verdict === 'spam' ? 'not_sure_enough' : read.verdict, confidence: read.confidence };
   }
+  if (input.noHold) return { ok: true, action: 'hold', reason: 'spam', confidence: read.confidence };
   const key = heldKey(now);
   try {
     await env.ALARMS.put(key, JSON.stringify({
@@ -146,6 +149,19 @@ export async function screenEntry(env, input, now = Date.now()) {
   return { ok: true, action: 'hold', reason: 'spam', confidence: read.confidence, key };
 }
 
+/** The one address a removal is for, lower-cased. Throws on anything short of a whole address. */
+export function removalAddress(email) {
+  const want = String(email || '').trim().toLowerCase();
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(want)) throw new Error('a full email address is required for a removal');
+  return want;
+}
+
+/** Matches `want` only as a whole address inside lower-cased text, never as part of a longer one. */
+export function wholeAddress(want) {
+  const escaped = want.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return new RegExp(`(^|[^a-z0-9._%+-])${escaped}($|[^a-z0-9._%+-])`);
+}
+
 /**
  * "Delete my info": removes every held row that holds this email address as a whole address in any
  * typed field. `store` is { list(prefix) -> key names, get(key) -> text|null, delete(key) }. A row
@@ -154,10 +170,8 @@ export async function screenEntry(env, input, now = Date.now()) {
  * unreadable, scanned }; with dryRun nothing is deleted.
  */
 export async function removeHeldByEmail(store, email, { dryRun = false } = {}) {
-  const want = String(email || '').trim().toLowerCase();
-  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(want)) throw new Error('removeHeldByEmail: a full email address is required');
-  const escaped = want.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const whole = new RegExp(`(^|[^a-z0-9._%+-])${escaped}($|[^a-z0-9._%+-])`);
+  const want = removalAddress(email);
+  const whole = wholeAddress(want);
   const keys = await store.list(HELD_PREFIX);
   const matched = [];
   const removed = [];

@@ -21,7 +21,7 @@
  */
 import { pathToFileURL } from 'node:url';
 import { parseLeadMail, googleToken, getJson, plainText } from './backfill_lead_contacts.mjs';
-import { siteForHost, isTestInquiry, looksLikeEmail, DECK_NOT_ATTACHED_LINE } from '../functions/api/lead.js';
+import { siteForHost, isTestInquiry, looksLikeEmail, DECK_NOT_ATTACHED_LINE, DEAL_FLOW_UNCHECKED_LINE, DEAL_FLOW_SPAM_LINE } from '../functions/api/lead.js';
 import { founderHandoff, FOUNDER_FORMS } from '../functions/_lib/founder-deal.mjs';
 
 const GMAIL = 'https://gmail.googleapis.com/gmail/v1/users/me/messages';
@@ -42,7 +42,7 @@ export function deckPart(part) {
 
 /** `mails`: [{ id, subject, text, deckPart }]. Every mail is counted in exactly one bucket. */
 export function planFounderDeals(mails) {
-  const counts = { mails: mails.length, probe: 0, test: 0, not_a_founder_form: 0, held_back_unreadable: 0, held_back_unchecked: 0, held_back_deck_missing: 0, to_file: 0, with_deck: 0, distinct_founders: 0 };
+  const counts = { mails: mails.length, probe: 0, test: 0, not_a_founder_form: 0, held_back_unreadable: 0, held_back_unchecked: 0, held_back_spam: 0, held_back_deck_missing: 0, to_file: 0, with_deck: 0, distinct_founders: 0 };
   const plan = [];
   const founders = new Set();
   for (const mail of mails) {
@@ -56,7 +56,9 @@ export function planFounderDeals(mails) {
     if (siteForHost(site) !== 'ventures' || !FOUNDER_FORMS.includes(form)) { counts.not_a_founder_form += 1; continue; }
     if (isTestInquiry(fields, requestUrl, {})) { counts.test += 1; continue; }
     if (!looksLikeEmail(fields.email)) { counts.held_back_unreadable += 1; continue; }
-    if (String(mail.text).includes(DECK_NOT_ATTACHED_LINE)) { counts.held_back_unchecked += 1; continue; }
+    const text = String(mail.text);
+    if (text.includes(DECK_NOT_ATTACHED_LINE) || text.includes(DEAL_FLOW_UNCHECKED_LINE)) { counts.held_back_unchecked += 1; continue; }
+    if (text.includes(DEAL_FLOW_SPAM_LINE)) { counts.held_back_spam += 1; continue; }
     if (fields.deck_file && !mail.deckPart) { counts.held_back_deck_missing += 1; continue; }
     counts.to_file += 1;
     if (mail.deckPart) counts.with_deck += 1;
@@ -130,7 +132,7 @@ async function main(argv) {
   const { counts, plan } = planFounderDeals(mails);
   console.log(`OUTPUT founder-backfill ${apply ? 'apply' : 'dry-run'} since=${new Date(since).toISOString()} ${JSON.stringify(counts)}`);
   if (!mails.length) throw stop('NOTHING_READ', 2, 'no lead mail in that window');
-  const held = counts.held_back_unreadable + counts.held_back_unchecked + counts.held_back_deck_missing;
+  const held = counts.held_back_unreadable + counts.held_back_unchecked + counts.held_back_spam + counts.held_back_deck_missing;
   if (!apply) return held ? 1 : 0;
   const result = await applyPlan(plan, { mailerUrl, secret, readDeck });
   console.log(`OUTPUT founder-backfill applied ${JSON.stringify(result)}`);
