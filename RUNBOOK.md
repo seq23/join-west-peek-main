@@ -591,6 +591,37 @@ full why: `functions/_lib/lead-delivery.mjs`; guard: `npm run test:lead` (`scrip
 - **Run by hand** (needs `FORMS_MAILER_SECRET` from the vault): `POST <worker workers.dev URL>/probe`
   runs the probe now (body `{"sites":["westpeek.ventures"]}` for one site); `POST /test-alarm` sends a TEST alarm through each channel.
 
+## Founder note (the one email a form sends to the visitor)
+
+A founder who sends `founder_apply` or `founder_pitch` on westpeek.ventures gets one short note saying
+it arrived (owner, 27 Dec 2026, going forward only; no past submission is ever read for it). Code and
+words: `functions/_lib/founder-note.mjs`; tests: the founder-note block of
+`scripts/test_lead_delivery.mjs`.
+
+It goes only when all of these hold. It starts once our copy is delivered, beside the contacts save and
+not after it, in its own background task with waits of 8 s (claim) and 12 s (send), inside the 30 s a
+Pages Function has after its answer:
+
+- the lead was delivered to us, the bot check passed (the `checked` lane) and the daily count was
+  readable; never a probe, another form or another site;
+- a TEST only when it is our own (`isOurTest`: our test inbox), with `TEST:` in the subject;
+- no note to that inbox in the last 24 hours (`+tag` addresses count as one inbox): a hash in the
+  mailer's KV (`/note-claim`), plus Resend's Idempotency-Key for two requests at the same instant. A
+  store that cannot be read sends nothing.
+
+The name and company are visitor text. Anything but a plain name falls back to "Hi," and "your
+company"; the company is also repeated only when a model in the mailer (`isCompanyName`, Workers AI)
+reads it as a name rather than an advert or a message. No model, a failure or doubt: "your company".
+
+It is sent by **Resend only**, from the `EMAIL_FROM` address as "West Peek Ventures", Reply-To
+info@westpeek.ventures: Cloudflare email reaches only verified destinations on this plan
+(developers.cloudflare.com/email-service/platform/limits/). It shares the Resend quota with the lead
+backup and the alarms, has no daily cap of its own beyond the form caps, and is not retried.
+
+A note that should have gone and did not is logged as a count (no name or address) and alarms as
+`founder_note_failed`; the submission still counts as delivered. **The mailer deploys by hand**
+(`npm run mailer:deploy`): until it has `/note-claim`, no note goes and each one raises that alarm.
+
 ## Hourly lead watch
 
 The second line of defence behind the real-time alarms above (her ask, 10 Dec 2026: "P&P and WPV forms
