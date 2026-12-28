@@ -123,9 +123,9 @@ function world({ cloudflare = 'up', resend = 'up', kv = memKV(), unverified = []
       const path = new URL(u).pathname;
       const hdr = (k) => (init.headers || {})[k];
       if (path === '/api/intake/site-form') {
+        saveCalls += 1;
         if (sheetDoor === 'down') return Response.json({ ok: false, error_code: 'SHEETS_UNAVAILABLE' }, { status: 503 });
         if (sheetDoor === 'slow') await new Promise((done) => setTimeout(done, 40));
-        saveCalls += 1;
         // A save that takes as long as it likes (24 s and more): it ends only when the test says so.
         if (sheetDoor === 'held') await saveGate;
         sheet.push(JSON.parse(init.body));
