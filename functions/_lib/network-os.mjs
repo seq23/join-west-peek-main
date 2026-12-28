@@ -56,6 +56,9 @@
  */
 
 const TIMEOUT_MS = 5000;
+// Saving a goal is a chain of sheet writes (about 4 seconds on a quiet day). Giving up at 5 told people
+// "not saved" about a goal that was (28 Dec 2026).
+const SAVE_TIMEOUT_MS = 20_000;
 const SECRET_HEADER = 'x-wp-network-os-intake-secret';
 const SUBMISSION_HEADER = 'x-wp-network-os-submission-id';
 
@@ -94,14 +97,14 @@ export function networkOsReady(env) {
   return Boolean(networkOsBase(env) && clean(env && env.WP_NETWORK_OS_INTAKE_SECRET));
 }
 
-async function call(env, method, path, body, submissionId) {
+async function call(env, method, path, body, submissionId, timeout = TIMEOUT_MS) {
   if (!networkOsReady(env)) return { state: 'not_configured' };
   const headers = { accept: 'application/json', [SECRET_HEADER]: clean(env.WP_NETWORK_OS_INTAKE_SECRET) };
   if (body) headers['content-type'] = 'application/json';
   if (submissionId) headers[SUBMISSION_HEADER] = submissionId;
   let res;
   try {
-    res = await fetch(networkOsBase(env) + path, { method, headers, body: body ? JSON.stringify(body) : undefined, signal: AbortSignal.timeout(TIMEOUT_MS) });
+    res = await fetch(networkOsBase(env) + path, { method, headers, body: body ? JSON.stringify(body) : undefined, signal: AbortSignal.timeout(timeout) });
   } catch (err) {
     console.error('network os call failed', JSON.stringify({ path, error: String(err).slice(0, 200) }));
     return { state: 'unavailable' };
@@ -147,9 +150,20 @@ export function fetchGoals(env, { includeTest = false } = {}) {
   return call(env, 'GET', `/api/intake/goals-2027${includeTest ? '?include_test=1' : ''}`);
 }
 export function postGoal(env, payload) {
-  return call(env, 'POST', '/api/intake/goals-2027', payload, payload.submission_id);
+  return call(env, 'POST', '/api/intake/goals-2027', payload, payload.submission_id, SAVE_TIMEOUT_MS);
 }
 /** One id per submission, so Network OS's replay guard turns a retry into the same record. */
 export function submissionId() {
   return `sub_${Date.now()}_${crypto.randomUUID()}`;
+}
+/**
+ * The id for one goal, the same each time the same person sends the same goal, so pressing the button again after
+ * a slow or failed save lands on the first row instead of adding a second. Keyed with the door's secret: the id is
+ * also the sender's own reference, and nobody can work it out from a goal on the wall and an email.
+ */
+export async function goalSubmissionId(env, parts) {
+  const text = new TextEncoder();
+  const key = await crypto.subtle.importKey('raw', text.encode(`nye-goal:${clean(env && env.WP_NETWORK_OS_INTAKE_SECRET)}`), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  const sum = await crypto.subtle.sign('HMAC', key, text.encode(JSON.stringify(parts)));
+  return `sub_${[...new Uint8Array(sum)].slice(0, 20).map((b) => b.toString(16).padStart(2, '0')).join('')}`;
 }

@@ -238,6 +238,25 @@ test('a preview always reads fresh and never touches the live copy', () => atThe
   assert.deepEqual(w.gets, ['/api/intake/goals-2027?include_test=1', '/api/intake/goals-2027?include_test=1', '/api/intake/goals-2027']);
 }));
 
+test('the same goal sent again keeps its id; any change, or another person, gets a new one', async () => {
+  const w = world();
+  const first = await post(w);
+  const again = await post(w);
+  await post(w, { goal: 'Finish the second record' });
+  await post(w, { email: 'grace@gmail.com' });
+  await post(w, { intro_opt_in: 'yes' });
+  const ids = w.posts.map((p) => p.submission_id);
+  assert.equal(ids[0], ids[1]);
+  assert.equal(first.body.ref, again.body.ref);
+  assert.equal(new Set(ids).size, 4);
+  assert.ok(ids.every((id) => /^sub_[0-9a-f]{40}$/.test(id)));
+  // Without the door's secret the id cannot be worked out.
+  const other = world();
+  other.env.WP_NETWORK_OS_INTAKE_SECRET = 'another-secret';
+  await post(other);
+  assert.notEqual(other.posts[0].submission_id, ids[0]);
+});
+
 test('a wall that cannot be read is 503 with no count', async () => {
   for (const w of [world({ door: 'down' }), world({ wall: { ok: true } }), world({ wall: { ok: false, error: 'no' } })]) {
     const r = await get(w);

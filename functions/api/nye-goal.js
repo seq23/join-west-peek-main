@@ -22,7 +22,7 @@ import {
   siteForHost, isLocalHost, isPreviewHost, sameOrigin, turnstileState, verifyTurnstile, looksLikeEmail,
   isTestInquiry, countSubmission, screenRead, HONEYPOT_FIELDS, TURNSTILE_FIELD, FALLBACK_EMAIL
 } from './lead.js';
-import { fetchGoals, postGoal, submissionId } from '../_lib/network-os.mjs';
+import { fetchGoals, goalSubmissionId, postGoal, submissionId } from '../_lib/network-os.mjs';
 
 export const FORM_NAME = 'nye_goal_2027';
 // The same limits the Network OS door holds (functions/api/intake/goals-2027.ts there).
@@ -297,7 +297,10 @@ export async function onRequestPost({ request, env }) {
   const label = `${DESCRIPTORS[entry.describe] || DESCRIPTORS['community member']} in ${entry.city}`;
   // `ref` lets this guest, and nobody else, add "Tell us more" answers. A held spam read gets one too,
   // so the two replies cannot be told apart.
-  const id = submissionId();
+  // The same goal sent again keeps its id, so a retry after a slow save never adds a second one.
+  const flags = { intro_opt_in: String(fields.intro_opt_in ?? '') === 'yes', offer_help: String(fields.offer_opt_in ?? '') === 'yes' };
+  const test = isTestInquiry(fields, request.url, env);
+  const id = await goalSubmissionId(env, [host, entry, flags, test]);
   if (read?.action === 'hold') {
     console.error('nye held', JSON.stringify({ reason: 'spam_read', lane, host }));
     return json({ ok: true, card: { goal: entry.goal, label }, wall_status: 'held', ref: id }, 200);
@@ -308,10 +311,9 @@ export async function onRequestPost({ request, env }) {
     submission_id: id,
     host,
     ...entry,
-    intro_opt_in: String(fields.intro_opt_in ?? '') === 'yes',
-    offer_help: String(fields.offer_opt_in ?? '') === 'yes',
+    ...flags,
     wall_status: wallStatus,
-    test: isTestInquiry(fields, request.url, env)
+    test
   });
   if (saved.state !== 'ok' || saved.data?.ok !== true) return notSaved(saved, host);
   return json({ ok: true, card: { goal: entry.goal, label }, wall_status: wallStatus, ref: id }, 200);
