@@ -297,7 +297,8 @@
     form.elements.name.focus();
   });
 
-  // "Who can you help": every goal on the wall (Scooter, 27 Dec 2026), never the guest's own.
+  // "Who can you help": every goal on the wall, never the guest's own. Only a goal open to introductions
+  // takes an offer (Scooter, 28 Dec 2026); Network OS refuses one on any other.
   function helpable() {
     return goals.filter(function (g) { return !(me && same(g, me)); });
   }
@@ -309,7 +310,9 @@
     item.appendChild(el('span', 'nye-tile__gap'));
     var sent = me.offered.indexOf(entry.goal_id) !== -1;
     var busy = !!sending && sending.goal_id === entry.goal_id;
-    var shown = !!opened[entry.goal_id] || sent || busy;
+    // Only an explicit yes opens a goal to offers; one saved before that answer is closed.
+    var closed = entry.open_to_intros !== true;
+    var shown = closed || !!opened[entry.goal_id] || sent || busy;
     var need = null;
     // A goal with no need to show (an older one) shows the goal alone.
     if (shown && entry.need) {
@@ -319,6 +322,8 @@
       need.appendChild(el('p', 'nye-tile__words', entry.need));
       item.appendChild(need);
     }
+    // A closed goal shows what it needs and takes no offer. One already sent from here still says so.
+    if (closed && !sent && !busy) return item;
     var button = el('button', 'nye-btn', sent ? '\u2713 Offer sent' : busy ? 'Sending\u2026' : shown ? 'I can help' : 'Offer help');
     button.type = 'button';
     button.disabled = sent || (shown && !!sending);
@@ -395,6 +400,21 @@
     showBrowse(!!(me && event.state && event.state.nyeBrowse));
   });
 
+  // This goal's own random value, kept until it is saved, so a retry (even after a reload) is the same goal.
+  var TRY = 'wp-nye-try';
+  function holdKey(saved) {
+    var field = form && form.elements.goal_key;
+    if (!field) return;
+    var key = '';
+    if (!saved) try { key = sessionStorage.getItem(TRY) || ''; } catch (e) {}
+    if (!/^[0-9a-f]{32}$/.test(key)) {
+      key = Array.prototype.map.call(crypto.getRandomValues(new Uint8Array(16)), function (b) { return ('0' + b.toString(16)).slice(-2); }).join('');
+      try { sessionStorage.setItem(TRY, key); } catch (e) {}
+    }
+    field.value = key;
+  }
+  holdKey();
+
   // forms.js announces a confirmed submit before it clears the form, so the words are still there.
   document.addEventListener('westpeek:form-success', function (event) {
     var type = event.detail && event.detail.lead_type;
@@ -417,6 +437,7 @@
     }
     if (!form || type !== 'nye_goal_2027') return;
     var data = new FormData(form);
+    holdKey(true);
     var ref = event.detail.ref || '';
     var who = DESCRIPTORS[oneLine(data.get('describe')).toLowerCase()] || 'A community member';
     var own = { goal: oneLine(data.get('goal')), label: who + ' in ' + oneLine(data.get('city')) };

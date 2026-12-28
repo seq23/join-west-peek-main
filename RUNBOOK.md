@@ -56,8 +56,15 @@ His words pinned by `first-run`: the privacy line under the forms, "Learn more a
   for the first visitor after a quiet spell. Google Sheets allows few reads a minute, and 12 visitors at once got 5 errors.
   If a read fails, the last good wall shows for up to 15 minutes. A goal hidden or removed can linger that long. Previews always read fresh.
 - **Retries (28 Dec 2026):** the same goal sent twice keeps one id, so a slow save never puts it on the wall twice. The site waits 20 seconds for a save.
+  The form keeps one random `goal_key` in `sessionStorage` until the goal is saved; it goes into the id, so the words and
+  an email are not enough to rebuild a guest's reference. The answer carries the saved row's own `wall_status`.
+- **Test goals (Scooter, 28 Dec 2026):** a goal that is only the word TEST, or opens with `TEST` in capitals, is saved
+  marked test, like a TEST name or a preview entry, and is never public. Nothing else in the words is matched.
 - **Who can you help**: the "I want to help [anyone]" filter and every goal on the wall, never your own.
-  Each card says "Offer help"; that shows what they need, where it may be shown, and then "I can help", one tap: the sender is named by their goal's reference and email,
+- **Introductions and offers (Scooter, 28 Dec 2026, replaces 27 Dec's "every goal takes offers"):** a goal whose sender
+  did not tick introductions (or saved before that answer was sent) shows its goal and need with no "Offer help" button,
+  and Network OS refuses an offer on it (`not_open`). Offers already saved are kept.
+  An open goal's card says "Offer help"; that shows what they need, and then "I can help", one tap: the sender is named by their goal's reference and email,
   Network OS takes the rest from that record and flags it, with the need, on the partner's goals sheet. The offer
   says one line when sent and one line when it fails, whatever the cause (no address). The partner makes every introduction by hand and
   marks it Matched. No offer approval, no message to the owner, no offer or match totals, no automated intro emails.
@@ -213,7 +220,7 @@ end-to-end preview needs `npm run network-os:link-preview` pointed at the Networ
   "Your college or university", `college`), "Where do you work?" (`company`) and "What are you looking
   to accomplish in the next 12 months?" (`description`): the same field names as `/join`. The button
   reads **"Join the other X community members"**, X from `/api/member-count` (`functions/api/member-count.js`:
-  Network OS's `GET /api/intake/member-count`, the door secret, 60-second edge cache keyed per host and invalidated immediately when `lead.js` writes a `community_join` / `community_join_home` row to the sheet; only a whole
+  Network OS's `GET /api/intake/member-count`, the door secret, edge copy kept per host: fresh 60 seconds, one visitor reads for everyone, the last good number stands in for up to 15 minutes when a read fails, and it is read again when `lead.js` writes a `community_join` / `community_join_home` row to the sheet; only a whole
   number 1 to 10,000,000 passes, anything else is 503 and the button keeps "Join West Peek"; on the live
   site first-run fails without a real count). `/join` carries the same intro line, fields (including Student -> college/university and "Where do you work?") and live count button. "Goes up every time someone joins" means each page load
   reads the count afresh (immediately after a join on that host, and at most 60 seconds behind Network OS otherwise); it does not tick inside a page already

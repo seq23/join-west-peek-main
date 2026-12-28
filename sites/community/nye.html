@@ -59,6 +59,7 @@
     <h2 id="add-title">Put your goal into words.</h2>
     <form data-westpeek-form data-bot-check="turnstile" action="/api/nye-goal?form=1" method="POST" data-fallback-email="os@joinwestpeek.com" data-success="Goal added. See it on the wall.">
       <input type="hidden" name="lead_type" value="nye_goal_2027">
+      <input type="hidden" name="goal_key" value="">
       <input type="text" name="_gotcha" autocomplete="off" tabindex="-1" aria-hidden="true" style="display:none">
 
       <label for="nye-name">Name</label>
@@ -121,7 +122,7 @@
     </details>
     <details>
       <summary>Do I have to tick the introductions box?</summary>
-      <p>No. Your goal and the help you need show either way, and people can still offer to help.</p>
+      <p>No. Your goal and the help you need show either way. If you leave it unticked, your goal has no &ldquo;Offer help&rdquo; button.</p>
     </details>
     <details>
       <summary>Can I take my goal down?</summary>
@@ -133,7 +134,7 @@
   <p class="nye-more nye-more__line">West Peek is a community for the world&rsquo;s top creatives, entrepreneurs and professionals to learn, partner and connect.</p>
 </div>
 
-  <!-- "Who can you help": only reachable after a goal of your own. Goals not open to introductions are not listed. -->
+  <!-- "Who can you help": only reachable after a goal of your own. Goals not open to introductions show their need with no "Offer help" button. -->
   <section class="nye-browse" data-browse aria-labelledby="browse-title" hidden>
     <button class="nye-link" type="button" data-browse-close>&larr; Back to the wall</button>
     <h2 id="browse-title" data-browse-title tabindex="-1">Who can you help?</h2>

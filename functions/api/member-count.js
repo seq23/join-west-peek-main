@@ -7,13 +7,17 @@
  * contract in functions/_lib/network-os.mjs), read server to server with the site-form door's secret.
  * Kept for 60 seconds at the edge so a busy homepage does not hit Network OS (and its sheet) on every
  * view; a new member shows within a minute. Only a whole number between 1 and 10,000,000 passes;
- * anything else, Network OS not configured, or not answering is 503 { ok:false } and the button keeps
- * its plain label ("Join West Peek"): never a made-up or stale-looking number.
+ * anything else, Network OS not configured, or not answering is never a number of our own making. When a
+ * read is refused, the last good count stands in for up to 15 minutes (Google allows only so many sheet
+ * reads a minute, 28 Dec 2026); with none kept it is 503 { ok:false } and the button keeps its plain
+ * label ("Join West Peek"). One visitor reads for everyone (_lib/shared-read.mjs).
  */
 import { siteForHost } from './lead.js';
 import { fetchMemberCount } from '../_lib/network-os.mjs';
+import { expireCopy, sharedRead } from '../_lib/shared-read.mjs';
 
 const TTL_SECONDS = 60;
+const LAST_MS = 15 * 60_000;
 
 /** Per-host edge cache key so previews and production never share a cached count. */
 export function memberCountCacheKey(hostname) {
@@ -37,33 +41,23 @@ export function validCount(value) {
   return Number.isInteger(n) && n >= 1 && n <= 10_000_000 ? n : null;
 }
 
-function edgeCache() {
-  try { return globalThis.caches && globalThis.caches.default ? globalThis.caches.default : null; } catch { return null; }
+/** After a community join: the next load reads the new total. The old one is kept only to stand in. */
+export async function invalidateMemberCountCache(hostname) {
+  return expireCopy(memberCountCacheKey(hostname), TTL_SECONDS * 1000);
 }
 
-/** Clear the edge-cached count after a successful community join so the next load sees the new total. */
-export async function invalidateMemberCountCache(hostname) {
-  const cache = edgeCache();
-  if (!cache || typeof cache.delete !== 'function') return false;
-  try { return Boolean(await cache.delete(memberCountCacheKey(hostname))); } catch { return false; }
+/** Network OS's count now, or null when it cannot be shown. */
+async function readCount(env) {
+  const got = await fetchMemberCount(env || {});
+  const count = got.state === 'ok' ? validCount(got.data.count) : null;
+  if (count === null) console.error(`member count${got.state === 'not_configured' ? ' NAMED_STOP=NETWORK_OS_INTAKE_NOT_CONFIGURED' : ''}`, JSON.stringify({ state: got.state, status: got.status, bad_count: got.state === 'ok' }));
+  return count;
 }
 
 export async function onRequestGet({ request, env }) {
   const host = new URL(request.url).hostname;
   if (siteForHost(host) !== 'community') return json({ ok: false, error: 'not_found' }, 404);
-  const cacheKey = memberCountCacheKey(host);
-  const cache = edgeCache();
-  if (cache) {
-    const hit = await cache.match(cacheKey).catch(() => null);
-    if (hit) return new Response(hit.body, hit);
-  }
-  const got = await fetchMemberCount(env || {});
-  const count = got.state === 'ok' ? validCount(got.data.count) : null;
-  if (count === null) {
-    console.error(`member count${got.state === 'not_configured' ? ' NAMED_STOP=NETWORK_OS_INTAKE_NOT_CONFIGURED' : ''}`, JSON.stringify({ state: got.state, status: got.status, bad_count: got.state === 'ok' }));
-    return json({ ok: false, error: 'count_unavailable' }, 503);
-  }
-  const res = json({ ok: true, count }, 200, TTL_SECONDS);
-  if (cache) await cache.put(cacheKey, res.clone()).catch(() => {});
-  return res;
+  const count = await sharedRead({ key: memberCountCacheKey(host), read: () => readCount(env), freshMs: TTL_SECONDS * 1000, lastMs: LAST_MS });
+  if (count === null) return json({ ok: false, error: 'count_unavailable' }, 503);
+  return json({ ok: true, count }, 200, TTL_SECONDS);
 }

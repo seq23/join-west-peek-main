@@ -32,7 +32,7 @@ const env = () => ({
 });
 
 /** One fake world: what the door received, and how each outside service behaves. */
-function world({ bot = 'ok', read = 'real', quota = true, door = 'ok', wall } = {}) {
+function world({ bot = 'ok', read = 'real', quota = true, door = 'ok', wall, savedAs } = {}) {
   const posts = [];
   const gets = [];
   const e = env();
@@ -55,7 +55,8 @@ function world({ bot = 'ok', read = 'real', quota = true, door = 'ok', wall } = 
     if (init.method === 'POST') posts.push(JSON.parse(init.body));
     else gets.push(u.pathname + u.search);
     if (door === 'down') return new Response('<html>502</html>', { status: 502 });
-    if (init.method === 'POST') return Response.json({ ok: true });
+    // Network OS answers with the saved row's own wall_status, which on a retry is the first try's.
+    if (init.method === 'POST') return Response.json({ ok: true, wall_status: savedAs ?? posts.at(-1).wall_status });
     return Response.json(wall ?? { ok: true, count: 1, goals: [{ goal_id: 'g1', goal: 'Ship it', label: 'A creative in Atlanta', email: 'leak@gmail.com', name: 'Real Name' }] });
   };
   return { env: e, posts, gets };
@@ -192,8 +193,8 @@ async function atTheEdge(run) {
   let clock = real();
   Date.now = () => clock;
   globalThis.caches = { default: {
-    match: async (k) => store.get(k.url)?.clone(),
-    put: async (k, r) => { store.set(k.url, r); }
+    match: async (k) => store.get(String(k.url || k))?.clone(),
+    put: async (k, r) => { store.set(String(k.url || k), r); }
   } };
   try { await run({ later: (ms) => { clock += ms; } }); } finally { delete globalThis.caches; Date.now = real; }
 }
@@ -228,6 +229,34 @@ test('a failed read shows the last good wall for 15 minutes, then says so', () =
   const r = await get(down);
   assert.equal(r.status, 503);
   assert.ok(!('count' in r.body));
+}));
+
+test('a cold burst of 50 visitors makes one wall read', () => atTheEdge(async () => {
+  const w = world();
+  const crowd = await Promise.all(Array.from({ length: 50 }, () => get(w)));
+  assert.equal(w.gets.length, 1);
+  assert.ok(crowd.every((r) => r.status === 200 && r.body.count === 1), `${crowd.filter((r) => r.status !== 200).length} got no wall`);
+}));
+
+test('a burst just past the kept copy\'s time refreshes it once', () => atTheEdge(async ({ later }) => {
+  await get(world());
+  later(60_000);
+  const w = world();
+  await Promise.all(Array.from({ length: 50 }, () => get(w)));
+  assert.equal(w.gets.length, 1);
+}));
+
+test('a cold burst on a refusing sheet reads once, says unread, and leaves the sheet alone for 5 s', () => atTheEdge(async ({ later }) => {
+  const down = world({ door: 'down' });
+  const crowd = await Promise.all(Array.from({ length: 50 }, () => get(down)));
+  assert.ok(crowd.every((r) => r.status === 503 && !('count' in r.body)));
+  assert.equal(down.gets.length, 1);
+  await get(down);
+  assert.equal(down.gets.length, 1, 'the marker holds the next visitor back');
+  later(6_000);
+  const up = world();
+  assert.equal((await get(up)).status, 200, 'and it is gone after 5 s');
+  assert.equal(up.gets.length, 1);
 }));
 
 test('a preview always reads fresh and never touches the live copy', () => atTheEdge(async () => {
@@ -525,6 +554,36 @@ test('a door that is down or unset is a failure, never a success', async () => {
     assert.equal(r.body.ok, false);
     assert.equal(r.body.fallback_email, 'os@joinwestpeek.com');
   }
+});
+
+test('a goal that is only the word TEST, or opens with the TEST marker, is marked test; a goal about a test is not', async () => {
+  for (const [goal, expected] of [['TEST', true], [' test. ', true], ['TEST please ignore', true], ['[TEST] run a marathon', true],
+    ['Pass the TEST in June', false], ['Test my recipes on strangers', false], ['Contest the parking ticket', false]]) {
+    const w = world();
+    await post(w, { goal });
+    assert.equal(w.posts[0].test, expected, goal);
+  }
+});
+
+test('the page\'s own key goes into the id: a retry keeps it, and the typed words alone cannot rebuild it', async () => {
+  const w = world();
+  await post(w, { goal_key: 'a'.repeat(32) });
+  await post(w, { goal_key: 'a'.repeat(32) });
+  await post(w, { goal_key: 'b'.repeat(32) });
+  await post(w);
+  await post(w, { goal_key: 'not a key' });
+  const ids = w.posts.map((p) => p.submission_id);
+  assert.equal(ids[0], ids[1]);
+  assert.notEqual(ids[0], ids[2]);
+  assert.notEqual(ids[0], ids[3]);
+  // No key, or one the page never made, is the id it always was.
+  assert.equal(ids[3], ids[4]);
+  assert.ok(w.posts.every((p) => !('goal_key' in p)));
+});
+
+test('a retry answers with the saved goal\'s own wall_status, not this try\'s', async () => {
+  assert.equal((await post(world({ savedAs: 'held' }))).body.wall_status, 'held');
+  assert.equal((await post(world({ read: 'none', savedAs: 'shown' }))).body.wall_status, 'shown');
 });
 
 test('TEST entries and preview entries are marked test', async () => {

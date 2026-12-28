@@ -1059,6 +1059,34 @@ try {
         const cached = await count(cw, 'joinwestpeek.com');
         const otherHost = await count(cw, 'work-branch.west-peek-community.pages.dev');
         check('member count: edge cache serves within TTL and keys per host', first.body.count === 4712 && cached.body.count === 4712 && cw.nos.calls.length === callsAfterFirst + 1 && otherHost.body.count === 4713, JSON.stringify({ first: first.body, cached: cached.body, otherHost: otherHost.body }));
+        // A refused read: the last good count stands in, for 15 minutes and no longer.
+        const realNow = Date.now;
+        let ahead = 0;
+        Date.now = () => realNow() + ahead;
+        try {
+          cw.nos.down = true;
+          ahead = 2 * 60_000;
+          const stands = await count(cw, 'joinwestpeek.com');
+          const calls = cw.nos.calls.length;
+          const again = await count(cw, 'joinwestpeek.com');
+          check('member count: a refused read shows the last good count, and the next visitor does not read again', stands.status === 200 && stands.body.count === 4712 && again.body.count === 4712 && cw.nos.calls.length === calls, JSON.stringify({ stands, again, more: cw.nos.calls.length - calls }));
+          ahead = 20 * 60_000;
+          const gone = await count(cw, 'joinwestpeek.com');
+          check('member count: after 15 minutes the old count is not shown', gone.status === 503 && gone.body.count === undefined, JSON.stringify(gone));
+          cw.nos.down = false;
+          ahead = 21 * 60_000;
+          const back = await count(cw, 'joinwestpeek.com');
+          check('member count: the new count shows once Network OS answers again', back.body.count === 4713, JSON.stringify(back));
+          // A cold burst makes one read.
+          entries.clear();
+          const before = cw.nos.calls.length;
+          const crowd = await Promise.all(Array.from({ length: 50 }, () => count(cw, 'joinwestpeek.com')));
+          check('member count: 50 visitors on a cold copy make one read', cw.nos.calls.length === before + 1 && crowd.every((c) => c.body.count === 4713), JSON.stringify({ reads: cw.nos.calls.length - before }));
+        } finally { Date.now = realNow; }
+        entries.clear();
+        cw.nos.members = 4712;
+        await count(cw, 'joinwestpeek.com');
+        cw.nos.members = 4713;
         const joined = await submit(cw, { host: 'joinwestpeek.com', body: { lead_type: 'community_join_home', site: 'community', name: 'New Member', email: 'new-member@example.test', role: 'Founder' } });
         const afterJoin = await count(cw, 'joinwestpeek.com');
         check('member count: a successful community join invalidates the edge cache so the next load sees the incremented count', joined.status === 200 && joined.body.sheet === 'ok' && afterJoin.body.count === 4713, JSON.stringify({ joined: joined.body, afterJoin: afterJoin.body }));

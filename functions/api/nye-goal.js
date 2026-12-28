@@ -23,6 +23,7 @@ import {
   isTestInquiry, countSubmission, screenRead, HONEYPOT_FIELDS, TURNSTILE_FIELD, FALLBACK_EMAIL
 } from './lead.js';
 import { fetchGoals, goalSubmissionId, postGoal, submissionId } from '../_lib/network-os.mjs';
+import { sharedRead } from '../_lib/shared-read.mjs';
 
 export const FORM_NAME = 'nye_goal_2027';
 // The same limits the Network OS door holds (functions/api/intake/goals-2027.ts there).
@@ -62,34 +63,14 @@ function communityHost(request) {
   return siteForHost(host) === 'community' || isLocalHost(host) ? host : null;
 }
 
-// One wall read costs Network OS several reads of a Google sheet, and Google allows only so many a minute:
-// twelve people opening the page together got five errors (28 Dec 2026). So the live wall is kept at the edge.
-// Under FRESH it is served as is; under EASY it is served while one visitor's request refreshes it; older
-// than that it is read first, and the kept copy (up to LAST) stands in only when that read fails.
+// Google allows only so many sheet reads a minute, and the wall shares them with the homepage count and
+// with saving a goal: a burst on a cold wall failed them all (28 Dec 2026). So the live wall is kept at
+// the edge and read by one visitor for everyone (_lib/shared-read.mjs). Under FRESH it is served as is;
+// under EASY it is served while one request refreshes it; older than that it is read first, and the kept
+// copy (up to LAST) stands in only when that read fails.
 const FRESH_MS = 45_000;
 const EASY_MS = 120_000;
 const LAST_MS = 15 * 60_000;
-const RETRY_MS = 10_000;
-
-function edgeCache() {
-  try { return globalThis.caches && globalThis.caches.default ? globalThis.caches.default : null; } catch { return null; }
-}
-const wallKey = (host) => new Request(`https://${host}/__edge/nye-wall-v1`);
-
-async function keptWall(cache, host) {
-  try {
-    const hit = await cache.match(wallKey(host));
-    const kept = hit ? await hit.json() : null;
-    return kept && Number.isFinite(kept.read_at) && Number.isFinite(kept.next_at) && kept.wall ? kept : null;
-  } catch { return null; }
-}
-async function keepWall(cache, host, kept) {
-  try {
-    await cache.put(wallKey(host), new Response(JSON.stringify(kept), {
-      headers: { 'content-type': 'application/json', 'cache-control': `public, max-age=${LAST_MS / 1000}` }
-    }));
-  } catch { /* not kept: the next visitor reads the wall */ }
-}
 
 /** The wall as Network OS has it now, in named fields only, or null when it could not be read. */
 async function readWall(env, preview) {
@@ -111,33 +92,11 @@ async function readWall(env, preview) {
   return { count: data.count, goals, features: data.helping === true ? ['help', 'offers'] : [] };
 }
 
-async function liveWall(env, host, waitUntil) {
-  const cache = edgeCache();
-  if (!cache) return readWall(env, false);
-  const now = Date.now();
-  const kept = await keptWall(cache, host);
-  const age = kept ? now - kept.read_at : Infinity;
-  const refresh = async () => {
-    const wall = await readWall(env, false);
-    if (wall) await keepWall(cache, host, { wall, read_at: Date.now(), next_at: Date.now() + FRESH_MS });
-    return wall;
-  };
-  if (kept && age < EASY_MS) {
-    if (now >= kept.next_at) {
-      // Claim the refresh first, so the others arriving now keep using the kept copy.
-      await keepWall(cache, host, { ...kept, next_at: now + RETRY_MS });
-      const job = refresh().catch(() => null);
-      if (waitUntil) waitUntil(job); else await job;
-    }
-    return kept.wall;
-  }
-  // The last refresh failed moments ago: do not send everyone to a sheet that is refusing reads.
-  if (kept && age < LAST_MS && now < kept.next_at) return kept.wall;
-  const wall = await refresh();
-  if (wall || !kept || age >= LAST_MS) return wall;
-  await keepWall(cache, host, { ...kept, next_at: now + RETRY_MS });
-  return kept.wall;
-}
+const liveWall = (env, host, waitUntil) => sharedRead({
+  key: `https://${host}/__edge/nye-wall-v2`,
+  read: () => readWall(env, false),
+  freshMs: FRESH_MS, easyMs: EASY_MS, lastMs: LAST_MS, waitUntil
+});
 
 export async function onRequestGet({ request, env, waitUntil }) {
   const host = communityHost(request);
@@ -297,10 +256,15 @@ export async function onRequestPost({ request, env }) {
   const label = `${DESCRIPTORS[entry.describe] || DESCRIPTORS['community member']} in ${entry.city}`;
   // `ref` lets this guest, and nobody else, add "Tell us more" answers. A held spam read gets one too,
   // so the two replies cannot be told apart.
-  // The same goal sent again keeps its id, so a retry after a slow save never adds a second one.
+  // The same goal sent again keeps its id, so a retry after a slow save never adds a second one. `goal_key` is
+  // the page's own random value, kept until the goal is saved, so knowing the words and the email is not enough
+  // to rebuild `ref`. A page without one (cached from before) gets the id it always got.
+  const key = String(fields.goal_key ?? '');
+  const nonce = /^[0-9a-f]{32}$/.test(key) ? [key] : [];
   const flags = { intro_opt_in: String(fields.intro_opt_in ?? '') === 'yes', offer_help: String(fields.offer_opt_in ?? '') === 'yes' };
-  const test = isTestInquiry(fields, request.url, env);
-  const id = await goalSubmissionId(env, [host, entry, flags, test]);
+  // A goal that is only the word TEST, or opens with the TEST marker, is never public (Scooter, 28 Dec 2026).
+  const test = isTestInquiry(fields, request.url, env) || /^\W*test\W*$/i.test(entry.goal) || /^\W*TEST(?![A-Za-z])/.test(entry.goal);
+  const id = await goalSubmissionId(env, [host, entry, flags, test, ...nonce]);
   if (read?.action === 'hold') {
     console.error('nye held', JSON.stringify({ reason: 'spam_read', lane, host }));
     return json({ ok: true, card: { goal: entry.goal, label }, wall_status: 'held', ref: id }, 200);
@@ -316,5 +280,6 @@ export async function onRequestPost({ request, env }) {
     test
   });
   if (saved.state !== 'ok' || saved.data?.ok !== true) return notSaved(saved, host);
-  return json({ ok: true, card: { goal: entry.goal, label }, wall_status: wallStatus, ref: id }, 200);
+  // A retry lands on the first row, so the answer is that row's own status, never this try's screen.
+  return json({ ok: true, card: { goal: entry.goal, label }, wall_status: saved.data.wall_status === 'shown' ? 'shown' : 'held', ref: id }, 200);
 }

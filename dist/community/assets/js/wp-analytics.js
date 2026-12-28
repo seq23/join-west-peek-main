@@ -50,7 +50,12 @@
     productions: { productions_start_a_project: 'form_submit_inquiry' },
     community: {
       community_join: 'form_submit_join',
-      community_join_home: 'form_submit_join'
+      community_join_home: 'form_submit_join',
+      // /nye (Scooter, 28 Dec 2026): new goal, help offer, what would help, tell us more.
+      nye_goal_2027: 'form_submit_goal',
+      nye_help_offer: 'form_submit_help_offer',
+      nye_goal_help: 'form_submit_what_would_help',
+      nye_goal_details: 'form_submit_tell_us_more'
     },
     ventures: {
       founder_apply: 'form_submit_application',
