@@ -598,7 +598,9 @@ it arrived (owner, 27 Dec 2026, going forward only; no past submission is ever r
 words: `functions/_lib/founder-note.mjs`; tests: the founder-note block of
 `scripts/test_lead_delivery.mjs`.
 
-It goes only when all of these hold, after the visitor's answer and the contacts save:
+It goes only when all of these hold. It starts once our copy is delivered, beside the contacts save and
+not after it, in its own background task with waits of 8 s (claim) and 12 s (send), inside the 30 s a
+Pages Function has after its answer:
 
 - the lead was delivered to us, the bot check passed (the `checked` lane) and the daily count was
   readable; never a probe, another form or another site;

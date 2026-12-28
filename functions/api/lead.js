@@ -860,16 +860,17 @@ async function handlePost({ request, env, waitUntil }) {
   // reported, never allowed to overturn that.
   await dashboardKept;
   const nosOut = nosMail ? { kept: 'network_os', ...(gtKind ? { give_take: 'saved' } : { form: 'saved' }), ...(nosId ? { id: nosId } : {}) } : {};
+  // The founder's "it arrived" note: after our copy, started beside the contacts save and never
+  // chained on it, so a slow save cannot push the note past the background limit. Never awaited here,
+  // so it cannot slow, change or fail this answer. _lib/founder-note.mjs decides who gets one.
+  later(sendFounderNote(env, {
+    host, site: siteForHost(host), leadType: clean(fields.lead_type), email, name: clean(fields.name), company: clean(fields.company),
+    lane, quota, delivered, isProbe, ourTest, isTest: isTestInquiry(fields, request.url, env)
+  }, { callMailer: mailerReady(env) ? callMailer : null, send: sendViaResend, report: reportOutcome }));
   const sheet = await sheetSoFar();
   if (sheet === 'ok' && (formName === 'community_join' || formName === 'community_join_home')) {
     await invalidateMemberCountCache(host);
   }
-  // The founder's "it arrived" note: after our copy and the contacts save, never awaited here, so it
-  // cannot slow, change or fail this answer. _lib/founder-note.mjs decides who gets one.
-  later(sheetWrite.catch(() => {}).then(() => sendFounderNote(env, {
-    host, site: siteForHost(host), leadType: clean(fields.lead_type), email, name: clean(fields.name), company: clean(fields.company),
-    lane, quota, delivered, isProbe, ourTest, isTest: isTestInquiry(fields, request.url, env)
-  }, { callMailer: mailerReady(env) ? callMailer : null, send: sendViaResend, report: reportOutcome })));
   return json({ ok: true, ...(ourTest ? { test_inbox: true } : {}), sheet, bot_check: botCheck, lane, deck, delivered_by: delivery.deliveredBy, channels: delivery.channels, ...nosOut }, 200);
 }
 

@@ -22,8 +22,9 @@ export const NOTE_FORMS = ['founder_apply', 'founder_pitch'];
 export const NOTE_SUBJECT = 'We received your note to West Peek Ventures';
 export const NOTE_FROM_NAME = 'West Peek Ventures';
 export const NOTE_REPLY_TO = 'info@westpeek.ventures';
-const CLAIM_WAIT_MS = 10000;
-const SEND_WAIT_MS = 15000;
+// The note runs in the 30 s a Pages Function has after its answer: claim plus send stay within 20 s,
+// leaving time to report a failure.
+export const NOTE_WAITS_MS = { claim: 8000, send: 12000 };
 
 /** One line: line breaks become spaces, invisible characters go, look-alike dots become dots. */
 const flat = (v) => String(v ?? '').slice(0, 500).normalize('NFKC').replace(/\u3002/g, '.')
@@ -94,7 +95,7 @@ async function claimNote(env, hash, company, callMailer) {
   if (!callMailer) return { state: 'unreadable' };
   let timer;
   try {
-    const res = await Promise.race([callMailer(env, '/note-claim', { hash, company }), new Promise((r) => { timer = setTimeout(() => r(null), CLAIM_WAIT_MS); })]);
+    const res = await Promise.race([callMailer(env, '/note-claim', { hash, company }), new Promise((r) => { timer = setTimeout(() => r(null), NOTE_WAITS_MS.claim); })]);
     const body = res ? await res.json().catch(() => null) : null;
     if (res && res.ok && body && body.ok === true && typeof body.allowed === 'boolean') return { state: body.allowed ? 'ok' : 'taken', companyIsName: body.company_is_name === true };
     return { state: 'unreadable' };
@@ -106,7 +107,7 @@ async function claimNote(env, hash, company, callMailer) {
 }
 
 /**
- * Send the note, after the visitor's answer. Never throws. A note that should have gone and did not is
+ * Send the note in the background, once our copy is delivered. Never throws. A note that should have gone and did not is
  * logged and reported as founder_note_failed, with no name or address anywhere in either.
  *   deps.callMailer  (env, path, body) -> Response, or null when the site has no mailer
  *   deps.send        lead.js sendViaResend
@@ -127,7 +128,7 @@ export async function sendFounderNote(env, submission, { callMailer, send, repor
       const sent = from
         ? await send(env, {
             ...founderNote({ name, company: claimed.companyIsName ? company : '', test: ourTest }), from, to: email, replyTo: NOTE_REPLY_TO,
-            headers: { 'Auto-Submitted': 'auto-generated' }, idempotencyKey: `founder-note/${hash}`, timeoutMs: SEND_WAIT_MS
+            headers: { 'Auto-Submitted': 'auto-generated' }, idempotencyKey: `founder-note/${hash}`, timeoutMs: NOTE_WAITS_MS.send
           })
         : { status: 'not_configured' };
       if (sent.status === 'ok') result = 'ok';

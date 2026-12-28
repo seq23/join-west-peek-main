@@ -72,6 +72,9 @@ function world({ cloudflare = 'up', resend = 'up', kv = memKV(), unverified = []
   const gate = new Promise((done) => { release = done; });
   const verify = [];
   const sheet = [];
+  let saveCalls = 0;
+  let releaseSave;
+  const saveGate = new Promise((done) => { releaseSave = done; });
   const nos = { forms: {}, update: null, responses: [], gt: [], board: [], calls: [], down: false, members: 4712 };
   let currentHost = '';
   const workerEnv = {
@@ -99,7 +102,7 @@ function world({ cloudflare = 'up', resend = 'up', kv = memKV(), unverified = []
       if (resend !== 'up') return new Response('{"name":"validation_error","message":"API key is invalid"}', { status: 401 });
       const message = JSON.parse(init.body);
       if (String(message.from).startsWith('West Peek Ventures <')) {
-        sent.noteCalls.push({ ...message, key: init.headers['Idempotency-Key'], after: { leads: allLeads({ sent }).length, sheet: sheet.length } });
+        sent.noteCalls.push({ ...message, key: init.headers['Idempotency-Key'], after: { leads: allLeads({ sent }).length, saveStarted: saveCalls } });
         if (note === 'down') return new Response('{"name":"validation_error","message":"refused"}', { status: 403 });
         if (note === 'throw') throw new TypeError('fetch failed');
         if (note.startsWith('409:')) return new Response(JSON.stringify({ name: note.slice(4) }), { status: 409 });
@@ -122,8 +125,9 @@ function world({ cloudflare = 'up', resend = 'up', kv = memKV(), unverified = []
       if (path === '/api/intake/site-form') {
         if (sheetDoor === 'down') return Response.json({ ok: false, error_code: 'SHEETS_UNAVAILABLE' }, { status: 503 });
         if (sheetDoor === 'slow') await new Promise((done) => setTimeout(done, 40));
-        // Longer than the visitor waits for the save (SHEET_WAIT_MS): the answer leaves first.
-        if (sheetDoor === 'outlasts-the-answer') await new Promise((done) => setTimeout(done, 8300));
+        saveCalls += 1;
+        // A save that takes as long as it likes (24 s and more): it ends only when the test says so.
+        if (sheetDoor === 'held') await saveGate;
         sheet.push(JSON.parse(init.body));
         return Response.json({ ok: true, contact_id: 'c1', result: 'created' });
       }
@@ -182,7 +186,7 @@ function world({ cloudflare = 'up', resend = 'up', kv = memKV(), unverified = []
     WP_NETWORK_OS_INTAKE_SECRET: 'intake-secret',
     ...pages
   };
-  return { sent, workerEnv, pagesEnv, fetchStub: (u, i) => fetchStub(u, i), kv, verify, sheet, nos, release: () => release(), setHost: (h) => { currentHost = h; } };
+  return { sent, workerEnv, pagesEnv, fetchStub: (u, i) => fetchStub(u, i), kv, verify, sheet, nos, release: () => release(), releaseSave: () => releaseSave(), setHost: (h) => { currentHost = h; } };
 }
 
 /**
@@ -1345,7 +1349,7 @@ try {
   // ---- the founder's "we received your note" email (owner, 27 Dec 2026): from now on only ----------
   {
     const V = 'westpeek.ventures';
-    const { founderNote, noteFirstName, noteCompany, noteWanted, noteFrom } = await import('../functions/_lib/founder-note.mjs');
+    const { founderNote, noteFirstName, noteCompany, noteWanted, noteFrom, NOTE_WAITS_MS } = await import('../functions/_lib/founder-note.mjs');
     const ada = (extra = {}) => ({ email: 'ada@acme.co', name: 'Ada Lovelace', company: 'Acme', description: 'We build things.', lead_type: 'founder_apply', ...extra });
     // The mailer's model: every entry is a real person, every company entry a name, unless a test says.
     const noteAi = (company = async () => ({ response: { verdict: 'company' } })) => ({
@@ -1374,10 +1378,16 @@ try {
     check('founder note: from West Peek Ventures at the forms address, replies to info@, to that one address',
       n?.from === 'West Peek Ventures <hello@joinwestpeek.com>' && n.reply_to === 'info@westpeek.ventures' && JSON.stringify(n.to) === '["ada@acme.co"]' && !n.cc && !n.bcc && !n.attachments, JSON.stringify(n && [n.from, n.reply_to, n.to]));
     check('founder note: marked auto-generated and keyed to the address', n?.headers?.['Auto-Submitted'] === 'auto-generated' && n.key === `founder-note/${await contactEmailHash('ada@acme.co')}`, JSON.stringify([n?.headers, n?.key]));
-    check('founder note: leaves only after our copy and the contacts save', n?.after.leads === 1 && n.after.sheet === 1, JSON.stringify(n?.after));
-    const late = nw({ sheetDoor: 'outlasts-the-answer' });
-    const rl = await go(late);
-    check('founder note: a save still running when the answer leaves is waited for', rl.status === 200 && notes(late).length === 1 && notes(late)[0].after.sheet === 1, JSON.stringify(notes(late)[0]?.after));
+    check('founder note: leaves only after our copy, with the contacts save already started', n?.after.leads === 1 && n.after.saveStarted === 1, JSON.stringify(n?.after));
+    const late = nw({ sheetDoor: 'held' });
+    await holding(late, async () => {
+      const running = go(late, ada(), { noWait: true });
+      for (let i = 0; i < 80 && !notes(late).length; i += 1) await new Promise((done) => setTimeout(done, 50));
+      check('founder note: a contacts save that takes 24 s does not delay the note', notes(late).length === 1 && late.sheet.length === 0, `${notes(late).length} ${late.sheet.length}`);
+      late.releaseSave();
+      await Promise.all((await running).pending);
+    });
+    check('founder note: its two waits leave the 30 s background limit time to report', NOTE_WAITS_MS.claim + NOTE_WAITS_MS.send <= 20000, JSON.stringify(NOTE_WAITS_MS));
 
     const wp = nw();
     const rp = await go(wp, ada({ lead_type: 'founder_pitch' }), { file: { bytes: PDF } });
