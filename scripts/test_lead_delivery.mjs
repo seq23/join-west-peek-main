@@ -419,6 +419,11 @@ try {
     const lastAll = await submit(c, { ip: '100.64.0.2' });
     const over = await submit(c, { ip: '100.64.1.1' });
     check('site-wide checked cap: the 500th sent, the 501st refused', lastAll.status === 200 && over.status === 429, `${lastAll.status} ${JSON.stringify(over.body)}`);
+    // What the visitor reads (forms.js errorLead, run as written). That 501st sender did nothing wrong,
+    // so the line must not say their connection sent too much.
+    const source = readFileSync('shared/assets/js/forms.js', 'utf8').match(/\n  function errorLead\(body\) \{[\s\S]*?\n  \}\n/);
+    const said = source ? new Function(`${source[0]}; return errorLead;`)()(over.body) : '';
+    check('site-wide cap: the visitor is told nothing was sent, and is not blamed for it', /nothing was sent/.test(said) && !/connection/i.test(said), said || 'errorLead not found');
   }
 
   // 13. The count cannot be read (KV down): unchecked REFUSED 503 try_again with nothing sent;

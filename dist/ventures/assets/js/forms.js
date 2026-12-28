@@ -375,7 +375,8 @@
       if (body.field === 'need') return 'Say what you need without links or contact details, so nothing was sent yet.';
       return 'Try a short goal without links or contact details, so nothing was sent yet.';
     }
-    if (code === 'rate_limited') return 'We have had too many messages from this connection today, so nothing was sent.';
+    // One answer for both daily caps (one connection's, and the sites' shared total), so it blames neither.
+    if (code === 'rate_limited') return 'We have reached today’s limit for messages, so nothing was sent.';
     if (code === 'helper_not_found') return 'We could not find your goal from this device, so nothing was sent.';
     if (code === 'goal_not_open') return 'That goal is not taking offers any more, so nothing was sent.';
     // Give and Take (joinwestpeek.com, 27 Nov 2026).
