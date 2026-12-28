@@ -5,6 +5,8 @@
 //   POST /report  one submission's outcome -> incident records in KV, alarm / "fixed" emails
 //   POST /test-alarm  a TEST alarm to FORMS_ALARM_TO through both channels (proves the alarm path)
 //   POST /probe   the end-to-end probe now; body {"sites": [...]} limits it to those hosts
+//   POST /founder-deal  one founder application -> West Peek OS Deal flow (functions/_lib/founder-deal.mjs);
+//                 held in KV until West Peek OS answers, retried by the :25 cron
 //   POST /note-claim  one founder "we received your note" email per address per 24 h (claimNote below)
 //   POST /quota   count one submission against the daily caps (QUOTA below); refuses over a cap,
 //                 and answers 503 count_unreadable when the count cannot be read or written
@@ -21,6 +23,7 @@ import {
   applyOutcome, alarmEmail, fixedEmail, alarmAvoids, incidentsFor, parseAddressList, signProbe, PROBE_HEADER, PROBE_TO
 } from '../../../functions/_lib/lead-delivery.mjs';
 import { isCompanyName, screenEntry } from '../../../functions/_lib/lead-screen.mjs';
+import { drainFounderDeals, fileFounderDeal } from '../../../functions/_lib/founder-deal.mjs';
 import { recordLead, recordProbe, runLeadWatch, watchAlive, WATCH_CRON, ALIVE_CRON } from '../../../functions/_lib/lead-watch.mjs';
 
 export const FROM = { email: 'forms@joinwestpeek.com', name: 'West Peek forms' };
@@ -314,6 +317,8 @@ const worker = {
     const send = (m) => sendWatchMail(env, m);
     if (event.cron === WATCH_CRON) {
       ctx.waitUntil(runLeadWatch(env, { nowMs: event.scheduledTime, send }).then((r) => console.log(`lead watch: ${JSON.stringify(r)}`)));
+      // Beside the watch, never chained on it: neither can stop the other.
+      ctx.waitUntil(drainFounderDeals(env, { send: (m) => sendAlarm(env, m, null), now: event.scheduledTime }));
       return;
     }
     // Every other cron also checks that the :25 watch is still running.
@@ -351,6 +356,10 @@ const worker = {
     if (path === '/note-claim') {
       const result = await claimNote(env, body || {});
       if (!result.ok) console.error(`OUTPUT note-claim ${result.error}`, result.detail || '');
+      return Response.json(result, { status: result.ok ? 200 : result.status || 503 });
+    }
+    if (path === '/founder-deal') {
+      const result = await fileFounderDeal(env, body, { send: (m) => sendAlarm(env, m, null) });
       return Response.json(result, { status: result.ok ? 200 : result.status || 503 });
     }
     if (path === '/screen') return Response.json(await screenEntry(env, body || {}));

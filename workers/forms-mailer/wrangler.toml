@@ -26,6 +26,14 @@ NETWORK_OS_ORIGIN = "https://network.joinwestpeek.com"
 name = "EMAIL"
 allowed_sender_addresses = ["forms@joinwestpeek.com"]
 
+# West Peek OS Deal flow (functions/_lib/founder-deal.mjs). A service binding to its named entrypoint:
+# no public address and no shared key. Deploy West Peek OS first: until it has FounderDoor, a hand-off
+# cannot be taken and waits in KV.
+[[services]]
+binding = "WPOS"
+service = "west-peek-os"
+entrypoint = "FounderDoor"
+
 # Workers AI reads each form entry for bulk spam (functions/_lib/lead-screen.mjs). Customer content
 # is not used to train models and is not kept (Cloudflare Workers AI data usage). Free daily neurons
 # cover the volume; when they run out the call fails and the entry is delivered.

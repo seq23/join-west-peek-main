@@ -71,6 +71,7 @@ import { recordWebInquiry } from '../_lib/pd/deal.mjs';
 import { kindOf, giveTakeOpen, giveTakeProblem, giveTakeMail, giveTakePayload, wantsNewsletter } from '../_lib/give-take.mjs';
 import { codeStoreReady, checkCode, claimCode, releaseCode } from '../_lib/email-code.mjs';
 import { FORM_LEAD_TYPE, SAMPLE_SLUG, validSlug, normalizeForm, readAnswers, answersMail } from '../_lib/site-forms.mjs';
+import { founderDealWanted, founderHandoff, sendFounderDeal } from '../_lib/founder-deal.mjs';
 import { fetchForm, postFormResponse, postGiveTake, submissionId as newSubmissionId } from '../_lib/network-os.mjs';
 import { invalidateMemberCountCache } from './member-count.js';
 import { contactEmailHash } from '../_lib/lead-watch.mjs';
@@ -841,7 +842,17 @@ async function handlePost({ request, env, waitUntil }) {
   // The status this submission is answered with (below): the hourly watch matches Cloudflare's 200s
   // to ledger rows that say 200. A kept Give & Take or form answer is 200 even when no email went out.
   const answered = !delivered && !nosMail ? (bothUnconfigured ? 503 : 502) : 200;
-  later(sheetWrite.then(async (sheet) => reportOutcome(env, {
+  // A founder's application also becomes a new deal in West Peek OS (_lib/founder-deal.mjs), whether
+  // or not the email went out. In the background: it never changes or delays this answer.
+  const founderDeal = founderDealWanted({ site: siteForHost(host), leadType: clean(fields.lead_type), lane, isProbe, isTest: isTestInquiry(fields, request.url, env) })
+    ? sendFounderDeal(env, founderHandoff({
+        submissionId: newSubmissionId(), host, form: clean(fields.lead_type), fields, delivered,
+        receivedAt: new Date(startedAt).toISOString(),
+        deck: deckFile ? { filename: deckFile.filename, content: bytesToBase64(deckFile.bytes) } : null
+      }), { callMailer: mailerReady(env) ? callMailer : null })
+    : Promise.resolve(null);
+  later(Promise.all([sheetWrite, founderDeal]).then(async ([sheet, dealResult]) => reportOutcome(env, {
+    ...(dealResult ? { founder_deal: dealResult } : {}),
     host, form: formName, delivered, delivered_by: delivery.deliveredBy, channels: alarmChannels,
     bot_check: botCheck, quota, error, detail: delivery.detail, sheet,
     email_hash: await contactEmailHash(email), test: isTestInquiry(fields, request.url, env), started_at: startedAt, answered
