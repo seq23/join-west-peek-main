@@ -66,10 +66,12 @@
 import {
   PROBE_HEADER, PROBE_TO, verifyProbe, incidentsFor, alarmEmail, ALARM_INTERVAL_MS, parseAddressList
 } from '../_lib/lead-delivery.mjs';
+import { sendFounderNote } from '../_lib/founder-note.mjs';
 import { recordWebInquiry } from '../_lib/pd/deal.mjs';
 import { kindOf, giveTakeOpen, giveTakeProblem, giveTakeMail, giveTakePayload, wantsNewsletter } from '../_lib/give-take.mjs';
 import { codeStoreReady, checkCode, claimCode, releaseCode } from '../_lib/email-code.mjs';
 import { FORM_LEAD_TYPE, SAMPLE_SLUG, validSlug, normalizeForm, readAnswers, answersMail } from '../_lib/site-forms.mjs';
+import { founderDealWanted, founderHandoff, sendFounderDeal } from '../_lib/founder-deal.mjs';
 import { fetchForm, postFormResponse, postGiveTake, submissionId as newSubmissionId } from '../_lib/network-os.mjs';
 import { invalidateMemberCountCache } from './member-count.js';
 import { contactEmailHash } from '../_lib/lead-watch.mjs';
@@ -183,7 +185,7 @@ export function siteForHost(hostname) {
  */
 // 'nye_goal_2027' and 'nye_goal_details' (the /nye goal wall) are saved by functions/api/nye-goal.js
 // through Network OS, which writes the contact itself: a second write from here would skip that door's checks.
-export const NEVER_SHEET_FORMS = ['give_and_take_ask', 'give_and_take_offer', 'nye_goal_2027', 'nye_goal_details', FORM_LEAD_TYPE];
+export const NEVER_SHEET_FORMS = ['give_and_take_ask', 'give_and_take_offer', 'nye_goal_2027', 'nye_goal_details', 'nye_goal_help', 'nye_help_offer', FORM_LEAD_TYPE];
 
 export function writesToSheet(hostname, form) {
   if (form && NEVER_SHEET_FORMS.includes(String(form).trim())) return false;
@@ -200,7 +202,7 @@ export function writesToSheet(hostname, form) {
  *      production run removes if it is ever found there);
  *   2. the host is localhost or a branch preview, never a project's bare pages.dev alias.
  */
-const PROJECT_ALIASES = ['west-peek-community.pages.dev', 'join-west-peek-main.pages.dev'];
+const PROJECT_ALIASES = ['west-peek-community.pages.dev', 'join-west-peek-main.pages.dev', 'west-peek-ventures.pages.dev', 'west-peek-productions.pages.dev'];
 export function mayReturnTestCode(env, hostname) {
   if (String(env?.GIVE_TAKE_PREVIEW_LINKS || '').trim() !== 'on') return false;
   const host = String(hostname || '').toLowerCase();
@@ -358,16 +360,20 @@ export function networkSheetPayload(fields, site, submissionId) {
  * The raw field list of a lead email (every site but productions): one `key: value` line per field,
  * traps left out, then `submitted_at`. scripts/backfill_lead_contacts.mjs reads it back.
  */
-export function leadMailLines(fields, deck, now = new Date()) {
+export function leadMailLines(fields, deck, now = new Date(), dealFlowLine = null) {
   return Object.entries(fields)
     .filter(([k]) => !HONEYPOT_FIELDS.includes(k) && k !== TURNSTILE_FIELD)
     .map(([k, v]) => (k === FILE_FIELD && v ? `${k}: ${clean(v)}${DECK_ATTACHED_SUFFIX}` : `${k}: ${clean(v)}`))
     .concat(deck === 'not_attached' ? [DECK_NOT_ATTACHED_LINE] : [])
+    .concat(dealFlowLine ? [dealFlowLine] : [])
     .concat([`submitted_at: ${now.toISOString()}`])
     .join('\n');
 }
 export const DECK_NOT_ATTACHED_LINE = 'deck_file: a file was sent but NOT attached (the bot check could not run), so the sender was asked to email it';
 export const DECK_ATTACHED_SUFFIX = ' (attached to this email)';
+// A founder application kept out of Deal flow says why on its email, so a real founder is added by hand.
+export const DEAL_FLOW_UNCHECKED_LINE = 'deal_flow: NOT added to Deal flow (the bot check could not run). Add this founder by hand if the application is real.';
+export const DEAL_FLOW_SPAM_LINE = 'deal_flow: NOT added to Deal flow (the spam read takes this for an automated entry). Add this founder by hand if the application is real.';
 
 /**
  * Post one submission to the Network OS intake door.
@@ -459,10 +465,10 @@ async function screenHolds(env, entry) {
  * refused call, a timeout, bad JSON). The goal wall reads the reason as well: a card is public only
  * on a positive 'real', never on the absence of a hold.
  */
-export async function screenRead(env, { host, form, lane, fields }) {
+export async function screenRead(env, { host, form, lane, fields, noHold = false }) {
   if (!mailerReady(env)) return null;
   try {
-    const res = await within(callMailer(env, '/screen', { host, form, lane, fields, skipKeys: HONEYPOT_FIELDS }), SCREEN_WAIT_MS, null);
+    const res = await within(callMailer(env, '/screen', { host, form, lane, fields, skipKeys: HONEYPOT_FIELDS, ...(noHold ? { noHold: true } : {}) }), SCREEN_WAIT_MS, null);
     if (!res || !res.ok) return null;
     const body = await res.json().catch(() => null);
     return body && body.ok === true ? body : null;
@@ -721,11 +727,19 @@ async function handlePost({ request, env, waitUntil }) {
   // dropped replay gets, so a bot learns nothing. Anything else, and EVERY failure of the screen
   // (no mailer, an old mailer, no model, a timeout, bad JSON, a hold that could not be written),
   // delivers as before: a real person is never lost to this check. A signed probe is never read.
-  // Nor is an entry with an attached deck: a held row keeps no file, so a hold would lose it.
+  // Nor is an entry with an attached deck ever HELD: a held row keeps no file, so a hold would lose it.
   if (!isProbe && !deckFile && (await screenHolds(env, { host, form: formName, lane, fields }))) {
     console.error('lead held', JSON.stringify({ reason: 'spam_read', lane, form: formName, host }));
     return json({ ok: true, sheet: 'skipped' }, 202);
   }
+  // A founder application that would become a deal if the bot check passed (_lib/founder-deal.mjs).
+  const founder = { site: siteForHost(host), leadType: clean(fields.lead_type), isProbe, isTest: isTestInquiry(fields, request.url, env), description: fields.description };
+  const founderEntry = founderDealWanted({ ...founder, lane: 'checked' });
+  // One with a deck is still read, so junk with a PDF is emailed but kept out of Deal flow. It is read, never
+  // held (noHold); no answer from the reader changes nothing.
+  const deckReadAsSpam = Boolean(deckFile) && founderEntry && (await screenRead(env, { host, form: formName, lane, fields, noHold: true }))?.action === 'hold';
+  const toDealFlow = founderDealWanted({ ...founder, lane }) && !deckReadAsSpam;
+  const keptOutLine = founderEntry && !toDealFlow ? (lane === 'unchecked' ? DEAL_FLOW_UNCHECKED_LINE : DEAL_FLOW_SPAM_LINE) : null;
 
   const leadSource = clean(fields.lead_source);
   const isCommunityViabilityAssessment = leadSource === 'community_viability_assessment';
@@ -798,7 +812,7 @@ async function handlePost({ request, env, waitUntil }) {
 
   // Only the traps are stripped from the notification. company_website is real
   // founder-supplied data the fund wants, so it stays in the email body.
-  const lines = leadMailLines(fields, deck);
+  const lines = leadMailLines(fields, deck, new Date(), keptOutLine);
   // A productions inquiry is read on Scooter's phone (Scooter, 15 Nov 2026): his own layout, no
   // empty or tracking lines, a link to Inquiries. Every other site keeps its raw field list.
   const inquiry = siteForHost(host) === 'productions' ? productionsInquiryMail(fields, request.url, new Date(), env) : null;
@@ -840,7 +854,17 @@ async function handlePost({ request, env, waitUntil }) {
   // The status this submission is answered with (below): the hourly watch matches Cloudflare's 200s
   // to ledger rows that say 200. A kept Give & Take or form answer is 200 even when no email went out.
   const answered = !delivered && !nosMail ? (bothUnconfigured ? 503 : 502) : 200;
-  later(sheetWrite.then(async (sheet) => reportOutcome(env, {
+  // A founder's application also becomes a new deal in West Peek OS (_lib/founder-deal.mjs), whether
+  // or not the email went out. In the background: it never changes or delays this answer.
+  const founderDeal = toDealFlow
+    ? sendFounderDeal(env, founderHandoff({
+        submissionId: newSubmissionId(), host, form: clean(fields.lead_type), fields, delivered,
+        receivedAt: new Date(startedAt).toISOString(),
+        deck: deckFile ? { filename: deckFile.filename, content: bytesToBase64(deckFile.bytes) } : null
+      }), { callMailer: mailerReady(env) ? callMailer : null })
+    : Promise.resolve(null);
+  later(Promise.all([sheetWrite, founderDeal]).then(async ([sheet, dealResult]) => reportOutcome(env, {
+    ...(dealResult ? { founder_deal: dealResult } : {}),
     host, form: formName, delivered, delivered_by: delivery.deliveredBy, channels: alarmChannels,
     bot_check: botCheck, quota, error, detail: delivery.detail, sheet,
     email_hash: await contactEmailHash(email), test: isTestInquiry(fields, request.url, env), started_at: startedAt, answered
@@ -859,6 +883,13 @@ async function handlePost({ request, env, waitUntil }) {
   // reported, never allowed to overturn that.
   await dashboardKept;
   const nosOut = nosMail ? { kept: 'network_os', ...(gtKind ? { give_take: 'saved' } : { form: 'saved' }), ...(nosId ? { id: nosId } : {}) } : {};
+  // The founder's "it arrived" note: after our copy, started beside the contacts save and never
+  // chained on it, so a slow save cannot push the note past the background limit. Never awaited here,
+  // so it cannot slow, change or fail this answer. _lib/founder-note.mjs decides who gets one.
+  later(sendFounderNote(env, {
+    host, site: siteForHost(host), leadType: clean(fields.lead_type), email, name: clean(fields.name), company: clean(fields.company),
+    lane, quota, delivered, isProbe, ourTest, isTest: isTestInquiry(fields, request.url, env)
+  }, { callMailer: mailerReady(env) ? callMailer : null, send: sendViaResend, report: reportOutcome }));
   const sheet = await sheetSoFar();
   if (sheet === 'ok' && (formName === 'community_join' || formName === 'community_join_home')) {
     await invalidateMemberCountCache(host);
@@ -881,7 +912,8 @@ export function isOurTest(fields, env, requestUrl) {
 }
 
 /**
- * A submission is a TEST when it came through a preview deployment (pages.dev, localhost), its email
+ * A submission is a TEST when it came through a preview deployment (<branch or hash>.<project>.pages.dev,
+ * localhost; never a project's bare alias, which is the live site), its email
  * is at a reserved domain no person can own (.test, example.com/.org/.net, RFC 2606), its name or
  * organization is marked with the word TEST in capitals, or it comes from our own test inbox
  * (env.LEAD_TEST_TO) with a +test tag (the email-only newsletter form has no name to mark). Never a
@@ -890,7 +922,8 @@ export function isOurTest(fields, env, requestUrl) {
  */
 export function isTestInquiry(fields, requestUrl, env = {}) {
   const host = new URL(requestUrl).hostname.toLowerCase();
-  if (isPreviewHost(host)) return true;
+  // A project's bare pages.dev alias serves the live site: a founder who applied there on 26 Dec 2026 was marked TEST.
+  if (isPreviewHost(host) && !PROJECT_ALIASES.includes(host)) return true;
   const email = clean(fields.email).toLowerCase();
   if (/\.test$/.test(email) || /@(?:[^@]+\.)?example\.(?:com|org|net)$/.test(email)) return true;
   const tagged = email.match(/^([^@+]+)\+test(?:[-_.][^@]*)?@(.+)$/);
@@ -1016,15 +1049,17 @@ export async function sendViaCloudflare(env, mail) {
 /** Channel 2: Resend. 'ok' | 'failed' | 'not_configured'. */
 export async function sendViaResend(env, mail) {
   const apiKey = clean(env.RESEND_API_KEY);
-  const from = clean(env.EMAIL_FROM);
+  const from = mail.from || clean(env.EMAIL_FROM);
   if (!apiKey || !from) return { status: 'not_configured', detail: 'resend: RESEND_API_KEY or EMAIL_FROM not set' };
   try {
     const res = await fetch('https://api.resend.com/emails', {
       method: 'POST',
-      headers: { authorization: `Bearer ${apiKey}`, 'content-type': 'application/json' },
+      headers: { authorization: `Bearer ${apiKey}`, 'content-type': 'application/json', ...(mail.idempotencyKey ? { 'Idempotency-Key': mail.idempotencyKey } : {}) },
+      ...(mail.timeoutMs ? { signal: AbortSignal.timeout(mail.timeoutMs) } : {}),
       body: JSON.stringify({
         from,
         to: [mail.to],
+        ...(mail.headers ? { headers: mail.headers } : {}),
         reply_to: mail.replyTo,
         subject: mail.subject,
         text: mail.text,
@@ -1033,7 +1068,10 @@ export async function sendViaResend(env, mail) {
       })
     });
     if (res.ok) return { status: 'ok' };
-    return { status: 'failed', detail: `resend: ${res.status} ${(await res.text().catch(() => '')).slice(0, 200)}` };
+    const raw = await res.text().catch(() => '');
+    let errorName = '';
+    try { errorName = /^[a-z_]{1,60}$/.exec(JSON.parse(raw).name)?.[0] || ''; } catch { /* no error name */ }
+    return { status: 'failed', httpStatus: res.status, errorName, detail: `resend: ${res.status} ${raw.slice(0, 200)}` };
   } catch (err) {
     return { status: 'failed', detail: `resend: ${String(err).slice(0, 200)}` };
   }

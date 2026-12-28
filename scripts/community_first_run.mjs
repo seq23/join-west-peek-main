@@ -183,7 +183,7 @@ const postLead = async (fields) => {
 };
 if (!GIVE_TAKE_OPEN) {
   const tile = (/data-tile="give"[\s\S]*?<\/section>/.exec(home.text) || [""])[0];
-  ok("Give and Take tile: Opening soon, no form, field or board link", />Opening soon</.test(tile) && !/<form|name="email"|give_and_take_|See who you can help/.test(tile), tile.slice(0, 300));
+  ok("Give and Take tile: a link to /nye, no form, field or board link", /href="\/nye"/.test(tile) && !/Opening soon|<form|name="email"|give_and_take_|See who you can help/.test(tile), tile.slice(0, 300));
   ok("/give-and-take 200: his line, his description, Opening soon, no form or board", gtPage.status === 200 && gtPage.text.includes("Ask for what you need. Give what you can.") && gtPage.text.includes(GT_DESCRIPTION) && />Opening soon</.test(gtPage.text) && !/<form|name="email"|give_and_take_|id="gt-board"/.test(gtPage.text));
   if (isPreview) {
     const stamp = Date.now().toString(36);

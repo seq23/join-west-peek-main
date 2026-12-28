@@ -45,13 +45,18 @@ export const INCIDENTS = {
   count_unreadable: 'The daily submission count (forms-mailer KV) could not be read. Unchecked submissions are being REFUSED with a "try again" message; checked ones are still delivered.',
   alarm_worker_outdated: 'The alarm Worker (west-peek-forms-mailer) runs older code than the site and did not recognise this alarm, so the site sent it directly. Redeploy it: npm run mailer:deploy.',
   mailer_unreachable: 'The Cloudflare email Worker could not be reached from the site, so alarms are going out through Resend directly.',
+  founder_note_failed: 'The short "we received your note" email to a founder could not be sent. Their submission is not affected: it was delivered.',
+  founder_deal_unsent: 'A founder\'s application reached this site but could NOT be handed to the mailer for West Peek OS, so it is not in Deal flow. Check Deal flow for each founder email since the time below, and add any that is missing by hand.',
+  founder_deal_waiting: 'A founder\'s application is being held by the mailer because West Peek OS would not take it. It is tried again every hour and kept for 30 days; nothing to do unless this keeps arriving.',
+  founder_deal_refused: 'West Peek OS refused a founder\'s application, so it is not in Deal flow. Add that founder by hand from the form email received at the time below.',
   editor_code_failed: 'A sign-in code for the site words editor could not be emailed (both Cloudflare email and Resend failed). The person signing in was told a code is on its way, but none arrived, so they cannot get in to edit the site.',
   editor_code_not_configured: 'The site words editor has no way to email sign-in codes on this site (neither Cloudflare email nor Resend is set up), so nobody can sign in to edit the site.',
   cloudflare_unverified: 'Cloudflare email (the main way form submissions reach you) is waiting for its address to be verified. Submissions still reach you through Resend. Open the Cloudflare verification email sent to the address under Detail and click the link; nothing else needs changing.'
 };
 
 /** Codes that alarm less often than hourly: waiting on one person's click is not an hourly emergency. */
-export const ALARM_INTERVAL_FOR = { cloudflare_unverified: 24 * 60 * 60 * 1000 };
+// A held founder application is retried by itself (once a day is enough); every refusal is its own founder.
+export const ALARM_INTERVAL_FOR = { cloudflare_unverified: 24 * 60 * 60 * 1000, founder_deal_waiting: 24 * 60 * 60 * 1000, founder_deal_refused: 0 };
 
 /** What a lead submission's outcome says is broken. */
 export function incidentsFor(outcome) {
@@ -68,6 +73,10 @@ export function incidentsFor(outcome) {
   if (outcome.error === 'delivery_failed') codes.push('delivery_failed');
   if (outcome.error === 'delivery_not_configured') codes.push('delivery_not_configured');
   if (outcome.error === 'handler_crashed') codes.push('handler_crashed');
+  if (outcome.founder_note === 'failed') codes.push('founder_note_failed');
+  if (outcome.founder_deal === 'failed') codes.push('founder_deal_unsent');
+  if (outcome.founder_deal === 'waiting') codes.push('founder_deal_waiting');
+  if (outcome.founder_deal === 'refused') codes.push('founder_deal_refused');
   if (outcome.editor_code === 'failed') codes.push('editor_code_failed');
   if (outcome.editor_code === 'not_configured') codes.push('editor_code_not_configured');
   return codes;
@@ -83,6 +92,9 @@ export function healthyFor(outcome) {
   if (ch.cloudflare === 'ok') codes.push('cloudflare_failed', 'cloudflare_unverified', 'mailer_unreachable');
   if (ch.resend === 'ok') codes.push('resend_failed');
   if (outcome.delivered) codes.push('delivery_failed', 'delivery_not_configured', 'handler_crashed');
+  if (outcome.founder_note === 'ok') codes.push('founder_note_failed');
+  if (outcome.founder_deal === 'ok' || outcome.founder_deal === 'with_mailer') codes.push('founder_deal_unsent');
+  if (outcome.founder_deal === 'drained') codes.push('founder_deal_waiting');
   if (outcome.editor_code === 'ok') codes.push('editor_code_failed', 'editor_code_not_configured');
   return codes;
 }
@@ -120,7 +132,7 @@ export async function applyOutcome(store, outcome, now = Date.now()) {
     rec.last_seen = new Date(now).toISOString();
     rec.last_detail = String(outcome.detail || '').slice(0, 300);
     rec.last_host = outcome.host || '';
-    const due = now - (rec.last_alarm_at || 0) >= (ALARM_INTERVAL_FOR[code] || ALARM_INTERVAL_MS);
+    const due = now - (rec.last_alarm_at || 0) >= (ALARM_INTERVAL_FOR[code] ?? ALARM_INTERVAL_MS);
     if (due) rec.last_alarm_at = now;
     await store.put(key, JSON.stringify(rec));
     if (due) alarms.push({ code, record: { ...rec }, outcome });
@@ -143,6 +155,8 @@ function line(label, value) {
 export function alarmEmail({ code, record, outcome }, { test = false } = {}) {
   const tag = test ? 'TEST - ' : '';
   if (isEditorCode(code)) return editorAlarmEmail({ code, record, outcome }, tag, test);
+  if (isFounderDealCode(code)) return founderDealAlarmEmail({ code, record, outcome }, tag);
+  if (outcome.founder_note) return noteAlarmEmail({ code, record, outcome }, tag);
   const delivered = outcome.delivered
     ? `Yes. This submission still reached the inbox, through ${outcome.delivered_by === 'cloudflare' ? 'Cloudflare email' : 'Resend'}.`
     : 'NO. This submission was not delivered. The visitor saw "We could not send that just now" and the email fallback.';
@@ -187,7 +201,56 @@ function editorAlarmEmail({ code, record, outcome }, tag, test) {
   return { subject: `${tag}[West Peek forms] Editor sign-in broken: ${code} on ${outcome.host || 'a site'}`, text };
 }
 
+/** A founder not yet in West Peek OS Deal flow (_lib/founder-deal.mjs): about the deal, never a lost lead. */
+const isFounderDealCode = (code) => /^founder_deal_/.test(String(code));
+function founderDealAlarmEmail({ code, record, outcome }, tag) {
+  const text = [
+    INCIDENTS[code] || code,
+    '',
+    line('What broke', code),
+    line('Since', record.first_seen),
+    line('Times so far', record.count),
+    line('Site', outcome.host || 'unknown'),
+    line('Form', outcome.form || 'unknown'),
+    line('Detail', record.last_detail || 'none'),
+    '',
+    'The founder saw the usual answer and got no email about this.',
+    'Runbook: RUNBOOK.md in seq23/join-west-peek-main, section "Founders into Deal flow".'
+  ].join('\n');
+  return { subject: `${tag}[West Peek forms] Founder not in Deal flow: ${code} on ${outcome.host || 'a site'}`, text };
+}
+
+/** About the founder's "it arrived" note (_lib/founder-note.mjs), never about a lead: none is lost. */
+function noteAlarmEmail({ code, record, outcome }, tag) {
+  const text = [
+    INCIDENTS[code] || code,
+    '',
+    line('What broke', code),
+    line('Since', record.first_seen),
+    line('Times so far', record.count),
+    line('Site', outcome.note_host || 'unknown'),
+    line('Form', outcome.form || 'unknown'),
+    line('Detail', record.last_detail || outcome.detail || 'none'),
+    '',
+    'The submission itself reached you and the visitor saw the thank-you answer. A missed note is not sent again.',
+    'Runbook: RUNBOOK.md in seq23/join-west-peek-main, section "Lead delivery and alarms".'
+  ].join('\n');
+  return { subject: `${tag}[West Peek forms] Founder note not sent: ${code} on ${outcome.note_host || 'a site'}`, text };
+}
+
 export function fixedEmail({ code, record, outcome }) {
+  if (isFounderDealCode(code)) {
+    return {
+      subject: `[West Peek forms] Fixed: ${code}`,
+      text: `${code === 'founder_deal_waiting' ? 'Nothing is being held: every waiting founder application has been answered by West Peek OS.' : 'Founder applications are reaching the mailer again.'}\nBroken since ${record.first_seen}; times affected: ${record.count}.\n`
+    };
+  }
+  if (outcome.founder_note === 'ok') {
+    return {
+      subject: `[West Peek forms] Fixed: ${code}`,
+      text: [`Fixed: ${code}. A founder's "we received your note" email just went out again.`, '', line('Broken since', record.first_seen), line('Last failure', record.last_seen), line('Times it failed', record.count)].join('\n')
+    };
+  }
   if (isEditorCode(code)) {
     return {
       subject: `[West Peek forms] Fixed: ${code}`,

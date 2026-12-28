@@ -41,6 +41,8 @@ jobs:
         run: node scripts/test_lead_watch.mjs
       - name: Lead backfill (mail parse round trip, buckets, replay failures)
         run: node scripts/test_backfill_lead_contacts.mjs
+      - name: Founder backfill (buckets, deck, mailer door only, counts only)
+        run: node scripts/test_backfill_founder_deals.mjs
 
       - name: Give and Take setup against a fake Cloudflare API (paged project list, idempotent)
         run: node scripts/test_give_take_setup.mjs
@@ -92,6 +94,11 @@ jobs:
         run: npx playwright install --with-deps chromium
       - name: Site words editor (hostile + browser journey)
         run: node scripts/test_site_words.mjs --e2e
+
+      # /nye in a real browser at 390 and 320 px: the two questions, "Offer help" then "I can help", and the
+      # sent and failure lines word for word (Scooter, 27 Dec 2026).
+      - name: Goal wall page
+        run: npm run test:nye-page
 
       # Finding 1 and finding 2 both went undetected because nothing in this
       # repo ever read page copy or link attributes. Six of the seven ventures

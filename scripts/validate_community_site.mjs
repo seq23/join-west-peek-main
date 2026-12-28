@@ -316,9 +316,11 @@ function checkHomepage(label, dir) {
     const openBlock = (/<!--GT:open-->([\s\S]*?)<!--\/GT:open-->/.exec(html) || [])[1] || "";
     if (!/name="lead_type" value="give_and_take_ask"/.test(openBlock)) errors.push(`${label}/index.html: the ask box must stay built inside <!--GT:open--> for the day Give and Take opens`);
     if (!/href="\/give-and-take"[^>]*>See who you can help</.test(openBlock)) errors.push(`${label}/index.html: the "See who you can help" link must stay inside <!--GT:open-->`);
-    if (!/<!--GT:closed-->\s*<p class="wpc-soon[^"]*">Opening soon<\/p>\s*<!--\/GT:closed-->/.test(html)) errors.push(`${label}/index.html: the closed block must say "Opening soon"`);
+    const closedBlock = (/<!--GT:closed-->([\s\S]*?)<!--\/GT:closed-->/.exec(html) || [])[1] || "";
+    if (!/href="\/nye"/.test(closedBlock) || /Opening soon/.test(closedBlock)) errors.push(`${label}/index.html: the closed Give and Take block must link to /nye, not say "Opening soon" (Scooter, 28 Dec 2026)`);
   } else if (!GIVE_TAKE_OPEN) {
-    if (!/>Opening soon<\/p>/.test(html)) errors.push(`${label}/index.html: Give and Take is closed but the tile does not say "Opening soon"`);
+    const giveTile = (/data-tile="give"[\s\S]*?<\/section>/.exec(html) || [""])[0];
+    if (!/href="\/nye"/.test(giveTile) || />Opening soon</.test(giveTile)) errors.push(`${label}/index.html: while Give and Take is closed its tile must link to /nye, not say "Opening soon"`);
     if (/give_and_take_(ask|offer)|<form[^>]*>[\s\S]*?<\/form>|name="email"|See who you can help/.test((/data-tile="give"[\s\S]*?<\/section>/.exec(html) || [""])[0])) errors.push(`${label}/index.html: Give and Take is closed but the built tile still carries a form, a field or the board link`);
     if (/<!--\/?GT:/.test(html)) errors.push(`${label}/index.html: a Give and Take marker survived the build`);
   }

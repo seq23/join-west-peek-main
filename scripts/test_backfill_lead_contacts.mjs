@@ -12,7 +12,7 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { leadMailLines, networkSheetPayload } from '../functions/api/lead.js';
+import { leadMailLines, networkSheetPayload, DEAL_FLOW_UNCHECKED_LINE, DEAL_FLOW_SPAM_LINE } from '../functions/api/lead.js';
 import { doorMailCount, parseLeadMail, planBackfill, replay, stillMissing } from './backfill_lead_contacts.mjs';
 
 let checks = 0;
@@ -40,6 +40,13 @@ const founder = (over = {}) => ({ lead_type: 'founder_apply', name: 'Ada Founder
   eq(crlf.fields.description, founder().description, 'CRLF mail text reads the same');
   eq(parseLeadMail('New inquiry: Someone\nEvent date: May 2\nGuests: 40'), null, 'a mail with no field list (productions layout) is not read as one');
   eq(parseLeadMail(''), null, 'an empty body is nothing');
+}
+
+// The lines the site adds about Deal flow are not answers either.
+for (const line of [DEAL_FLOW_UNCHECKED_LINE, DEAL_FLOW_SPAM_LINE]) {
+  const fields = founder();
+  const parsed = parseLeadMail(`${leadMailLines(fields, undefined, new Date('2026-11-20T15:00:00Z'), line)}\n\nSubmitted from: ${URL_V}`);
+  ok(parsed && !JSON.stringify(parsed.fields).includes('Deal flow'), 'a Deal flow notice is not read as an answer');
 }
 
 // 1b. A line inside an answer that looks like a field (reviewer finding, 10 Dec 2026).
@@ -139,6 +146,17 @@ const founder = (over = {}) => ({ lead_type: 'founder_apply', name: 'Ada Founder
   const run = spawnSync(process.execPath, [fileURLToPath(new URL('./backfill_lead_contacts.mjs', import.meta.url))], { env, encoding: 'utf8' });
   eq(run.status, 2, 'a mailbox off the domain exits 2');
   ok(/NAMED STOP \[NOT_DOMAIN_MAILBOX\]/.test(run.stderr) && !/BACKFILL PLAN|OUTPUT/.test(run.stdout), 'and is never read, with no plan printed');
+}
+
+// 6. A replay writes to the contacts door only: it never posts to the form, sends mail or claims a
+// founder's "we received your note" email (owner, 27 Dec 2026: going forward only).
+{
+  const plan = ['a', 'b'].map((id) => ({ id, email: `${id}@x.example.co`, payload: { submission_id: `sub_backfill_${id}`, email: `${id}@x.example.co`, form: 'founder_apply', host: 'westpeek.ventures' } }));
+  const urls = [];
+  const real = globalThis.fetch;
+  globalThis.fetch = async (url) => { urls.push(String(url)); return new Response('{"ok":true}', { status: 200 }); };
+  try { await replay(plan, { secret: 's' }); } finally { globalThis.fetch = real; }
+  ok(urls.length === 2 && urls.every((u) => new URL(u).pathname === '/api/intake/site-form'), `a replay calls the contacts door and nothing else: ${urls.join(' ')}`);
 }
 
 console.log(`test_backfill_lead_contacts PASS (${checks} checks)`);

@@ -5,6 +5,9 @@
 //   POST /report  one submission's outcome -> incident records in KV, alarm / "fixed" emails
 //   POST /test-alarm  a TEST alarm to FORMS_ALARM_TO through both channels (proves the alarm path)
 //   POST /probe   the end-to-end probe now; body {"sites": [...]} limits it to those hosts
+//   POST /founder-deal  one founder application -> West Peek OS Deal flow (functions/_lib/founder-deal.mjs);
+//                 held in KV until West Peek OS answers, retried by the :25 cron
+//   POST /note-claim  one founder "we received your note" email per address per 24 h (claimNote below)
 //   POST /quota   count one submission against the daily caps (QUOTA below); refuses over a cap,
 //                 and answers 503 count_unreadable when the count cannot be read or written
 //   cron          the end-to-end probe at 8 AM Central: westpeek.ventures daily, the other two
@@ -19,7 +22,8 @@
 import {
   applyOutcome, alarmEmail, fixedEmail, alarmAvoids, incidentsFor, parseAddressList, signProbe, PROBE_HEADER, PROBE_TO
 } from '../../../functions/_lib/lead-delivery.mjs';
-import { screenEntry } from '../../../functions/_lib/lead-screen.mjs';
+import { isCompanyName, screenEntry } from '../../../functions/_lib/lead-screen.mjs';
+import { drainFounderDeals, fileFounderDeal } from '../../../functions/_lib/founder-deal.mjs';
 import { recordLead, recordProbe, runLeadWatch, watchAlive, WATCH_CRON, ALIVE_CRON } from '../../../functions/_lib/lead-watch.mjs';
 
 export const FROM = { email: 'forms@joinwestpeek.com', name: 'West Peek forms' };
@@ -31,14 +35,16 @@ export const DAILY_PROBE_SITES = ['westpeek.ventures'];
  * Daily caps on lead submissions (jwp-lead-lock, 23 Nov 2026), counted in the existing ALARMS KV.
  * 'unchecked' = no Turnstile verdict (widget blocked, or siteverify down): still delivered (her
  * 15 Nov ruling) but capped hard, because nothing proved a person sent it. 'checked' = Turnstile
- * passed. A day is a Chicago calendar day. Real volume is a handful a week, so these sit far above
- * a real day and only stop a flood that would burn the send quota.
+ * passed. A day is a Chicago calendar day. One connection is often a whole room: guests at a party
+ * share its wifi, and the goal wall (/nye) is made for that night, so a checked sender's caps fit a
+ * full room (26 Dec 2026: 10 per connection and 60 in all refused real guests, and one busy party
+ * could have shut the contact forms for everyone). They still stop a flood.
  */
 export const QUOTA = {
   perIpUnchecked: 3,
-  perIpAll: 10,
+  perIpAll: 150,
   globalUnchecked: 25,
-  globalChecked: 60
+  globalChecked: 500
 };
 const QUOTA_TTL_SECONDS = 2 * 24 * 60 * 60;
 
@@ -86,6 +92,28 @@ export async function countSubmission(env, { ip, lane }, now = Date.now()) {
     if (lane === 'unchecked') await kv.put(keys.ipUnchecked, String(ipUnchecked + 1), opts);
     await kv.put(keys.global, String(global + 1), opts);
     return { ok: true, allowed: true };
+  } catch (err) {
+    return { ok: false, error: 'count_unreadable', detail: String(err && err.message ? err.message : err).slice(0, 200) };
+  }
+}
+
+export const NOTE_TTL_SECONDS = 24 * 3600;
+
+/**
+ * One founder note per address per 24 hours (functions/_lib/founder-note.mjs), kept beside the daily
+ * counts in KV ALARMS under the address's hash. { ok: true, allowed: true } claims it; any KV failure
+ * (or no KV) is { ok: false }: never "allowed" by default. When the claim is taken, a model also says
+ * whether the company entry may be repeated in the note (company_is_name, false unless it says so).
+ */
+export async function claimNote(env, { hash, company }) {
+  if (!/^[0-9a-f]{64}$/.test(String(hash || ''))) return { ok: false, error: 'bad_hash', status: 400 };
+  const kv = env.ALARMS;
+  if (!kv) return { ok: false, error: 'count_unreadable', detail: 'ALARMS_KV_MISSING' };
+  try {
+    const key = `note:${hash}`;
+    if ((await kv.get(key)) !== null) return { ok: true, allowed: false };
+    await kv.put(key, '1', { expirationTtl: NOTE_TTL_SECONDS });
+    return { ok: true, allowed: true, company_is_name: await isCompanyName(env.AI, company, { timeoutMs: Number(env.SCREEN_TIMEOUT_MS) || undefined }) };
   } catch (err) {
     return { ok: false, error: 'count_unreadable', detail: String(err && err.message ? err.message : err).slice(0, 200) };
   }
@@ -289,6 +317,8 @@ const worker = {
     const send = (m) => sendWatchMail(env, m);
     if (event.cron === WATCH_CRON) {
       ctx.waitUntil(runLeadWatch(env, { nowMs: event.scheduledTime, send }).then((r) => console.log(`lead watch: ${JSON.stringify(r)}`)));
+      // Beside the watch, never chained on it: neither can stop the other.
+      ctx.waitUntil(drainFounderDeals(env, { send: (m) => sendAlarm(env, m, null), now: event.scheduledTime }));
       return;
     }
     // Every other cron also checks that the :25 watch is still running.
@@ -321,6 +351,15 @@ const worker = {
     if (path === '/quota') {
       const result = await countSubmission(env, body || {});
       if (!result.ok) console.error(`OUTPUT quota ${result.error}`, result.detail || '');
+      return Response.json(result, { status: result.ok ? 200 : result.status || 503 });
+    }
+    if (path === '/note-claim') {
+      const result = await claimNote(env, body || {});
+      if (!result.ok) console.error(`OUTPUT note-claim ${result.error}`, result.detail || '');
+      return Response.json(result, { status: result.ok ? 200 : result.status || 503 });
+    }
+    if (path === '/founder-deal') {
+      const result = await fileFounderDeal(env, body, { send: (m) => sendAlarm(env, m, null) });
       return Response.json(result, { status: result.ok ? 200 : result.status || 503 });
     }
     if (path === '/screen') return Response.json(await screenEntry(env, body || {}));

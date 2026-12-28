@@ -2,7 +2,10 @@
 /**
  * test:nye-goal: drives functions/api/nye-goal.js (the /nye goal wall) with a fake Turnstile, a fake
  * forms mailer and a fake Network OS door. Proves:
- *   - the public wall never carries an email, only goal_id, goal and label;
+ *   - the public wall never carries an email or a name, only named fields;
+ *   - "what would help" and the one-tap "I can help" refuse bad input, act only on a goal named
+ *     by reference and email, and never report a save the door did not confirm;
+ *   - a crowd shares one wall read, and a failed read shows the last good wall for 15 minutes at most;
  *   - a wall that cannot be read says so (503, no count), never "0 goals";
  *   - a goal is public only when the spam read says 'real' AND the bot check passed; no model, a
  *     failed model or an unreachable bot check all keep it held;
@@ -17,8 +20,8 @@ import { writesToSheet } from '../functions/api/lead.js';
 
 const HOST = 'joinwestpeek.com';
 const PREVIEW = 'nye-2027-goals.west-peek-community.pages.dev';
-const GUEST = { name: 'Ada Guest', email: 'ada@gmail.com', city: 'Atlanta', describe: 'creative', goal: 'Finish the record' };
-const DETAILS = { kind: 'details', ref: 'sub_0123456789ab', email: 'ada@gmail.com', work: 'Producer', linkedin: '', instagram: '', website: '' };
+const GUEST = { name: 'Ada Guest', email: 'ada@gmail.com', city: 'Atlanta', describe: 'creative', goal: 'Finish the record', need: 'Introductions to two labels' };
+const DETAILS = { kind: 'details', ref: 'sub_0123456789ab', email: 'ada@gmail.com', pain_point: '', industry: '', work: 'Producer', linkedin: '', instagram: '', website: '' };
 
 const env = () => ({
   TURNSTILE_SITE_KEY: 'site-key',
@@ -29,7 +32,7 @@ const env = () => ({
 });
 
 /** One fake world: what the door received, and how each outside service behaves. */
-function world({ bot = 'ok', read = 'real', quota = true, door = 'ok', wall } = {}) {
+function world({ bot = 'ok', read = 'real', quota = true, door = 'ok', wall, savedAs } = {}) {
   const posts = [];
   const gets = [];
   const e = env();
@@ -52,7 +55,8 @@ function world({ bot = 'ok', read = 'real', quota = true, door = 'ok', wall } = 
     if (init.method === 'POST') posts.push(JSON.parse(init.body));
     else gets.push(u.pathname + u.search);
     if (door === 'down') return new Response('<html>502</html>', { status: 502 });
-    if (init.method === 'POST') return Response.json({ ok: true });
+    // Network OS answers with the saved row's own wall_status, which on a retry is the first try's.
+    if (init.method === 'POST') return Response.json({ ok: true, wall_status: savedAs ?? posts.at(-1).wall_status });
     return Response.json(wall ?? { ok: true, count: 1, goals: [{ goal_id: 'g1', goal: 'Ship it', label: 'A creative in Atlanta', email: 'leak@gmail.com', name: 'Real Name' }] });
   };
   return { env: e, posts, gets };
@@ -74,17 +78,93 @@ function get(w, host = HOST) {
     .then(async (r) => ({ status: r.status, body: await r.json() }));
 }
 
+/** The door answers `reply`; the bot check still passes. */
+function wrapDoor(reply) {
+  const inner = globalThis.fetch;
+  return async (url, init) => (new URL(url).hostname === 'challenges.cloudflare.com' ? inner(url, init) : reply());
+}
+
 const cases = [];
 const test = (name, fn) => cases.push([name, fn]);
 
-test('the wall carries goal_id, goal and label only, never an email or a name', async () => {
+test('the wall carries named fields only, never an email or a name', async () => {
   const w = world();
   const r = await get(w);
   assert.equal(r.status, 200);
-  assert.deepEqual(r.body.goals, [{ goal_id: 'g1', goal: 'Ship it', label: 'A creative in Atlanta' }]);
+  assert.deepEqual(r.body.goals, [{ goal_id: 'g1', goal: 'Ship it', label: 'A creative in Atlanta', role: 'creative', open_to_intros: false, matched: false, need: '' }]);
   assert.equal(r.body.count, 1);
   assert.equal(r.body.turnstile_site_key, 'site-key');
   assert.ok(!JSON.stringify(r.body).includes('@'));
+});
+
+const WALL = { ok: true, count: 1, goals: [{ goal_id: 'goal_1', goal: 'Ship it', label: 'A student in Memphis', open_to_intros: true, helper_email: 'leak@gmail.com' }] };
+const WANTS = { kind: 'wants', ref: 'sub_0123456789ab', email: 'ada@gmail.com', help_workshop: 'yes', help_pitch: 'yes', how_call: 'yes' };
+const OFFER = { kind: 'offer', goal_id: 'goal_1', ref: 'sub_0123456789ab', email: 'ada@gmail.com' };
+
+test('the new steps and offers stay off until Network OS says it can save them; no totals reach the page', async () => {
+  const off = await get(world({ wall: WALL }));
+  assert.deepEqual(off.body.features, []);
+  const on = await get(world({ wall: { ...WALL, helping: true, approved_offers: 2, matches: 1 } }));
+  assert.deepEqual(on.body.features, ['help', 'offers']);
+  assert.equal('approved_offers' in on.body || 'matches' in on.body, false);
+  assert.equal(on.body.goals[0].role, 'student');
+  assert.ok(!JSON.stringify(on.body).includes('@'));
+});
+
+test('only a preview without the Network OS side gets the labelled sample card', async () => {
+  assert.equal((await get(world({ wall: WALL }))).body.goals.some((g) => g.sample), false);
+  assert.equal((await get(world({ wall: WALL }), PREVIEW)).body.goals[0].sample, true);
+  assert.equal((await get(world({ wall: { ...WALL, helping: true } }), PREVIEW)).body.goals.some((g) => g.sample), false);
+});
+
+test('?form=1 answers the bot-check key without reading the wall', async () => {
+  const w = world();
+  const r = await onRequestGet({ request: new Request(`https://${HOST}/api/nye-goal?form=1`), env: w.env });
+  assert.deepEqual(await r.json(), { ok: true, turnstile_site_key: 'site-key' });
+  assert.equal(w.gets.length, 0);
+});
+
+test('"what would help" and "how could you help" are saved on the sender\'s own goal, and refused when empty or unaddressed', async () => {
+  const w = world();
+  assert.equal((await post(w, WANTS)).status, 200);
+  assert.deepEqual(w.posts[0], { kind: 'wants', submission_id: WANTS.ref, email: WANTS.email, wants: ['workshop', 'pitch'], ways: ['call'] });
+  const helperOnly = world();
+  assert.equal((await post(helperOnly, { ...WANTS, help_workshop: '', help_pitch: '' })).status, 200);
+  for (const bad of [{ help_workshop: '', help_pitch: '', how_call: '' }, { ref: 'nope' }, { email: 'x' }]) {
+    const n = world();
+    assert.equal((await post(n, { ...WANTS, ...bad })).status, 422, JSON.stringify(bad));
+    assert.equal(n.posts.length, 0);
+  }
+});
+
+test('one tap sends only the goal and who the sender is; nothing a caller types rides along', async () => {
+  const w = world();
+  assert.equal((await post(w, { ...OFFER, name: 'Forged Name', note: 'free text', how_intro: 'yes' })).status, 200);
+  const { submission_id, ...sent } = w.posts[0];
+  assert.match(submission_id, /^sub_/);
+  assert.notEqual(submission_id, OFFER.ref);
+  assert.deepEqual(sent, { kind: 'offer', host: HOST, goal_id: 'goal_1', ref: OFFER.ref, email: OFFER.email, test: false });
+  for (const bad of [{ ref: '' }, { ref: 'sub_1' }, { email: 'sam' }, { goal_id: '' }, { goal_id: 'sample' }, { goal_id: '../x' }]) {
+    const n = world();
+    assert.equal((await post(n, { ...OFFER, ...bad })).status, 422, JSON.stringify(bad));
+    assert.equal(n.posts.length, 0);
+  }
+});
+
+test('an offer is never reported saved when the door refused it or did not save it', async () => {
+  assert.equal((await post(world({ door: 'down' }), OFFER)).status, 503);
+  assert.equal((await post(world({ bot: 'failed' }), OFFER)).status, 400);
+  // Checked, it is not counted; unchecked, the daily cap holds.
+  assert.equal((await post(world({ quota: false }), OFFER)).status, 200);
+  assert.equal((await post(world({ quota: false }), OFFER, { token: '' })).status, 429);
+  for (const [code, status, error] of [['not_open', 409, 'goal_not_open'], ['goal_not_found', 404, 'goal_not_open'], ['helper_not_found', 404, 'helper_not_found']]) {
+    const n = world();
+    globalThis.fetch = wrapDoor(() => Response.json({ ok: false, error: code }, { status }));
+    const r = await post(n, OFFER);
+    assert.equal(r.body.error, error, code);
+    assert.equal(r.body.ok, false);
+  }
+  for (const form of ['nye_goal_help', 'nye_help_offer']) assert.equal(writesToSheet(HOST, form), false, form);
 });
 
 // The site keeps no copy of a form answer: the handler has no store to write one to.
@@ -104,6 +184,106 @@ test('the live wall never asks for TEST rows; a preview does', async () => {
   const preview = world();
   await get(preview, PREVIEW);
   assert.deepEqual(preview.gets, ['/api/intake/goals-2027?include_test=1']);
+});
+
+/** Cloudflare's edge cache and a clock, both ours for the length of one test. */
+async function atTheEdge(run) {
+  const store = new Map();
+  const real = Date.now;
+  let clock = real();
+  Date.now = () => clock;
+  globalThis.caches = { default: {
+    match: async (k) => store.get(String(k.url || k))?.clone(),
+    put: async (k, r) => { store.set(String(k.url || k), r); }
+  } };
+  try { await run({ later: (ms) => { clock += ms; } }); } finally { delete globalThis.caches; Date.now = real; }
+}
+
+test('a crowd shares one wall read, and the kept copy never holds an email', () => atTheEdge(async () => {
+  const w = world();
+  await get(w);
+  const crowd = await Promise.all(Array.from({ length: 50 }, () => get(w)));
+  assert.ok(crowd.every((r) => r.status === 200 && r.body.count === 1 && r.body.turnstile_site_key === 'site-key'));
+  assert.equal(w.gets.length, 1);
+  assert.doesNotMatch(JSON.stringify(crowd), /leak@gmail|Real Name/);
+}));
+
+test('the wall refreshes: a new count shows after the kept copy is past its time', () => atTheEdge(async ({ later }) => {
+  await get(world());
+  const now = world({ wall: { ok: true, count: 9, goals: [] } });
+  later(46_000);
+  await get(now);
+  assert.equal((await get(now)).body.count, 9);
+  // Nobody came for a while: the next visitor waits for a real read, never an old wall.
+  later(121_000);
+  assert.equal((await get(world({ wall: { ok: true, count: 12, goals: [] } }))).body.count, 12);
+}));
+
+test('a failed read shows the last good wall for 15 minutes, then says so', () => atTheEdge(async ({ later }) => {
+  await get(world());
+  const down = world({ door: 'down' });
+  later(5 * 60_000);
+  assert.deepEqual([(await get(down)).body.count, (await get(down)).status], [1, 200]);
+  assert.equal(down.gets.length, 1, 'a refused read is not repeated by the next visitor');
+  later(11 * 60_000);
+  const r = await get(down);
+  assert.equal(r.status, 503);
+  assert.ok(!('count' in r.body));
+}));
+
+test('a cold burst of 50 visitors makes one wall read', () => atTheEdge(async () => {
+  const w = world();
+  const crowd = await Promise.all(Array.from({ length: 50 }, () => get(w)));
+  assert.equal(w.gets.length, 1);
+  assert.ok(crowd.every((r) => r.status === 200 && r.body.count === 1), `${crowd.filter((r) => r.status !== 200).length} got no wall`);
+}));
+
+test('a burst just past the kept copy\'s time refreshes it once', () => atTheEdge(async ({ later }) => {
+  await get(world());
+  later(60_000);
+  const w = world();
+  await Promise.all(Array.from({ length: 50 }, () => get(w)));
+  assert.equal(w.gets.length, 1);
+}));
+
+test('a cold burst on a refusing sheet reads once, says unread, and leaves the sheet alone for 5 s', () => atTheEdge(async ({ later }) => {
+  const down = world({ door: 'down' });
+  const crowd = await Promise.all(Array.from({ length: 50 }, () => get(down)));
+  assert.ok(crowd.every((r) => r.status === 503 && !('count' in r.body)));
+  assert.equal(down.gets.length, 1);
+  await get(down);
+  assert.equal(down.gets.length, 1, 'the marker holds the next visitor back');
+  later(6_000);
+  const up = world();
+  assert.equal((await get(up)).status, 200, 'and it is gone after 5 s');
+  assert.equal(up.gets.length, 1);
+}));
+
+test('a preview always reads fresh and never touches the live copy', () => atTheEdge(async () => {
+  const w = world();
+  await get(w, PREVIEW);
+  await get(w, PREVIEW);
+  await get(w);
+  assert.deepEqual(w.gets, ['/api/intake/goals-2027?include_test=1', '/api/intake/goals-2027?include_test=1', '/api/intake/goals-2027']);
+}));
+
+test('the same goal sent again keeps its id; any change, or another person, gets a new one', async () => {
+  const w = world();
+  const first = await post(w);
+  const again = await post(w);
+  await post(w, { goal: 'Finish the second record' });
+  await post(w, { email: 'grace@gmail.com' });
+  await post(w, { intro_opt_in: 'yes' });
+  const ids = w.posts.map((p) => p.submission_id);
+  assert.equal(ids[0], ids[1]);
+  assert.equal(first.body.ref, again.body.ref);
+  assert.equal(new Set(ids).size, 4);
+  assert.ok(ids.every((id) => /^sub_[0-9a-f]{40}$/.test(id)));
+  // Without the door's secret the id cannot be worked out.
+  const other = world();
+  other.env.WP_NETWORK_OS_INTAKE_SECRET = 'another-secret';
+  await post(other);
+  assert.notEqual(other.posts[0].submission_id, ids[0]);
 });
 
 test('a wall that cannot be read is 503 with no count', async () => {
@@ -150,6 +330,53 @@ test('each introduction box is off unless ticked, and each is stored by its own 
   const help = world();
   await post(help, { offer_opt_in: 'yes' });
   assert.deepEqual([help.posts[0].intro_opt_in, help.posts[0].offer_help], [false, true]);
+});
+
+test('the second question is required, capped at 180 and free of contact details, and travels with the goal', async () => {
+  for (const [need, error] of [
+    ['', 'missing_field'],
+    ['   ', 'missing_field'],
+    ['x'.repeat(181), 'too_long'],
+    ['Email me at ada@gmail.com', 'contact_in_goal'],
+    ['Call 404 555 0100', 'contact_in_goal'],
+    ['See https://ada.example', 'contact_in_goal'],
+    ['DM @adaguest', 'contact_in_goal']
+  ]) {
+    const w = world();
+    const r = await post(w, { need });
+    assert.deepEqual([r.status, r.body.error, r.body.field], [422, error, 'need'], need.slice(0, 40));
+    assert.equal(w.posts.length, 0);
+  }
+  const w = world();
+  assert.equal((await post(w, { need: 'x'.repeat(180) })).status, 200);
+  assert.equal(w.posts[0].need, 'x'.repeat(180));
+});
+
+test('what somebody needs reaches the wall on every goal Network OS sends it for, and nothing else private does', async () => {
+  const card = { label: 'A creative in Atlanta', need: 'A lawyer', email: 'leak@gmail.com', pain_point: 'private', work: 'private' };
+  const w = world({ wall: { ok: true, count: 3, goals: [
+    { ...card, goal_id: 'open', goal: 'One', open_to_intros: true },
+    { ...card, goal_id: 'closed', goal: 'Two', open_to_intros: false },
+    { ...card, goal_id: 'old', goal: 'Three', open_to_intros: false, need: undefined }
+  ] } });
+  const { goals } = (await get(w)).body;
+  assert.deepEqual(goals.map((g) => g.need), ['A lawyer', 'A lawyer', '']);
+  assert.ok(!JSON.stringify(goals).includes('private') && !JSON.stringify(goals).includes('@'));
+});
+
+test('a stored need holding an email, phone number or web address never reaches the wall; its goal still does', async () => {
+  const needs = ['write me at ada@gmail.com', 'call 404 555 0199', 'see https://example.com', 'A lawyer'];
+  const w = world({ wall: { ok: true, count: 4, goals: needs.map((need, i) => ({ goal_id: `g${i}`, goal: 'Ship it', label: 'A creative in Atlanta', open_to_intros: true, need })) } });
+  const { goals } = (await get(w)).body;
+  assert.deepEqual(goals.map((g) => g.need), ['', '', '', 'A lawyer']);
+});
+
+test('Network OS is told the sender saw that the need is public only when the page sent that field', async () => {
+  const w = world();
+  await post(w, { need_public: 'yes' });
+  await post(w);
+  assert.equal(w.posts[0].need_public, true);
+  assert.equal('need_public' in w.posts[1], false);
 });
 
 test('a wall name sent by an old page is dropped: the label is always role and city', async () => {
@@ -202,7 +429,7 @@ test('"Tell us more" sends only the answers, the reference and the email to the 
   const r = await post(w, { ...DETAILS, linkedin: 'linkedin.com/in/ada', instagram: '@ada', website: 'ada.example' });
   assert.equal(r.status, 200);
   assert.deepEqual(r.body, { ok: true });
-  assert.deepEqual(w.posts, [{ kind: 'details', submission_id: 'sub_0123456789ab', email: 'ada@gmail.com', work: 'Producer', linkedin: 'linkedin.com/in/ada', instagram: '@ada', website: 'ada.example' }]);
+  assert.deepEqual(w.posts, [{ kind: 'details', submission_id: 'sub_0123456789ab', email: 'ada@gmail.com', pain_point: '', industry: '', work: 'Producer', linkedin: 'linkedin.com/in/ada', instagram: '@ada', website: 'ada.example' }]);
 });
 
 test('"Tell us more" with nothing filled, no reference, a bad email or a long answer is never posted', async () => {
@@ -212,6 +439,8 @@ test('"Tell us more" with nothing filled, no reference, a bad email or a long an
     [{ ref: '' }, 'missing_field'],
     [{ ref: 'sub_1' }, 'missing_field'],
     [{ email: 'nope' }, 'invalid_email'],
+    [{ pain_point: 'x'.repeat(201) }, 'too_long'],
+    [{ industry: 'x'.repeat(201) }, 'too_long'],
     [{ work: 'x'.repeat(121) }, 'too_long'],
     [{ linkedin: 'x'.repeat(241) }, 'too_long'],
     [{ instagram: 'x'.repeat(61) }, 'too_long'],
@@ -325,6 +554,36 @@ test('a door that is down or unset is a failure, never a success', async () => {
     assert.equal(r.body.ok, false);
     assert.equal(r.body.fallback_email, 'os@joinwestpeek.com');
   }
+});
+
+test('a goal that is only the word TEST, or opens with the TEST marker, is marked test; a goal about a test is not', async () => {
+  for (const [goal, expected] of [['TEST', true], [' test. ', true], ['TEST please ignore', true], ['[TEST] run a marathon', true],
+    ['Pass the TEST in June', false], ['Test my recipes on strangers', false], ['Contest the parking ticket', false]]) {
+    const w = world();
+    await post(w, { goal });
+    assert.equal(w.posts[0].test, expected, goal);
+  }
+});
+
+test('the page\'s own key goes into the id: a retry keeps it, and the typed words alone cannot rebuild it', async () => {
+  const w = world();
+  await post(w, { goal_key: 'a'.repeat(32) });
+  await post(w, { goal_key: 'a'.repeat(32) });
+  await post(w, { goal_key: 'b'.repeat(32) });
+  await post(w);
+  await post(w, { goal_key: 'not a key' });
+  const ids = w.posts.map((p) => p.submission_id);
+  assert.equal(ids[0], ids[1]);
+  assert.notEqual(ids[0], ids[2]);
+  assert.notEqual(ids[0], ids[3]);
+  // No key, or one the page never made, is the id it always was.
+  assert.equal(ids[3], ids[4]);
+  assert.ok(w.posts.every((p) => !('goal_key' in p)));
+});
+
+test('a retry answers with the saved goal\'s own wall_status, not this try\'s', async () => {
+  assert.equal((await post(world({ savedAs: 'held' }))).body.wall_status, 'held');
+  assert.equal((await post(world({ read: 'none', savedAs: 'shown' }))).body.wall_status, 'shown');
 });
 
 test('TEST entries and preview entries are marked test', async () => {

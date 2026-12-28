@@ -149,7 +149,8 @@ for (const formKey of Object.keys(FORMS)) {
     expect(live.posts).toHaveLength(1);
     if (!LIVE) {
       const r = await records(request, who.email);
-      expect(r).toMatchObject({ leads: 1, leads_to_test_inbox: 1, sheet: 1, alarms: [] });
+      // A founder form that passed the bot check also sends the sender the "it arrived" note.
+      expect(r).toMatchObject({ leads: 1, leads_to_test_inbox: 1, notes: formKey === 'newsletter' ? 0 : 1, sheet: 1, alarms: [] });
     } else if (live.real) {
       const body = await res.json();
       testInfo.annotations.push({ type: 'server', description: `status=${res.status()} sheet=${body.sheet} lane=${body.lane} test_inbox=${body.test_inbox}` });
@@ -172,7 +173,7 @@ test('double tap: one submission, one email, one row', async ({ page, request },
   // before it posts, so count only after that window.
   await page.waitForTimeout(17_000);
   expect(live.posts).toHaveLength(1);
-  if (!LIVE) expect(await records(request, who.email)).toMatchObject({ leads: 1, sheet: 1 });
+  if (!LIVE) expect(await records(request, who.email)).toMatchObject({ leads: 1, notes: 1, sheet: 1 });
 });
 
 test('browser autofill fills the hidden trap: still delivered, never a fake success', async ({ page, request }, testInfo) => {
@@ -184,7 +185,7 @@ test('browser autofill fills the hidden trap: still delivered, never a fake succ
   await press(page, form);
   await settled(form, testInfo);
   expect(live.posts).toHaveLength(1);
-  if (!LIVE) expect(await records(request, who.email)).toMatchObject({ leads: 1, sheet: 1 });
+  if (!LIVE) expect(await records(request, who.email)).toMatchObject({ leads: 1, notes: 1, sheet: 1 });
 });
 
 test('bot-check widget blocked (ad blocker): still delivered', async ({ page, request }, testInfo) => {
@@ -196,7 +197,7 @@ test('bot-check widget blocked (ad blocker): still delivered', async ({ page, re
   await press(page, form);
   await settled(form, testInfo);
   expect(live.posts).toHaveLength(1);
-  if (!LIVE) expect(await records(request, who.email)).toMatchObject({ leads: 1, sheet: 1 });
+  if (!LIVE) expect(await records(request, who.email)).toMatchObject({ leads: 1, notes: 0, sheet: 1 });
 });
 
 test('slow network: "Sending…" while it waits, then received', async ({ page, request }, testInfo) => {
@@ -211,7 +212,7 @@ test('slow network: "Sending…" while it waits, then received', async ({ page, 
   await expect(form.locator('button[type="submit"]')).toBeDisabled();
   await settled(form, testInfo);
   expect(live.posts).toHaveLength(1);
-  if (!LIVE) expect(await records(request, who.email)).toMatchObject({ leads: 1, sheet: 1 });
+  if (!LIVE) expect(await records(request, who.email)).toMatchObject({ leads: 1, notes: 1, sheet: 1 });
 });
 
 test('offline: told plainly nothing was sent, nothing kept', async ({ page, context, request }, testInfo) => {
@@ -226,7 +227,7 @@ test('offline: told plainly nothing was sent, nothing kept', async ({ page, cont
   await expect(status(form)).toContainText('@');
   await context.setOffline(false);
   expect(live.posts).toHaveLength(0);
-  if (!LIVE) expect(await records(request, who.email)).toMatchObject({ leads: 0, sheet: 0 });
+  if (!LIVE) expect(await records(request, who.email)).toMatchObject({ leads: 0, notes: 0, sheet: 0 });
 });
 
 test('page left open 30 minutes: a fresh check, still delivered', async ({ page, request }, testInfo) => {
@@ -240,7 +241,7 @@ test('page left open 30 minutes: a fresh check, still delivered', async ({ page,
   await press(page, form);
   await settled(form, testInfo);
   expect(live.posts).toHaveLength(1);
-  if (!LIVE) expect(await records(request, who.email)).toMatchObject({ leads: 1, sheet: 1 });
+  if (!LIVE) expect(await records(request, who.email)).toMatchObject({ leads: 1, notes: 1, sheet: 1 });
 });
 
 test('no JavaScript: the browser posts the form and gets a plain received page', async ({ browser, request }, testInfo) => {
@@ -255,7 +256,7 @@ test('no JavaScript: the browser posts the form and gets a plain received page',
   await expect(page.locator('[data-lead-result]')).toHaveAttribute('data-lead-result', 'ok');
   await testInfo.attach('no-js-result', { body: await page.screenshot(), contentType: 'image/png' });
   await context.close();
-  expect(await records(request, who.email)).toMatchObject({ leads: 1, sheet: 1 });
+  expect(await records(request, who.email)).toMatchObject({ leads: 1, notes: 0, sheet: 1 });
 });
 
 test('contacts sheet down: the person is still received by email, and the loss alarms', async ({ page, request }, testInfo) => {
@@ -269,6 +270,7 @@ test('contacts sheet down: the person is still received by email, and the loss a
   await settled(form, testInfo);
   const r = await records(request, who.email);
   expect(r.leads).toBe(1);
+  expect(r.notes).toBe(1); // the contacts save failing does not hold the note back
   expect(r.sheet).toBe(0);
   expect(r.alarms.join(' ')).toMatch(/sheet_failed/);
 });
@@ -283,7 +285,7 @@ test('email down on every channel: told plainly it was not sent, never a success
   await press(page, form);
   await expect(status(form)).toHaveAttribute('data-state', 'error', { timeout: 60_000 });
   await expect(status(form)).toContainText('@');
-  expect((await records(request, who.email)).leads).toBe(0);
+  expect(await records(request, who.email)).toMatchObject({ leads: 0, notes: 0 });
 });
 
 test('bot check asks for a tick: the person is told so, never shown sent, nothing posted', async ({ page }, testInfo) => {

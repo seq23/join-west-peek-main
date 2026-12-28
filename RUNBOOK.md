@@ -30,22 +30,57 @@ where is declared in `shared/forms-register.json` and enforced by rule FORM-10.
 
 ## The 2027 goal wall (joinwestpeek.com/nye)
 
-`sites/community/nye.{html,css,js}`, saved through `functions/api/nye-goal.js` to Network OS (`goals_2027` and the
-member's contact row; never the sheet door of `/api/lead`, so no partner email). Scooter's reference for the words
-and layout: https://files.instinct.com/uo4sajpg8wuc-west-peek-2027-goals-demo as updated by his email of 24 Dec 2026.
-His 24 Dec late edits (also pinned by `first-run`): the privacy line under both forms, "Learn more about West Peek"
-going to `/about` (underlined at rest and ringed on keyboard focus, 25 Dec 2026, also checked by `first-run`), and the one-line description of West Peek under it. The words under "How this works" are his
-letter of 25 Dec 2026, verbatim, with "West Peek" in bold in the first paragraph (pinned by `first-run`). The count is the wall's heading. Five roles (creative, entrepreneur, professional, student, investor) and two
-introduction boxes (receive help, offer help). There is no wall name: a card shows the goal, the role and the city,
-so the city and goal fields refuse contact details. After a goal is added the form closes, the guest's card floats
-in, and an optional "Tell us more" panel (work or school, LinkedIn, Instagram, website; never shown) posts to the
-same route and is stored in `goals_2027_extras`, only when the goal's reference and email both match.
-Network OS must be deployed with those roles, the second box and the details door (west-peek-network-os PR #42)
-before this page goes live.
+`sites/community/nye.{html,css,js}`, saved through
+`functions/api/nye-goal.js` to Network OS (`goals_2027` and the member's contact row; never the sheet door of
+`/api/lead`, so no partner email). Scooter's references: the demo
+https://files.instinct.com/uo4sajpg8wuc-west-peek-2027-goals-demo as updated by his email of 24 Dec 2026, and for the
+next version https://files.instinct.com/8e7i6uqsgr9x-what-happens-after-you-share-a ("for how it works, not for how it
+looks"; open it in a real browser, a plain fetch is empty). Both demos render inside a frame.
+His words pinned by `first-run`: the privacy line under the forms, "Learn more about West Peek" going to `/about`
+(underlined at rest, ringed on keyboard focus), the one-line description under it, and his "How this works" letter.
+
+- **Look** (Scooter, 25 Dec 2026, evening; replaces the main-site restyle): the live page's own look, the goal
+  wall as the demo's taped sticky notes, and the demo's wording on the page, form and pop-ups. The letter stays.
+- **Two questions** (Scooter, 27 Dec 2026): "What do you want to accomplish in 2027?" and, directly under it,
+  "What specifically do you need help with most to accomplish that goal?" (required, 180 characters, no contact
+  details or links). The old step-2 question about moving the goal forward is gone.
+- **Who sees the need** (Scooter, 27 Dec 2026): everyone, whether or not the introductions box is ticked. The form
+  sends a hidden `need_public`; Network OS shows a need only where that marker was saved, or where the goal ticked
+  introductions (what the older form promised). An older goal without either shows the goal alone.
+- **One line each** (Scooter, 27 Dec 2026): each form carries one short privacy line at most; the rest is in the
+  closed "Questions" fold-outs at the foot of the page.
+- **Flow**: everyone starts with the form (no helper-only link). After a goal a pop-up shows their card with "Tell us
+  more about your goal" and, if open to helping, "Or see who you can help". Step 1 is taps only (what would help most;
+  how they could help), step 2 the questions and links. All optional.
+- **Crowds (28 Dec 2026):** the live wall is kept at the edge: at most 45 seconds old while people are visiting, up to 2 minutes
+  for the first visitor after a quiet spell. Google Sheets allows few reads a minute, and 12 visitors at once got 5 errors.
+  If a read fails, the last good wall shows for up to 15 minutes. A goal hidden or removed can linger that long. Previews always read fresh.
+- **Retries (28 Dec 2026):** the same goal sent twice keeps one id, so a slow save never puts it on the wall twice. The site waits 20 seconds for a save.
+  The form keeps one random `goal_key` in `sessionStorage` until the goal is saved; it goes into the id, so the words and
+  an email are not enough to rebuild a guest's reference. The answer carries the saved row's own `wall_status`.
+- **Test goals (Scooter, 28 Dec 2026):** a goal that is only the word TEST, or opens with `TEST` in capitals, is saved
+  marked test, like a TEST name or a preview entry, and is never public. Nothing else in the words is matched.
+- **Who can you help**: the "I want to help [anyone]" filter and every goal on the wall, never your own.
+- **Introductions and offers (Scooter, 28 Dec 2026, replaces 27 Dec's "every goal takes offers"):** a goal whose sender
+  did not tick introductions (or saved before that answer was sent) shows its goal and need with no "Offer help" button,
+  and Network OS refuses an offer on it (`not_open`). Offers already saved are kept.
+  An open goal's card says "Offer help"; that shows what they need, and then "I can help", one tap: the sender is named by their goal's reference and email,
+  Network OS takes the rest from that record and flags it, with the need, on the partner's goals sheet. The offer
+  says one line when sent and one line when it fails, whatever the cause (no address). The partner makes every introduction by hand and
+  marks it Matched. No offer approval, no message to the owner, no offer or match totals, no automated intro emails.
+- **Coming back**: the reference, email, first name and goal are kept in the browser only (`localStorage` `wp-nye-me`);
+  "Not you? Add your own goal" clears it. A new device fills the form again.
+  A remembered guest is never asked to "Add your goal" again: the top button becomes "See who you can help" for a
+  guest open to helping and is gone otherwise; "Tell us more about your goal" stays under the form's place until
+  the second step is saved (skipping or closing the pop-up keeps it).
+- The new steps and offers show on the live page only once the wall read carries `helping: true`, so they cannot ship
+  ahead of the Network OS side. Contract: the header of `functions/_lib/network-os.mjs`.
+
 Proof: `npm run test:nye-goal`; `node scripts/nye_first_run.mjs --url <preview>` (also run by
-`npm run first-run`: a real browser; a TEST goal and its details on branch previews only).
-One address may send 10 goals a day; once first-run has used them, a branch that leaves the goal's save path
-alone reports the TEST goal NOT TESTED (never passed), and a branch that changes it still fails.
+`npm run first-run`: a real browser; a TEST goal and its details on branch previews and localhost only). An
+end-to-end preview needs `npm run network-os:link-preview` pointed at the Network OS branch preview.
+The form caps goals per address a day (`QUOTA` in `workers/forms-mailer`); once repeat runs of first-run have used the cap, a branch that leaves
+the goal's save path alone reports the TEST goal NOT TESTED (never passed), and a branch that changes it still fails.
 
 ## Standing rules (owners' decisions, dated)
 - **No navigation between the three properties** (Scooter, 20 Sep 2026). Ventures pages may not link
@@ -65,7 +100,8 @@ alone reports the TEST goal NOT TESTED (never passed), and a branch that changes
   - no token, or siteverify unreachable/erroring → the **unchecked lane**: delivered, but any file is
     never read or attached (`deck:"not_attached"`, the email and the thank-you panel say so);
   - **daily caps** (America/Chicago day) in the forms-mailer Worker's existing KV (`ALARMS`), via
-    `POST /quota`: unchecked 3 per IP and 25 site-wide; any lane 10 per IP and 60 checked site-wide.
+    `POST /quota`: unchecked 3 per IP and 25 site-wide; any lane 150 per IP and 500 checked site-wide
+    (raised 26 Dec 2026 from 10 and 60: a party shares one wifi, and the goal wall is made for one).
     Over → 429 `rate_limited`, nothing sent. IPs are stored only as a short SHA-256 hash, keys expire
     after 2 days. **A count that cannot be read** (KV down, no mailer) → an unchecked lead is refused
     503 `try_again` with a retry message; a checked lead is still delivered and `count_unreadable` alarms;
@@ -79,12 +115,23 @@ alone reports the TEST goal NOT TESTED (never passed), and a branch that changes
     Everything else is delivered, and so is every failure: no AI binding, an old mailer without
     `/screen`, a timeout, a model error, an unreadable answer, a hold that cannot be written. A signed
     probe is never read, and an entry with an attached deck is never held (a held row keeps no
-    file). A held row keeps every typed field whole. No word list, no language filter. Read the held list with
+    file): a founder's deck entry the read calls spam is still emailed, with a `deal_flow:` line saying it
+    was not added to Deal flow. A held row keeps every typed field whole. No word list, no language filter. Read the held list with
     `node scripts/ops/held_list.mjs [--since YYYY-MM-DD]`; a real person wrongly held is answered by hand
-    from their address. When someone emails asking to be removed, also run
+    from their address. When someone emails asking to be removed, first confirm the request came from
+    that address (neither removal script checks who asked), then run
     `node scripts/ops/held_remove.mjs --email <address>` (looks only), then the same with
-    `--confirm <address>` to delete their held rows; do it beside Network OS's `remove_person`, which
-    cannot reach this KV. The model call sits on the mailer, so `npm run mailer:deploy` ships it.
+    `--confirm <address>` to delete the held rows and any founder application still waiting for Deal
+    flow whose own email answer is that address; do it beside Network OS's `remove_person`, which cannot
+    reach this KV. Exit 2 with `HELD_REMOVE_UNREADABLE` means a row could not be read or deleted: run it
+    again until that stop is gone (a row that stays unreadable is looked at by hand). Exit 2 with
+    `HELD_REMOVE_CHECK_BY_HAND` means a row mentions the address but is somebody else's: it is kept,
+    read it by hand (a rerun names it again). **Then** run
+    West Peek OS's `node scripts/ops/founder-remove.mjs --email <address>` (same `--confirm`) for what
+    was already filed there. In that order, so a waiting application cannot be filed again afterwards;
+    run close to :25 past the hour, run the West Peek OS one again a few minutes later. Save the first
+    run's `NOT SETTLED` lines: a rerun exiting 0 does not cancel them, each is still settled by hand.
+    The model call sits on the mailer, so `npm run mailer:deploy` ships it.
   The hidden `website` honeypot stays. Every form carries `data-bot-check="turnstile"`; `forms.js`
   renders the widget with `execution: "execute"` and mints a token only on submit (a token minted at
   page load is never verified, which is what Cloudflare's "siteverify isn't being called" alert
@@ -189,7 +236,7 @@ alone reports the TEST goal NOT TESTED (never passed), and a branch that changes
   "Your college or university", `college`), "Where do you work?" (`company`) and "What are you looking
   to accomplish in the next 12 months?" (`description`): the same field names as `/join`. The button
   reads **"Join the other X community members"**, X from `/api/member-count` (`functions/api/member-count.js`:
-  Network OS's `GET /api/intake/member-count`, the door secret, 60-second edge cache keyed per host and invalidated immediately when `lead.js` writes a `community_join` / `community_join_home` row to the sheet; only a whole
+  Network OS's `GET /api/intake/member-count`, the door secret, edge copy kept per host: fresh 60 seconds, one visitor reads for everyone, the last good number stands in for up to 15 minutes when a read fails, and it is read again when `lead.js` writes a `community_join` / `community_join_home` row to the sheet; only a whole
   number 1 to 10,000,000 passes, anything else is 503 and the button keeps "Join West Peek"; on the live
   site first-run fails without a real count). `/join` carries the same intro line, fields (including Student -> college/university and "Where do you work?") and live count button. "Goes up every time someone joins" means each page load
   reads the count afresh (immediately after a join on that host, and at most 60 seconds behind Network OS otherwise); it does not tick inside a page already
@@ -594,6 +641,68 @@ full why: `functions/_lib/lead-delivery.mjs`; guard: `npm run test:lead` (`scrip
   `NAMED_STOP=NO_SITES_SELECTED`. A bad signature gets 401 `probe_refused`.
 - **Run by hand** (needs `FORMS_MAILER_SECRET` from the vault): `POST <worker workers.dev URL>/probe`
   runs the probe now (body `{"sites":["westpeek.ventures"]}` for one site); `POST /test-alarm` sends a TEST alarm through each channel.
+
+## Founder note (the one email a form sends to the visitor)
+
+A founder who sends `founder_apply` or `founder_pitch` on westpeek.ventures gets one short note saying
+it arrived (owner, 27 Dec 2026, going forward only; no past submission is ever read for it). Code and
+words: `functions/_lib/founder-note.mjs`; tests: the founder-note block of
+`scripts/test_lead_delivery.mjs`.
+
+It goes only when all of these hold. It starts once our copy is delivered, beside the contacts save and
+not after it, in its own background task with waits of 8 s (claim) and 12 s (send), inside the 30 s a
+Pages Function has after its answer:
+
+- the lead was delivered to us, the bot check passed (the `checked` lane) and the daily count was
+  readable; never a probe, another form or another site;
+- a TEST only when it is our own (`isOurTest`: our test inbox), with `TEST:` in the subject;
+- no note to that inbox in the last 24 hours (`+tag` addresses count as one inbox): a hash in the
+  mailer's KV (`/note-claim`), plus Resend's Idempotency-Key for two requests at the same instant. A
+  store that cannot be read sends nothing.
+
+The name and company are visitor text. Anything but a plain name falls back to "Hi," and "your
+company"; the company is also repeated only when a model in the mailer (`isCompanyName`, Workers AI)
+reads it as a name rather than an advert or a message. No model, a failure or doubt: "your company".
+
+It is sent by **Resend only**, from the `EMAIL_FROM` address as "West Peek Ventures", Reply-To
+info@westpeek.ventures: Cloudflare email reaches only verified destinations on this plan
+(developers.cloudflare.com/email-service/platform/limits/). It shares the Resend quota with the lead
+backup and the alarms, has no daily cap of its own beyond the form caps, and is not retried.
+
+A note that should have gone and did not is logged as a count (no name or address) and alarms as
+`founder_note_failed`; the submission still counts as delivered. **The mailer deploys by hand**
+(`npm run mailer:deploy`): until it has `/note-claim`, no note goes and each one raises that alarm.
+
+## Founders into Deal flow
+
+A founder who sends `founder_apply` or `founder_pitch` on westpeek.ventures also becomes a new deal in
+West Peek OS Deal flow, with their answers and deck (owner, 27 Dec 2026). Code and the full why:
+`functions/_lib/founder-deal.mjs`; tests: the founder-deal block of `scripts/test_lead_delivery.mjs`.
+
+- **Path**: `lead.js` -> the mailer's `/founder-deal` (service binding and its secret) -> West Peek OS
+  `FounderDoor.file()` over the mailer's service binding `WPOS`. No public address, no new key.
+- **Who is sent**: ventures site, bot check passed, a company description given (a deck is optional), never a probe, never a
+  TEST, never anyone from joinwestpeek.com.
+- **Who is not sent, and where you see it**: an entry the spam read holds (no deck) is not emailed and
+  not sent: it is only on the held list (`node scripts/ops/held_list.mjs`). A founder's entry accepted
+  while the bot check was down, or with a deck the spam read calls spam, is emailed with a `deal_flow:`
+  line saying it is NOT in Deal flow: add a real one by hand. A reader that is down never counts as spam.
+- **It never slows or fails the form.** The mailer keeps each hand-off in KV (`founder:` keys in
+  `west-peek-forms-alarms`, 30 days, then gone) and the :25 cron retries until West Peek OS answers,
+  ten an hour, oldest first; with more than ten waiting, each hour carries on where the last stopped.
+  West Peek OS files one deal per company however often a hand-off arrives.
+- **Alarms** (to `FORMS_ALARM_TO`; none names a founder): `founder_deal_waiting` (held, retried, once
+  a day), `founder_deal_refused` (every time: add that founder by hand), `founder_deal_unsent` (the
+  site could not hand it over: check Deal flow and add by hand).
+- **Deploy order**: West Peek OS first (it has to have `FounderDoor`), then `npm run mailer:deploy`,
+  then merge to the sites.
+- **Founders who applied before this existed** (once, supervised, after the deploys): from the
+  `west-peek-os` checkout, `npm run -s vault:run -- node <this repo>/scripts/backfill_founder_deals.mjs`
+  is a dry run that prints counts only. Check `distinct_founders` against Network OS, then add
+  `--apply --mailer-url <the mailer's workers.dev URL>`. It reads the lead emails (read-only), sends each
+  founder to the mailer's `/founder-deal` with the deck, and emails nobody; a rerun files nothing twice.
+  A mail whose file was never attached is counted and left for a person. One limit: an application with
+  no file that came in while the bot check was down reads like any other in its email.
 
 ## Hourly lead watch
 
