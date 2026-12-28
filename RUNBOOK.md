@@ -56,8 +56,15 @@ His words pinned by `first-run`: the privacy line under the forms, "Learn more a
   for the first visitor after a quiet spell. Google Sheets allows few reads a minute, and 12 visitors at once got 5 errors.
   If a read fails, the last good wall shows for up to 15 minutes. A goal hidden or removed can linger that long. Previews always read fresh.
 - **Retries (28 Dec 2026):** the same goal sent twice keeps one id, so a slow save never puts it on the wall twice. The site waits 20 seconds for a save.
+  The form keeps one random `goal_key` in `sessionStorage` until the goal is saved; it goes into the id, so the words and
+  an email are not enough to rebuild a guest's reference. The answer carries the saved row's own `wall_status`.
+- **Test goals (Scooter, 28 Dec 2026):** a goal that is only the word TEST, or opens with `TEST` in capitals, is saved
+  marked test, like a TEST name or a preview entry, and is never public. Nothing else in the words is matched.
 - **Who can you help**: the "I want to help [anyone]" filter and every goal on the wall, never your own.
-  Each card says "Offer help"; that shows what they need, where it may be shown, and then "I can help", one tap: the sender is named by their goal's reference and email,
+- **Introductions and offers (Scooter, 28 Dec 2026, replaces 27 Dec's "every goal takes offers"):** a goal whose sender
+  did not tick introductions (or saved before that answer was sent) shows its goal and need with no "Offer help" button,
+  and Network OS refuses an offer on it (`not_open`). Offers already saved are kept.
+  An open goal's card says "Offer help"; that shows what they need, and then "I can help", one tap: the sender is named by their goal's reference and email,
   Network OS takes the rest from that record and flags it, with the need, on the partner's goals sheet. The offer
   says one line when sent and one line when it fails, whatever the cause (no address). The partner makes every introduction by hand and
   marks it Matched. No offer approval, no message to the owner, no offer or match totals, no automated intro emails.

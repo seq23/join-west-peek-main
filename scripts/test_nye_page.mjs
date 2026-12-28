@@ -3,8 +3,9 @@
  * test:nye-page: the built /nye page and the real forms.js in a browser at 390 and 320 px, with the goal
  * wall and the bot check faked in the page's network. Proves Scooter's changes of 27 Dec 2026:
  *   - question 1, then question 2 (required, with his placeholder) directly under it;
- *   - every card says "Offer help", shows what that person needs, then "I can help"; a goal with no need to
- *     show (an older one) shows the goal alone, and can still be helped;
+ *   - a goal open to introductions says "Offer help", shows what that person needs, then "I can help"; a goal
+ *     closed to them (or saved before that answer) shows goal and need with no button (his change of 28 Dec);
+ *   - a goal keeps one key until it is saved, so a retry is the same goal;
  *   - each form carries one short privacy line; the rest is in closed fold-outs at the foot of the page;
  *   - one tap sends one offer, and a double tap on "Offer help" sends none;
  *   - sent says his sentence, and every failure says his one line and nothing else.
@@ -29,7 +30,7 @@ const WALL = {
   ok: true, count: 3, turnstile_site_key: 'site-key', features: ['help', 'offers'],
   goals: [
     { goal_id: 'goal_new', goal: 'Finish the record', label: 'A creative in Atlanta', role: 'creative', open_to_intros: true, matched: false, need: 'Introductions to <b>two</b> labels' },
-    { goal_id: 'goal_old', goal: 'Open a second shop', label: 'An entrepreneur in Memphis', role: 'entrepreneur', open_to_intros: false, matched: false, need: '' },
+    { goal_id: 'goal_old', goal: 'Open a second shop', label: 'An entrepreneur in Memphis', role: 'entrepreneur', matched: false, need: '' },
     { goal_id: 'goal_long', goal: 'Run a marathon', label: 'A professional in Dallas', role: 'professional', open_to_intros: false, matched: false, need: 'x'.repeat(180) }
   ]
 };
@@ -152,15 +153,53 @@ test('"Offer help" shows the need as text, then "I can help" sends one offer and
   }
 });
 
-test('a goal not open to introductions and with no need to show: the goal alone, and it can still be helped', async () => {
+test('a goal not open to introductions shows the goal and its need, and no "Offer help"', async () => {
   const v = await visit({ guest: true });
   await browse(v.page);
-  await card(v.page, 'Open a second shop').getByRole('button', { name: 'Offer help' }).click();
-  assert.equal(await card(v.page, 'Open a second shop').locator('.nye-tile__need').count(), 0);
-  await v.page.waitForTimeout(600);
-  await card(v.page, 'Open a second shop').getByRole('button', { name: 'I can help' }).click();
-  await v.page.getByRole('heading', { name: SENT, exact: true }).waitFor();
-  assert.equal(v.posts[0].goal_id, 'goal_old');
+  // goal_old was saved before the introductions answer was sent: no answer reads as closed.
+  for (const goal of ['Open a second shop', 'Run a marathon']) {
+    await card(v.page, goal).waitFor();
+    assert.equal(await card(v.page, goal).getByRole('button').count(), 0, `${goal} offers a button`);
+  }
+  assert.equal(await card(v.page, 'Run a marathon').locator('.nye-tile__words').innerText(), 'x'.repeat(180));
+  assert.equal(await v.page.locator('.nye-grid').getByRole('button', { name: 'Offer help' }).count(), 1);
+  await shot(v.page, 'closed-goals-390');
+  assert.deepEqual(v.posts, []);
+  assert.deepEqual(v.errors, []);
+  await v.context.close();
+});
+
+test('the FAQ says a goal with the box unticked has no "Offer help" button', async () => {
+  const v = await visit();
+  const item = v.page.locator('.nye-faq details', { hasText: 'Do I have to tick the introductions box?' });
+  await item.locator('summary').click();
+  assert.equal(await item.locator('p').innerText(), 'No. Your goal and the help you need show either way. If you leave it unticked, your goal has no \u201cOffer help\u201d button.');
+  await v.context.close();
+});
+
+test('a goal keeps its key until it is saved, through a failure and a reload', async () => {
+  let tries = 0;
+  const v = await visit({ answer: () => ((tries += 1) === 1 ? { status: 503, body: { ok: false, error: 'try_again' } } : { status: 200, body: { ok: true, wall_status: 'held', ref: 'sub_0123456789ab' } }) });
+  const send = async () => {
+    await v.page.getByLabel('Name', { exact: true }).fill('TEST Person');
+    await v.page.getByLabel('Email', { exact: true }).first().fill('test@example.test');
+    await v.page.getByLabel('City', { exact: true }).fill('Atlanta');
+    await v.page.getByLabel('What do you want to accomplish in 2027?', { exact: true }).fill('TEST goal');
+    await v.page.getByLabel('What specifically do you need help with most to accomplish that goal?', { exact: true }).fill('TEST need');
+    const before = v.posts.length;
+    await v.page.getByRole('button', { name: 'Add your goal to the wall' }).click();
+    for (let i = 0; i < 100 && v.posts.length === before; i += 1) await v.page.waitForTimeout(100);
+  };
+  await send();
+  const first = v.posts[0]?.goal_key;
+  assert.match(first || '', /^[0-9a-f]{32}$/);
+  await v.page.reload();
+  await v.page.locator('[data-wall-list] .nye-card__goal').first().waitFor();
+  await send();
+  assert.equal(v.posts[1]?.goal_key, first, 'the retry is a different goal');
+  const key = v.page.locator('input[name="goal_key"]');
+  for (let i = 0; i < 100 && (await key.inputValue()) === first; i += 1) await v.page.waitForTimeout(100);
+  assert.notEqual(await key.inputValue(), first, 'the next goal reuses the saved key');
   await v.context.close();
 });
 
@@ -168,7 +207,6 @@ test('the longest need with no space in it stays on the screen at 390 and 320 px
   for (const width of [390, 320]) {
     const v = await visit({ width, guest: true });
     await browse(v.page);
-    await card(v.page, 'Run a marathon').getByRole('button', { name: 'Offer help' }).click();
     const words = card(v.page, 'Run a marathon').locator('.nye-tile__words');
     assert.equal(await words.innerText(), 'x'.repeat(180));
     assert.equal(await words.evaluate((el) => el.scrollWidth <= el.clientWidth && el.getBoundingClientRect().right <= el.closest('.nye-tile').getBoundingClientRect().right + 1), true, `the need runs off its card at ${width}`);
