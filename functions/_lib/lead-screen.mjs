@@ -163,11 +163,13 @@ export function wholeAddress(want) {
 }
 
 /**
- * "Delete my info": removes every held row that holds this email address as a whole address in any
- * typed field. `store` is { list(prefix) -> key names, get(key) -> text|null, delete(key) }. A row
- * that cannot be read is counted in `unreadable`, never skipped silently, and a failed list or
- * delete throws, so "nothing found" is never reported on a failed read. Returns { matched, removed,
- * unreadable, scanned }; with dryRun nothing is deleted.
+ * "Delete my info": removes every held row whose own email answer is this address. A row that only
+ * mentions it in another typed field is somebody else's: it is kept and listed in `mentions` for a
+ * person to look at (a held row was never emailed, so it can be the only copy). `store` is
+ * { list(prefix) -> key names, get(key) -> text|null, delete(key) }. A row that cannot be read is
+ * counted in `unreadable`, never skipped silently, and a failed list or delete throws, so "nothing
+ * found" is never reported on a failed read. Returns { matched, removed, mentions, unreadable,
+ * scanned }; with dryRun nothing is deleted.
  */
 export async function removeHeldByEmail(store, email, { dryRun = false } = {}) {
   const want = removalAddress(email);
@@ -175,17 +177,21 @@ export async function removeHeldByEmail(store, email, { dryRun = false } = {}) {
   const keys = await store.list(HELD_PREFIX);
   const matched = [];
   const removed = [];
+  const mentions = [];
   let unreadable = 0;
   for (const key of keys) {
     let row = null;
     try { row = JSON.parse(await store.get(key)); } catch { row = null; }
     if (!row || typeof row !== 'object') { unreadable += 1; continue; }
-    const values = Object.values(row.fields || {}).map((v) => String(v).toLowerCase());
-    if (!values.some((v) => whole.test(v))) continue;
+    const fields = row.fields || {};
+    if (String(fields.email || '').trim().toLowerCase() !== want) {
+      if (Object.values(fields).some((v) => whole.test(String(v).toLowerCase()))) mentions.push(key);
+      continue;
+    }
     matched.push(key);
     if (!dryRun) { await store.delete(key); removed.push(key); }
   }
-  return { matched, removed, unreadable, scanned: keys.length };
+  return { matched, removed, mentions, unreadable, scanned: keys.length };
 }
 
 export const COMPANY_TIMEOUT_MS = 5000;

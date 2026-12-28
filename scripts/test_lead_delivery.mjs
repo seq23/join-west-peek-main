@@ -1383,10 +1383,11 @@ try {
     await dk.put('watch:lead:keep-me', JSON.stringify({ fields: { email: 'thomas@bot.example.test' } }));
     const storeOf = (kv) => ({ list: async (p) => [...kv.map.keys()].filter((k) => k.startsWith(p)).sort(), get: async (k) => kv.map.get(k), delete: async (k) => { kv.map.delete(k); } });
     const look = await removeHeldByEmail(storeOf(dk), 'thomas@bot.example.test', { dryRun: true });
-    check('delete my info: a look finds the address in an email field (any case, padded) and inside a message, and deletes nothing', look.matched.length === 3 && look.removed.length === 0 && dk.map.size === 8, JSON.stringify(look));
+    check('delete my info: a look finds the rows from the address (any case, padded), names the one that only mentions it, and deletes nothing', look.matched.length === 2 && look.mentions.join() === 'held:2026-12-23T03:00:00.000Z:aa000003' && look.removed.length === 0 && dk.map.size === 8, JSON.stringify(look));
     const del = await removeHeldByEmail(storeOf(dk), 'Thomas@Bot.Example.test');
     const left = [...dk.map.keys()];
-    check('delete my info: the three rows with that address are removed', del.removed.length === 3 && !left.includes('held:2026-12-23T01:00:00.000Z:aa000001') && !left.includes('held:2026-12-23T02:00:00.000Z:aa000002') && !left.includes('held:2026-12-23T03:00:00.000Z:aa000003'), JSON.stringify(del));
+    check('delete my info: the two rows from that address are removed', del.removed.length === 2 && !left.includes('held:2026-12-23T01:00:00.000Z:aa000001') && !left.includes('held:2026-12-23T02:00:00.000Z:aa000002'), JSON.stringify(del));
+    check('delete my info: another person\'s held row that only mentions the address is kept and named to check by hand', left.includes('held:2026-12-23T03:00:00.000Z:aa000003') && del.mentions.join() === 'held:2026-12-23T03:00:00.000Z:aa000003' && !del.matched.includes('held:2026-12-23T03:00:00.000Z:aa000003'), JSON.stringify(del));
     check('delete my info: a different address that only contains it (othomas@, .au) and other people stay', left.includes('held:2026-12-23T04:00:00.000Z:aa000004') && left.includes('held:2026-12-23T05:00:00.000Z:aa000005') && left.includes('held:2026-12-23T06:00:00.000Z:aa000006'), left.join());
     check('delete my info: only held: rows are touched, and an unreadable row is counted and kept, never skipped quietly', left.includes('watch:lead:keep-me') && left.includes('held:2026-12-23T07:00:00.000Z:aa000007') && del.unreadable === 1 && del.scanned === 7, JSON.stringify(del));
     const failList = await removeHeldByEmail({ list: async () => { throw new Error('KV list 500'); }, get: async () => null, delete: async () => {} }, 'thomas@bot.example.test').then(() => 'ok', (e) => `threw ${e.message}`);
@@ -1395,7 +1396,7 @@ try {
     check('delete my info: a delete that fails throws, never reports removed', failDel === 'threw KV delete 500', failDel);
     const notEmail = await removeHeldByEmail(storeOf(dk), 'a').then(() => 'ok', (e) => 'threw');
     const emptyEmail = await removeHeldByEmail(storeOf(dk), '').then(() => 'ok', (e) => 'threw');
-    check('delete my info: a part of an address, or none, deletes nothing (it cannot clear the list)', notEmail === 'threw' && emptyEmail === 'threw' && dk.map.size === 5,`${notEmail} ${emptyEmail} ${dk.map.size}`);
+    check('delete my info: a part of an address, or none, deletes nothing (it cannot clear the list)', notEmail === 'threw' && emptyEmail === 'threw' && dk.map.size === 6,`${notEmail} ${emptyEmail} ${dk.map.size}`);
     const cli = (...a) => spawnSync(process.execPath, ['scripts/ops/held_remove.mjs', ...a], { encoding: 'utf8', timeout: 20000 });
     const cliNone = cli(); const cliMismatch = cli('--email', 'thomas@bot.example.test', '--confirm', 'other@bot.example.test');
     check('delete my info: the script refuses no address, and a --confirm that is not the same address, before touching KV', cliNone.status === 1 && cliMismatch.status === 1 && /same as --email/.test(cliMismatch.stderr), `${cliNone.status} ${cliMismatch.status} ${cliMismatch.stderr}`);
@@ -1412,13 +1413,25 @@ if (verb === 'list') {
 } else if (verb === 'get') {
   if (rows[at] === null) process.exit(1);
   process.stdout.write(rows[at]);
+} else if (verb === 'delete') {
+  require('fs').appendFileSync(process.env.FAKE_DELETED, at + ',');
 }
 `);
     chmodSync(resolve(fakeBin, 'npx'), 0o755);
-    const run = (rows, ...extra) => spawnSync(process.execPath, ['scripts/ops/held_remove.mjs', '--email', 'gone@invented.test', ...extra], { encoding: 'utf8', timeout: 20000, env: { ...process.env, PATH: `${fakeBin}:${process.env.PATH}`, FAKE_KV: JSON.stringify(rows) } });
+    const deletedLog = resolve(fakeBin, 'deleted');
+    const run = (rows, ...extra) => spawnSync(process.execPath, ['scripts/ops/held_remove.mjs', '--email', 'gone@invented.test', ...extra], { encoding: 'utf8', timeout: 20000, env: { ...process.env, PATH: `${fakeBin}:${process.env.PATH}`, FAKE_KV: JSON.stringify(rows), FAKE_DELETED: deletedLog } });
     const other = JSON.stringify({ fields: { email: 'stays@invented.test' } });
     const clean = run({ 'held:1': other, 'founder:sub_1': other });
-    check('delete my info, the script: every row read and none theirs is exit 0 and points at West Peek OS next', clean.status === 0 && /0 held rows hold this address/.test(clean.stdout) && /0 waiting founder applications/.test(clean.stdout) && /founder-remove\.mjs next/.test(clean.stdout), `${clean.status} ${clean.stdout} ${clean.stderr}`);
+    check('delete my info, the script: every row read and none theirs is exit 0 and points at West Peek OS next', clean.status === 0 && /0 held rows are from this address/.test(clean.stdout) && /0 waiting founder applications/.test(clean.stdout) && /founder-remove\.mjs next/.test(clean.stdout), `${clean.status} ${clean.stdout} ${clean.stderr}`);
+    // Two people: the one asking, and another whose own entry names them.
+    const theirs = JSON.stringify({ fields: { email: 'gone@invented.test' } });
+    const names = JSON.stringify({ fields: { email: 'stays@invented.test', message: 'My co-founder is gone@invented.test' } });
+    for (const [kind, mine, mention] of [['held', 'held:1', 'held:2'], ['founder', 'founder:sub_1', 'founder:sub_2']]) {
+      writeFileSync(deletedLog, '');
+      const two = run({ [mine]: theirs, [mention]: names }, '--confirm', 'gone@invented.test');
+      const gone = readFileSync(deletedLog, 'utf8');
+      check(`delete my info, the script, two people (${kind}): only the asker's row is deleted; the other's is CHECK BY HAND and exit 2`, gone === `${mine},` && two.status === 2 && two.stdout.includes(`CHECK BY HAND: ${mention} `) && /NAMED STOP \[HELD_REMOVE_CHECK_BY_HAND\] 1 row/.test(two.stderr) && !/founder-remove\.mjs next/.test(two.stdout), `${two.status} [${gone}] ${two.stdout} ${two.stderr}`);
+    }
     for (const [kind, rows] of [['founder', { 'held:1': other, 'founder:sub_1': null }], ['held', { 'held:1': null, 'founder:sub_1': other }]]) {
       for (const extra of [[], ['--confirm', 'gone@invented.test']]) {
         const bad = run(rows, ...extra);

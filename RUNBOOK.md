@@ -109,15 +109,19 @@ end-to-end preview needs `npm run network-os:link-preview` pointed at the Networ
     file): a founder's deck entry the read calls spam is still emailed, with a `deal_flow:` line saying it
     was not added to Deal flow. A held row keeps every typed field whole. No word list, no language filter. Read the held list with
     `node scripts/ops/held_list.mjs [--since YYYY-MM-DD]`; a real person wrongly held is answered by hand
-    from their address. When someone emails asking to be removed, also run
+    from their address. When someone emails asking to be removed, first confirm the request came from
+    that address (neither removal script checks who asked), then run
     `node scripts/ops/held_remove.mjs --email <address>` (looks only), then the same with
-    `--confirm <address>` to delete their held rows and any founder application of theirs still waiting
-    for Deal flow; do it beside Network OS's `remove_person`, which cannot reach this KV. Exit 2 means
-    a row could not be read or deleted: run it again until it exits 0 (a row that stays unreadable is
-    looked at by hand). **Then** run
+    `--confirm <address>` to delete the held rows and any founder application still waiting for Deal
+    flow whose own email answer is that address; do it beside Network OS's `remove_person`, which cannot
+    reach this KV. Exit 2 with `HELD_REMOVE_UNREADABLE` means a row could not be read or deleted: run it
+    again until that stop is gone (a row that stays unreadable is looked at by hand). Exit 2 with
+    `HELD_REMOVE_CHECK_BY_HAND` means a row mentions the address but is somebody else's: it is kept,
+    read it by hand (a rerun names it again). **Then** run
     West Peek OS's `node scripts/ops/founder-remove.mjs --email <address>` (same `--confirm`) for what
     was already filed there. In that order, so a waiting application cannot be filed again afterwards;
-    run close to :25 past the hour, run the West Peek OS one again a few minutes later.
+    run close to :25 past the hour, run the West Peek OS one again a few minutes later. Save the first
+    run's `NOT SETTLED` lines: a rerun exiting 0 does not cancel them, each is still settled by hand.
     The model call sits on the mailer, so `npm run mailer:deploy` ships it.
   The hidden `website` honeypot stays. Every form carries `data-bot-check="turnstile"`; `forms.js`
   renders the widget with `execution: "execute"` and mints a token only on submit (a token minted at

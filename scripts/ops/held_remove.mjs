@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // "Delete my info" for what the form server keeps in KV ALARMS: the spam read's held rows
-// (held:<time>:<id>, functions/_lib/lead-screen.mjs) that hold this email address, and founder
+// (held:<time>:<id>, functions/_lib/lead-screen.mjs) whose own email answer is this address, and founder
 // applications still waiting for West Peek OS (founder:<id>, deck included, _lib/founder-deal.mjs)
 // whose own email answer is it. Part of answering someone who emails asking to be removed
 // (RUNBOOK.md), beside Network OS's remove_person. Run it BEFORE West Peek OS's founder-remove.mjs,
@@ -12,7 +12,9 @@
 // exit 2 NAMED STOP [HELD_REMOVE_UNREADABLE] when KV cannot be listed, ANY row cannot be read, or a row
 // cannot be deleted. Each line then says "could not check", and it is not finished: "nothing found" is
 // never printed on a failed read.
-// An application that only mentions the address is named for a person to look at and is not removed.
+// A held row or application that only mentions the address belongs to someone else: it is printed as
+// CHECK BY HAND, never removed, and the run ends exit 2 NAMED STOP [HELD_REMOVE_CHECK_BY_HAND]. A rerun
+// names it again; a person reads it and decides.
 import { execFileSync } from 'node:child_process';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -41,7 +43,8 @@ try {
   const heldPart = r.unreadable ? 'could not check every held row; ' : '';
   if (doDelete) console.log(`${heldPart}removed ${r.removed.length} held row(s) for ${email} (${tail})`);
   else if (r.matched.length) console.log(`${heldPart}found ${r.matched.length} held row(s) for ${email}: ${r.matched.join(', ')} (${tail}). Add --confirm ${email} to delete.`);
-  else console.log(r.unreadable ? `${heldPart}none of those read hold this address (${tail})` : `0 held rows hold this address (${tail})`);
+  else console.log(r.unreadable ? `${heldPart}none of those read is from this address (${tail})` : `0 held rows are from this address (${tail})`);
+  for (const key of r.mentions) console.log(`CHECK BY HAND: ${key} mentions this address in another person's held entry; not removed`);
   const f = await removeFounderHandoffsByEmail(store, email, { dryRun: !doDelete });
   const seen = `scanned ${f.scanned}, unreadable ${f.unreadable.length}`;
   const founderPart = f.unreadable.length ? 'could not check every waiting founder application; ' : '';
@@ -51,8 +54,12 @@ try {
   for (const key of f.mentions) console.log(`CHECK BY HAND: ${key} mentions this address in another person's application; not removed`);
   for (const key of f.unreadable) console.log(`NOT CHECKED: ${key} could not be read`);
   const unread = r.unreadable + f.unreadable.length;
+  const byHand = r.mentions.length + f.mentions.length;
   if (unread) {
-    console.error(`NAMED STOP [HELD_REMOVE_UNREADABLE] could not check ${unread} row(s), so this address may still be in them. Not finished: run this again, and do West Peek OS's removal only after it exits 0.`);
+    console.error(`NAMED STOP [HELD_REMOVE_UNREADABLE] could not check ${unread} row(s), so this address may still be in them. Not finished: run this again, and do West Peek OS's removal only after this stop is gone.`);
+    process.exitCode = 2;
+  } else if (byHand) {
+    console.error(`NAMED STOP [HELD_REMOVE_CHECK_BY_HAND] ${byHand} row(s) mention this address but are not from it, so they were not removed. Read each one named above by hand; a rerun names them again. Then run West Peek OS's scripts/ops/founder-remove.mjs.`);
     process.exitCode = 2;
   } else {
     console.log('Applications already filed are in West Peek OS: run its scripts/ops/founder-remove.mjs next.');
