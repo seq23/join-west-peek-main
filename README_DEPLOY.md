@@ -37,6 +37,10 @@ is a client-service business, so the people filling its forms are its clients, n
 network contacts. The gate is the request hostname, so the productions Pages project needs no
 special configuration and cannot be made to write by editing a page.
 
+The one email a form sends to the visitor is the founder note on westpeek.ventures (`founder_apply`,
+`founder_pitch`): RUNBOOK.md, "Founder note". It needs the mailer Worker deployed
+(`npm run mailer:deploy`) as well as the Pages deploy.
+
 ### Environment variables, per Pages project
 
 | Name | Kind | Purpose |

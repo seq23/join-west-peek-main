@@ -141,4 +141,15 @@ const founder = (over = {}) => ({ lead_type: 'founder_apply', name: 'Ada Founder
   ok(/NAMED STOP \[NOT_DOMAIN_MAILBOX\]/.test(run.stderr) && !/BACKFILL PLAN|OUTPUT/.test(run.stdout), 'and is never read, with no plan printed');
 }
 
+// 6. A replay writes to the contacts door only: it never posts to the form, sends mail or claims a
+// founder's "we received your note" email (owner, 27 Dec 2026: going forward only).
+{
+  const plan = ['a', 'b'].map((id) => ({ id, email: `${id}@x.example.co`, payload: { submission_id: `sub_backfill_${id}`, email: `${id}@x.example.co`, form: 'founder_apply', host: 'westpeek.ventures' } }));
+  const urls = [];
+  const real = globalThis.fetch;
+  globalThis.fetch = async (url) => { urls.push(String(url)); return new Response('{"ok":true}', { status: 200 }); };
+  try { await replay(plan, { secret: 's' }); } finally { globalThis.fetch = real; }
+  ok(urls.length === 2 && urls.every((u) => new URL(u).pathname === '/api/intake/site-form'), `a replay calls the contacts door and nothing else: ${urls.join(' ')}`);
+}
+
 console.log(`test_backfill_lead_contacts PASS (${checks} checks)`);

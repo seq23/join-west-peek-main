@@ -65,8 +65,11 @@ let nextIp = 1;
 const SITES = ['joinwestpeek.com', 'westpeek.ventures', 'westpeekproductions.com'];
 
 /** A world: Cloudflare email up or down, Resend up or down, one shared KV and one clock. */
-function world({ cloudflare = 'up', resend = 'up', kv = memKV(), unverified = [], pages = {}, siteverify = 'up', sheetDoor = 'up', mailer = 'current', ai = null } = {}) {
-  const sent = { cloudflare: [], resend: [] };
+function world({ cloudflare = 'up', resend = 'up', kv = memKV(), unverified = [], pages = {}, siteverify = 'up', sheetDoor = 'up', mailer = 'current', ai = null, note = 'up' } = {}) {
+  // noteCalls: every attempt at the founder's "it arrived" note, and what had already happened by then.
+  const sent = { cloudflare: [], resend: [], noteCalls: [] };
+  let release;
+  const gate = new Promise((done) => { release = done; });
   const verify = [];
   const sheet = [];
   const nos = { forms: {}, update: null, responses: [], gt: [], board: [], calls: [], down: false, members: 4712 };
@@ -94,7 +97,15 @@ function world({ cloudflare = 'up', resend = 'up', kv = memKV(), unverified = []
     const u = String(url);
     if (u.startsWith('https://api.resend.com/')) {
       if (resend !== 'up') return new Response('{"name":"validation_error","message":"API key is invalid"}', { status: 401 });
-      sent.resend.push(JSON.parse(init.body));
+      const message = JSON.parse(init.body);
+      if (String(message.from).startsWith('West Peek Ventures <')) {
+        sent.noteCalls.push({ ...message, key: init.headers['Idempotency-Key'], after: { leads: allLeads({ sent }).length, sheet: sheet.length } });
+        if (note === 'down') return new Response('{"name":"validation_error","message":"refused"}', { status: 403 });
+        if (note === 'throw') throw new TypeError('fetch failed');
+        if (note.startsWith('409:')) return new Response(JSON.stringify({ name: note.slice(4) }), { status: 409 });
+        if (note === 'hang') await gate;
+      }
+      sent.resend.push(message);
       return Response.json({ id: 'r1' });
     }
     if (u.startsWith('https://challenges.cloudflare.com/')) {
@@ -110,6 +121,9 @@ function world({ cloudflare = 'up', resend = 'up', kv = memKV(), unverified = []
       const hdr = (k) => (init.headers || {})[k];
       if (path === '/api/intake/site-form') {
         if (sheetDoor === 'down') return Response.json({ ok: false, error_code: 'SHEETS_UNAVAILABLE' }, { status: 503 });
+        if (sheetDoor === 'slow') await new Promise((done) => setTimeout(done, 40));
+        // Longer than the visitor waits for the save (SHEET_WAIT_MS): the answer leaves first.
+        if (sheetDoor === 'outlasts-the-answer') await new Promise((done) => setTimeout(done, 8300));
         sheet.push(JSON.parse(init.body));
         return Response.json({ ok: true, contact_id: 'c1', result: 'created' });
       }
@@ -155,16 +169,20 @@ function world({ cloudflare = 'up', resend = 'up', kv = memKV(), unverified = []
     FORMS_ALARM_TO: ALARM_TO,
     // mailer 'old': the deployed Worker runs a copy from before this site's alarm codes (it was last
     // deployed 23 Nov 2026): /report answers ok, judges nothing it does not know, and has no `judged`.
-    FORMS_MAILER: { fetch: (u, init) => (mailer === 'old' && new URL(u).pathname === '/report')
-      ? Promise.resolve(Response.json({ ok: true, alarms: [], fixed: [], sent: [] }))
-      : worker.fetch(new Request(u, init), workerEnv) },
+    // 'noclaim' and 'old': a deployed Worker with no /note-claim door yet.
+    FORMS_MAILER: { fetch: (u, init) => {
+      const path = new URL(u).pathname;
+      if ((mailer === 'old' || mailer === 'noclaim') && path === '/note-claim') return Promise.resolve(Response.json({ ok: false, error: 'not_found' }, { status: 404 }));
+      if (mailer === 'old' && path === '/report') return Promise.resolve(Response.json({ ok: true, alarms: [], fixed: [], sent: [] }));
+      return worker.fetch(new Request(u, init), workerEnv);
+    } },
     TURNSTILE_SITE_KEY: '0x4AAAAAAAsite',
     TURNSTILE_SECRET_KEY: '0x4AAAAAAAsecret-real',
     WP_NETWORK_OS_INTAKE_URL: 'https://intake.example.test/api/intake/site-form',
     WP_NETWORK_OS_INTAKE_SECRET: 'intake-secret',
     ...pages
   };
-  return { sent, workerEnv, pagesEnv, fetchStub: (u, i) => fetchStub(u, i), kv, verify, sheet, nos, setHost: (h) => { currentHost = h; } };
+  return { sent, workerEnv, pagesEnv, fetchStub: (u, i) => fetchStub(u, i), kv, verify, sheet, nos, release: () => release(), setHost: (h) => { currentHost = h; } };
 }
 
 /**
@@ -172,7 +190,7 @@ function world({ cloudflare = 'up', resend = 'up', kv = memKV(), unverified = []
  * passes siteverify (the CHECKED lane). `token: null` sends none (the unchecked lane). `file`
  * makes it multipart with a deck_file part, exactly as the browser's FormData sends it.
  */
-async function submit(w, { host = 'joinwestpeek.com', headers = {}, body = { email: 'founder@example.test', name: 'A Founder', lead_type: 'community_join' }, env, token = 'pass', ip, file } = {}) {
+async function submit(w, { host = 'joinwestpeek.com', headers = {}, body = { email: 'founder@example.test', name: 'A Founder', lead_type: 'community_join' }, env, token = 'pass', ip, file, noWait = false } = {}) {
   const pending = [];
   const real = globalThis.fetch;
   globalThis.fetch = w.fetchStub;
@@ -191,8 +209,9 @@ async function submit(w, { host = 'joinwestpeek.com', headers = {}, body = { ema
     }
     const request = new Request(`https://${host}/api/lead`, init);
     const res = await lead.onRequestPost({ request, env: env || w.pagesEnv, waitUntil: (p) => pending.push(p) });
-    await Promise.all(pending);
-    return { status: res.status, body: await res.json() };
+    if (!noWait) await Promise.all(pending);
+    const text = await res.text();
+    return { status: res.status, body: JSON.parse(text), text, pending };
   } finally {
     globalThis.fetch = real;
   }
@@ -1322,6 +1341,197 @@ try {
     const cli = (...a) => spawnSync(process.execPath, ['scripts/ops/held_remove.mjs', ...a], { encoding: 'utf8', timeout: 20000 });
     const cliNone = cli(); const cliMismatch = cli('--email', 'thomas@bot.example.test', '--confirm', 'other@bot.example.test');
     check('delete my info: the script refuses no address, and a --confirm that is not the same address, before touching KV', cliNone.status === 1 && cliMismatch.status === 1 && /same as --email/.test(cliMismatch.stderr), `${cliNone.status} ${cliMismatch.status} ${cliMismatch.stderr}`);
+  }
+  // ---- the founder's "we received your note" email (owner, 27 Dec 2026): from now on only ----------
+  {
+    const V = 'westpeek.ventures';
+    const { founderNote, noteFirstName, noteCompany, noteWanted, noteFrom } = await import('../functions/_lib/founder-note.mjs');
+    const ada = (extra = {}) => ({ email: 'ada@acme.co', name: 'Ada Lovelace', company: 'Acme', description: 'We build things.', lead_type: 'founder_apply', ...extra });
+    // The mailer's model: every entry is a real person, every company entry a name, unless a test says.
+    const noteAi = (company = async () => ({ response: { verdict: 'company' } })) => ({
+      asked: [],
+      async run(model, args) {
+        if (!/"company" box/.test(args.messages[0].content)) return { response: { verdict: 'real', confidence: 1, reason: 'test' } };
+        this.asked.push(args.messages[1].content);
+        return company();
+      }
+    });
+    const nw = (o = {}) => world({ ai: noteAi(), ...o });
+    const go = (w, body = ada(), opts = {}) => submit(w, { host: V, body, ...opts });
+    const notes = (w) => w.sent.noteCalls;
+    const mailOf = (w) => [...w.sent.cloudflare, ...w.sent.resend];
+    const noteAlarms = (w) => alarmsIn(mailOf(w)).filter((m) => /founder_note_failed/.test(m.subject));
+    /** Several requests at once, or one left running: hold the stub in place around all of them. */
+    const holding = async (w, fn) => { const real = globalThis.fetch; globalThis.fetch = w.fetchStub; try { return await fn(); } finally { globalThis.fetch = real; } };
+    const hers = "Hi Ada,\n\nThank you for telling us about Acme. Your submission came through and is with our team. If we need anything else, we'll write to you at this address.\n\nWest Peek Ventures";
+
+    const w = nw({ sheetDoor: 'slow' });
+    const r = await go(w);
+    const [n] = notes(w);
+    check('founder note: founder_apply sends exactly one', r.status === 200 && notes(w).length === 1, `${r.status} ${notes(w).length}`);
+    check('founder note: her words, verbatim', n?.subject === 'We received your note to West Peek Ventures' && n.text === hers, JSON.stringify([n?.subject, n?.text]));
+    check('founder note: the HTML says the same', n?.html.includes('<p>Hi Ada,</p>') && n.html.includes('about Acme. Your submission') && n.html.includes('<p>West Peek Ventures</p>'), n?.html);
+    check('founder note: from West Peek Ventures at the forms address, replies to info@, to that one address',
+      n?.from === 'West Peek Ventures <hello@joinwestpeek.com>' && n.reply_to === 'info@westpeek.ventures' && JSON.stringify(n.to) === '["ada@acme.co"]' && !n.cc && !n.bcc && !n.attachments, JSON.stringify(n && [n.from, n.reply_to, n.to]));
+    check('founder note: marked auto-generated and keyed to the address', n?.headers?.['Auto-Submitted'] === 'auto-generated' && n.key === `founder-note/${await contactEmailHash('ada@acme.co')}`, JSON.stringify([n?.headers, n?.key]));
+    check('founder note: leaves only after our copy and the contacts save', n?.after.leads === 1 && n.after.sheet === 1, JSON.stringify(n?.after));
+    const late = nw({ sheetDoor: 'outlasts-the-answer' });
+    const rl = await go(late);
+    check('founder note: a save still running when the answer leaves is waited for', rl.status === 200 && notes(late).length === 1 && notes(late)[0].after.sheet === 1, JSON.stringify(notes(late)[0]?.after));
+
+    const wp = nw();
+    const rp = await go(wp, ada({ lead_type: 'founder_pitch' }), { file: { bytes: PDF } });
+    check('founder note: founder_pitch with a deck sends one', rp.status === 200 && notes(wp).length === 1, `${rp.status} ${notes(wp).length}`);
+
+    // The answer never waits for it, never changes, never fails.
+    const h = nw({ note: 'hang' });
+    await holding(h, async () => {
+      const running = go(h, ada(), { noWait: true });
+      const first = await Promise.race([running, new Promise((done) => setTimeout(() => done(null), 3000))]);
+      check('founder note: the visitor is answered while the note is still sending', first?.status === 200 && first.body.ok === true, JSON.stringify(first?.body));
+      h.release();
+      await Promise.all((await running).pending);
+    });
+    const answers = {};
+    for (const [label, setup] of [['sent', {}], ['refused', { note: 'down' }], ['threw', { note: 'throw' }], ['no store', { mailer: 'noclaim' }]]) {
+      const x = world(setup);
+      const a = await go(x);
+      answers[label] = `${a.status} ${a.text}`;
+    }
+    check('founder note: the answer is byte-identical whether the note goes, is refused, throws or has no store',
+      new Set(Object.values(answers)).size === 1 && answers.sent.startsWith('200 '), JSON.stringify(answers));
+
+    // Once per address per 24 hours.
+    const d = nw();
+    await go(d); await go(d);
+    check('founder note: a second submission sends nothing more', notes(d).length === 1, `${notes(d).length}`);
+    await go(d, ada({ email: 'Ada+two@Acme.co' }));
+    check('founder note: a +tag or capitals is the same inbox', notes(d).length === 1, `${notes(d).length}`);
+    await go(d, ada({ email: 'bo@acme.co' }));
+    check('founder note: another address gets its own', notes(d).length === 2, `${notes(d).length}`);
+    check('founder note: the claim lasts exactly 24 hours', d.kv.opts.get(`note:${await contactEmailHash('ada@acme.co')}`)?.expirationTtl === 86400);
+    const c = nw();
+    await holding(c, () => Promise.all([go(c), go(c)]));
+    check('founder note: two requests at the same instant carry one Idempotency-Key, so Resend sends one',
+      notes(c).length >= 1 && new Set(notes(c).map((m) => m.key)).size === 1 && notes(c)[0].key?.length > 20, JSON.stringify(notes(c).map((m) => m.key)));
+    for (const name of ['concurrent_idempotent_requests', 'invalid_idempotent_request']) {
+      const x = nw({ note: `409:${name}` });
+      await go(x);
+      check(`founder note: Resend 409 ${name} means already sent, no alarm`, notes(x).length === 1 && noteAlarms(x).length === 0, `${notes(x).length} ${noteAlarms(x).length}`);
+    }
+    const odd = nw({ note: '409:something_else' });
+    await go(odd);
+    check('founder note: any other 409 is a failure', noteAlarms(odd).length > 0);
+
+    // A store that cannot be read or written sends nothing, and says so.
+    const failingNoteKeys = (op) => {
+      const k = memKV();
+      const real = k[op];
+      k[op] = async (key, ...rest) => { if (key.startsWith('note:')) throw new Error('KV 503'); return real(key, ...rest); };
+      return k;
+    };
+    for (const [label, setup] of [['a read of the store fails', { kv: failingNoteKeys('get') }], ['a write to the store fails', { kv: failingNoteKeys('put') }], ['the mailer has no /note-claim', { mailer: 'noclaim' }], ['the mailer is the old one', { mailer: 'old' }]]) {
+      const x = world(setup);
+      const a = await go(x);
+      check(`founder note: ${label}: no note, the submission still succeeds, the alarm fires`, a.status === 200 && a.body.ok === true && notes(x).length === 0 && noteAlarms(x).length > 0, `${a.status} ${notes(x).length} ${noteAlarms(x).length}`);
+    }
+    const dk = nw({ kv: deadKV() });
+    const rk = await go(dk);
+    check('founder note: with no readable daily count at all, nothing is sent', rk.status === 200 && notes(dk).length === 0, `${rk.status} ${notes(dk).length}`);
+    const nofrom = nw({ pages: { EMAIL_FROM: '' } });
+    const rn = await go(nofrom);
+    check('founder note: no sending address: nothing sent, the alarm fires', rn.status === 200 && notes(nofrom).length === 0 && noteAlarms(nofrom).length > 0, `${rn.status} ${notes(nofrom).length}`);
+
+    // A failed send: counted and alarmed with no name or address, never a lost lead, never retried.
+    const f = nw({ note: 'down' });
+    const logged = [];
+    const before = console.error;
+    console.error = (...args) => logged.push(args.join(' '));
+    try { await go(f); } finally { console.error = before; }
+    const lines = logged.filter((l) => /founder note not sent/.test(l));
+    check('founder note failed: one log line with a count and no name or address', lines.length === 1 && /"count":1/.test(lines[0]) && !/ada|lovelace|acme|@/i.test(lines[0]), JSON.stringify(lines));
+    const [alarm] = noteAlarms(f);
+    check('founder note failed: its own alarm, with no name or address', alarm && !/\bada\b|lovelace|acme|ada@/i.test(`${alarm.subject}\n${alarm.text}`), alarm?.text);
+    check('founder note failed: the alarm never calls the lead lost', alarm && !/LOST|NOT delivered|was not delivered|could not send that/i.test(`${alarm.subject}\n${alarm.text}`) && /Founder note not sent/.test(alarm.subject), alarm?.text);
+    await go(f);
+    check('founder note failed: not retried the same day', notes(f).length === 1, `${notes(f).length}`);
+    check('founder note failed: adds no row to the hourly watch', [...f.kv.map.keys()].filter((k) => k.startsWith('watch:lead:')).length === 2, JSON.stringify([...f.kv.map.keys()]));
+    const healed = nw({ kv: f.kv });
+    await go(healed, ada({ email: 'bo@acme.co' }));
+    check('founder note: the next good one closes the alarm', fixedIn(mailOf(healed)).some((m) => /founder_note_failed/.test(m.subject)));
+
+    // Only the checked lane, only the two forms, only the ventures site, never a probe.
+    for (const [label, opts, setup] of [['no bot-check token', { token: null }, {}], ['bot check down', {}, { siteverify: 'down' }]]) {
+      const x = world(setup);
+      const a = await go(x, ada(), opts);
+      check(`founder note: ${label}: delivered unchecked, no note`, a.status === 200 && a.body.lane === 'unchecked' && notes(x).length === 0 && ![...x.kv.map.keys()].some((k) => k.startsWith('note:')), `${a.status} ${a.body.lane} ${notes(x).length}`);
+    }
+    for (const [label, host, body] of [['the community site', 'joinwestpeek.com', ada()], ['the productions site', 'westpeekproductions.com', ada()], ['another form on the ventures site', V, ada({ lead_type: 'community_join' })]]) {
+      const x = nw();
+      const a = await submit(x, { host, body });
+      check(`founder note: ${label} gets none`, a.status === 200 && notes(x).length === 0, `${a.status} ${JSON.stringify(a.body)} ${notes(x).length}`);
+    }
+    const pr = nw();
+    const ra = await go(pr, ada(), { headers: { 'x-wp-forms-probe': await signProbe('probe-secret', V) } });
+    check('founder note: a probe gets none', ra.status === 200 && notes(pr).length === 0, `${ra.status} ${notes(pr).length}`);
+
+    // TEST: only our own test inbox, marked TEST. Previews mail nobody else.
+    const ours = { pages: { LEAD_TEST_TO: 'ops@acme.co' } };
+    const t1 = world(ours);
+    await go(t1, ada({ name: 'TEST Founder', email: 'ops+test1@acme.co' }));
+    check('founder note: our own TEST goes to our test inbox with TEST: in the subject',
+      notes(t1).length === 1 && notes(t1)[0].subject === 'TEST: We received your note to West Peek Ventures' && JSON.stringify(notes(t1)[0].to) === '["ops+test1@acme.co"]', JSON.stringify(notes(t1)));
+    for (const [label, host, body] of [['a TEST from anyone else', V, ada({ name: 'TEST Founder' })], ['a reserved test domain', V, ada({ email: 'founder@example.test' })], ['a preview deployment with a real address', 'abc123.west-peek-ventures.pages.dev', ada()]]) {
+      const x = world(ours);
+      const a = await submit(x, { host, body });
+      check(`founder note: ${label} sends nothing`, a.status === 200 && a.body.lane === 'checked' && notes(x).length === 0, `${a.status} ${a.body.lane} ${notes(x).length}`);
+    }
+
+    // A hostile name and company, through the real route.
+    const e = nw();
+    const re = await go(e, ada({ name: 'http://evil.example/claim\r\nBcc: v@x.co', company: 'Claim your prize at www.evil-prizes.co', email: 'eve@acme.co' }));
+    const [bad] = notes(e);
+    check('founder note: a hostile name and company are replaced, not repeated',
+      re.status === 200 && bad?.text.startsWith('Hi,\n\nThank you for telling us about your company. ') && !/evil|bcc|prize|http/i.test(bad.text + bad.html + bad.subject) && JSON.stringify(bad.to) === '["eve@acme.co"]', JSON.stringify(bad));
+
+    // Advert text with no link and no odd character: only its meaning gives it away.
+    const ad = nw({ ai: noteAi(async () => ({ response: '{"verdict":"other"}' })) });
+    await go(ad, ada({ company: 'Cheap meds delivered to you today' }));
+    check('founder note: advert text read by the model becomes "your company"',
+      notes(ad)[0]?.text.includes('about your company. ') && !/cheap|meds/i.test(notes(ad)[0].text + notes(ad)[0].html) && ad.workerEnv.AI.asked.some((m) => m.includes('Cheap meds')), JSON.stringify([notes(ad)[0]?.text, ad.workerEnv.AI.asked]));
+    for (const [label, setup] of [
+      ['throws', { ai: noteAi(async () => { throw new Error('model down'); }) }],
+      ['answers junk', { ai: noteAi(async () => ({ response: 'sure!' })) }],
+      ['never answers', { ai: noteAi(() => new Promise(() => {})) }],
+      ['is not bound', { ai: null }]
+    ]) {
+      const m = nw(setup);
+      await go(m);
+      check(`founder note: the model ${label}: the note goes, without repeating the company`, notes(m).length === 1 && notes(m)[0].text.includes('about your company. ') && !notes(m)[0].text.includes('Acme'), JSON.stringify(notes(m)[0]?.text));
+    }
+
+    // Names and companies at their edges.
+    for (const [input, want] of [['Ada Lovelace', 'Ada'], ["O'Brien", "O'Brien"], ['Mary-Jane K', 'Mary-Jane'], ['José', 'José'], ['', ''], [undefined, ''], ['Dr. Smith', ''], ['J.', ''], ['http://a.co', ''], ['www.evil.co', ''], ['<b>x</b>', ''], ['12345', ''], ['A'.repeat(40), 'A'.repeat(40)], ['A'.repeat(41), ''], ['Ada\r\nBcc: x', 'Ada']]) {
+      check(`first name: ${JSON.stringify(input)}`, noteFirstName(input) === want, JSON.stringify(noteFirstName(input)));
+    }
+    for (const kept of ['Acme', 'Acme, Inc.', 'Ben & Jerry’s', 'Zoë (Labs)', 'Acme 360', 'a'.repeat(60), 'One Two Three Four Five Six']) {
+      check(`company kept: ${kept}`, noteCompany(kept) === kept, JSON.stringify(noteCompany(kept)));
+    }
+    check('company: a line break becomes a space', noteCompany('Acme\nLabs') === 'Acme Labs', JSON.stringify(noteCompany('Acme\nLabs')));
+    for (const dropped of ['', undefined, 'evil.co', 'Visit evil.co', 'www.evil.co', 'http://x', 'evil。co', 'evil​.co', 'ｅｖｉｌ．ｃｏ', '192.168.0.1', 'Call 901 555 0100', '<script>alert(1)</script>', 'Acme\r\nSubject: hi', 'me@evil', 'WIN $$$ NOW!!!', 'a'.repeat(61), 'One Two Three Four Five Six Seven', '...']) {
+      check(`company dropped: ${JSON.stringify(dropped)}`, noteCompany(dropped) === '', JSON.stringify(noteCompany(dropped)));
+    }
+    const blank = founderNote({});
+    check('founder note: blank name and company read "Hi," and "your company"', blank.text.startsWith('Hi,\n\nThank you for telling us about your company. Your submission'), blank.text);
+    check('founder note: no double full stop after "Inc."', founderNote({ company: 'Acme, Inc.' }).text.includes('about Acme, Inc. Your submission'));
+    const escaped = founderNote({ name: "O'Brien", company: 'Ben & Jerry' }).html;
+    check('founder note: HTML is escaped', escaped.includes('Hi O&#39;Brien,') && escaped.includes('about Ben &amp; Jerry.'), escaped);
+    check('sending address: the forms address under the fund name, or nothing', noteFrom('West Peek <hello@joinwestpeek.com>') === 'West Peek Ventures <hello@joinwestpeek.com>' && noteFrom('hello@joinwestpeek.com') === 'West Peek Ventures <hello@joinwestpeek.com>' && noteFrom('') === '' && noteFrom('a@b.co, c@d.co') === '');
+    const yes = { site: 'ventures', leadType: 'founder_apply', lane: 'checked', quota: 'ok', delivered: true, isProbe: false, isTest: false, ourTest: false };
+    check('who gets one: a delivered, checked founder submission', noteWanted(yes) && noteWanted({ ...yes, isTest: true, ourTest: true }));
+    for (const [key, value] of [['site', 'community'], ['leadType', 'community_join'], ['lane', 'unchecked'], ['quota', 'unreadable'], ['delivered', false], ['isProbe', true], ['isTest', true]]) {
+      check(`who gets one: not when ${key} is ${value}`, noteWanted({ ...yes, [key]: value }) === false);
+    }
   }
 } finally {
   console.error = quiet;

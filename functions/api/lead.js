@@ -66,6 +66,7 @@
 import {
   PROBE_HEADER, PROBE_TO, verifyProbe, incidentsFor, alarmEmail, ALARM_INTERVAL_MS, parseAddressList
 } from '../_lib/lead-delivery.mjs';
+import { sendFounderNote } from '../_lib/founder-note.mjs';
 import { recordWebInquiry } from '../_lib/pd/deal.mjs';
 import { kindOf, giveTakeOpen, giveTakeProblem, giveTakeMail, giveTakePayload, wantsNewsletter } from '../_lib/give-take.mjs';
 import { codeStoreReady, checkCode, claimCode, releaseCode } from '../_lib/email-code.mjs';
@@ -863,6 +864,12 @@ async function handlePost({ request, env, waitUntil }) {
   if (sheet === 'ok' && (formName === 'community_join' || formName === 'community_join_home')) {
     await invalidateMemberCountCache(host);
   }
+  // The founder's "it arrived" note: after our copy and the contacts save, never awaited here, so it
+  // cannot slow, change or fail this answer. _lib/founder-note.mjs decides who gets one.
+  later(sheetWrite.catch(() => {}).then(() => sendFounderNote(env, {
+    host, site: siteForHost(host), leadType: clean(fields.lead_type), email, name: clean(fields.name), company: clean(fields.company),
+    lane, quota, delivered, isProbe, ourTest, isTest: isTestInquiry(fields, request.url, env)
+  }, { callMailer: mailerReady(env) ? callMailer : null, send: sendViaResend, report: reportOutcome })));
   return json({ ok: true, ...(ourTest ? { test_inbox: true } : {}), sheet, bot_check: botCheck, lane, deck, delivered_by: delivery.deliveredBy, channels: delivery.channels, ...nosOut }, 200);
 }
 
@@ -1018,15 +1025,17 @@ export async function sendViaCloudflare(env, mail) {
 /** Channel 2: Resend. 'ok' | 'failed' | 'not_configured'. */
 export async function sendViaResend(env, mail) {
   const apiKey = clean(env.RESEND_API_KEY);
-  const from = clean(env.EMAIL_FROM);
+  const from = mail.from || clean(env.EMAIL_FROM);
   if (!apiKey || !from) return { status: 'not_configured', detail: 'resend: RESEND_API_KEY or EMAIL_FROM not set' };
   try {
     const res = await fetch('https://api.resend.com/emails', {
       method: 'POST',
-      headers: { authorization: `Bearer ${apiKey}`, 'content-type': 'application/json' },
+      headers: { authorization: `Bearer ${apiKey}`, 'content-type': 'application/json', ...(mail.idempotencyKey ? { 'Idempotency-Key': mail.idempotencyKey } : {}) },
+      ...(mail.timeoutMs ? { signal: AbortSignal.timeout(mail.timeoutMs) } : {}),
       body: JSON.stringify({
         from,
         to: [mail.to],
+        ...(mail.headers ? { headers: mail.headers } : {}),
         reply_to: mail.replyTo,
         subject: mail.subject,
         text: mail.text,
@@ -1035,7 +1044,10 @@ export async function sendViaResend(env, mail) {
       })
     });
     if (res.ok) return { status: 'ok' };
-    return { status: 'failed', detail: `resend: ${res.status} ${(await res.text().catch(() => '')).slice(0, 200)}` };
+    const raw = await res.text().catch(() => '');
+    let errorName = '';
+    try { errorName = /^[a-z_]{1,60}$/.exec(JSON.parse(raw).name)?.[0] || ''; } catch { /* no error name */ }
+    return { status: 'failed', httpStatus: res.status, errorName, detail: `resend: ${res.status} ${raw.slice(0, 200)}` };
   } catch (err) {
     return { status: 'failed', detail: `resend: ${String(err).slice(0, 200)}` };
   }
