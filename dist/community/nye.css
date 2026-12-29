@@ -20,6 +20,7 @@
 .nye-main section { scroll-margin-top: 16px; }
 .nye-hero { text-align: center; padding: 32px 0 48px; }
 .nye-hero h1 { margin: 12px 0 18px; }
+.nye-hero .nye-btn { margin: 6px; }
 .nye .nye-hero h1.nye-question { font-size: clamp(2.2rem, 8.4vw, 4.4rem); text-wrap: balance; }
 .nye-lead { max-width: 34rem; margin: 0 auto 24px; font-size: 1.05rem; }
 .nye-btn { display: inline-flex; align-items: center; justify-content: center; min-height: 48px; padding: 0 28px; border: 0; border-radius: 999px; background: var(--nye-ink); color: #fff; font: inherit; font-weight: 700; text-decoration: none; cursor: pointer; }
