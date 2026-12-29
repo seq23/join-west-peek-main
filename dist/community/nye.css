@@ -112,6 +112,7 @@
 .nye-tile p { margin: 0; }
 .nye-tile .nye-card__label { margin: 8px 0 0; padding-top: 0; }
 .nye-tile .nye-btn { margin-top: auto; }
+.nye-tile .nye-tile__fit { margin-top: 8px; }
 .nye-tile__gap { flex: 1; min-height: 14px; }
 .nye-tile__need { align-self: stretch; margin-bottom: 12px; border-left: 3px solid var(--nye-olive); padding-left: 12px; }
 .nye-tile .nye-tile__ask { font-size: 0.78rem; color: #6a6f62; }

@@ -3,8 +3,10 @@
  * test:nye-page: the built /nye page and the real forms.js in a browser at 390 and 320 px, with the goal
  * wall and the bot check faked in the page's network. Proves Scooter's changes of 27 Dec 2026:
  *   - question 1, then question 2 (required, with his placeholder) directly under it;
- *   - a goal open to introductions says "Offer help", shows what that person needs, then "I can help"; a goal
- *     closed to them (or saved before that answer) shows goal and need with no button (his change of 28 Dec);
+ *   - every card shows what that person needs before any tap, and each "Offer help" button carries his intro
+ *     note under it (his changes of 29 Dec);
+ *   - a goal open to introductions says "Offer help", then "I can help"; a goal closed to them (or saved before
+ *     that answer) shows goal and need with no button and no note (his change of 28 Dec);
  *   - a goal keeps one key until it is saved, so a retry is the same goal;
  *   - each form carries one short privacy line; the rest is in closed fold-outs at the foot of the page;
  *   - one tap sends one offer, and a double tap on "Offer help" sends none;
@@ -23,6 +25,7 @@ const DIST = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'dist
 const SENT = "Your offer to help has been sent to Scooter and the West Peek team. If it's a good fit, they'll make the connection.";
 const FAILED = 'Sorry, something went wrong. Please try again later.';
 const LINE = 'Your goal and the help you need show on the public wall. Privacy';
+const FIT = "(If Scooter and the West Peek team believe it's a fit, they'll make an intro.)";
 const TYPES = { '.html': 'text/html; charset=utf-8', '.css': 'text/css', '.js': 'text/javascript' };
 const shots = process.env.NYE_SHOTS;
 
@@ -126,18 +129,34 @@ test('the two questions, in order, both required, with his placeholder, at 390 a
   }
 });
 
-test('"Offer help" shows the need as text, then "I can help" sends one offer and says his sentence', async () => {
+test('the need shows before any tap, his note sits under each "Offer help", then "I can help" sends one offer', async () => {
   for (const width of [390, 320]) {
     const v = await visit({ width, guest: true });
     await browse(v.page);
-    assert.equal(await v.page.getByText('two labels').count(), 0, 'the need shows before it is asked for');
-    assert.equal(await v.page.locator('.nye-grid').getByRole('button', { name: 'I can help' }).count(), 0);
-    await card(v.page, 'Finish the record').getByRole('button', { name: 'Offer help' }).click();
-    assert.equal(await card(v.page, 'Finish the record').locator('.nye-tile__words').innerText(), 'Introductions to <b>two</b> labels');
-    assert.equal(v.posts.length, 0, 'showing the need sent an offer');
+    const open = card(v.page, 'Finish the record');
+    const words = open.locator('.nye-tile__words');
+    assert.equal(await open.locator('.nye-tile__ask').innerText(), 'Needs help with');
+    assert.equal(await words.isVisible(), true, 'the need is hidden until a tap');
+    assert.equal(await words.innerText(), 'Introductions to <b>two</b> labels');
+    // His words, directly under the button, smaller and lighter than the goal.
+    const under = async (name) => {
+      const note = open.locator('button + p');
+      assert.equal(await note.innerText(), FIT);
+      const button = await open.getByRole('button', { name }).boundingBox();
+      const box = await note.boundingBox();
+      assert.ok(box.y >= button.y + button.height + 4, `the note is not under "${name}"`);
+    };
+    await under('Offer help');
+    const look = (node) => ({ size: parseFloat(getComputedStyle(node).fontSize), color: getComputedStyle(node).color });
+    const note = await open.locator('button + p').evaluate(look);
+    const goal = await open.locator('.nye-card__goal').evaluate(look);
+    assert.ok(note.size < goal.size && note.color !== goal.color, `the note is not small muted text: ${JSON.stringify(note)}`);
     assert.equal(await sideways(v.page), false, `sideways at ${width}`);
-    await card(v.page, 'Finish the record').scrollIntoViewIfNeeded();
+    await open.scrollIntoViewIfNeeded();
     await shot(v.page, `wall-need-${width}`);
+    await open.getByRole('button', { name: 'Offer help' }).click();
+    await under('I can help');
+    assert.equal(v.posts.length, 0, 'the first tap sent an offer');
     await v.page.waitForTimeout(600);
     await card(v.page, 'Finish the record').getByRole('button', { name: 'I can help' }).click();
     await v.page.getByRole('heading', { name: SENT, exact: true }).waitFor();
@@ -162,6 +181,8 @@ test('a goal not open to introductions shows the goal and its need, and no "Offe
     assert.equal(await card(v.page, goal).getByRole('button').count(), 0, `${goal} offers a button`);
   }
   assert.equal(await card(v.page, 'Run a marathon').locator('.nye-tile__words').innerText(), 'x'.repeat(180));
+  // One note for the one button: a card that takes no offer promises no intro.
+  assert.equal(await v.page.locator('.nye-grid').getByText(FIT, { exact: true }).count(), 1);
   assert.equal(await v.page.locator('.nye-grid').getByRole('button', { name: 'Offer help' }).count(), 1);
   await shot(v.page, 'closed-goals-390');
   assert.deepEqual(v.posts, []);
