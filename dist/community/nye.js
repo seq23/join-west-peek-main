@@ -8,7 +8,6 @@
   var ENDPOINT = '/api/nye-goal';
   var SPEED = 30; // px a second
   var GAP = 24;
-  var DOUBLE_TAP_MS = 500;
   var DESCRIPTORS = { creative: 'A creative', entrepreneur: 'An entrepreneur', professional: 'A professional', student: 'A student', investor: 'An investor' };
 
   var wall = document.querySelector('[data-wall]');
@@ -45,7 +44,7 @@
   var helping = false; // Network OS can save answers and offers
   var me = remembered(); // { ref, email, first, goal, label, open, told, offered: [goal_id] }
   var sending = null; // the card an offer is being sent for
-  var opened = {}; // goal_id -> when its "Offer help" was tapped, so the button now reads "I can help"
+  var toAdd = false; // a visitor with nothing saved tapped "Offer help": back on the wall, the goal form opens
   var gone = false; // the remembered goal is no longer known, so the form comes back on the wall
   var addedLine = ''; // said under the added goal whatever buttons show; empty once there is nothing to add
 
@@ -198,8 +197,11 @@
 
   // "See who you can help" is offered only to a guest who said they are open to helping.
   function canHelp() { return !!(helping && me && me.ref && me.open); }
+  // A visitor with nothing saved in this browser (from the New Year email, say) can still look: an offer
+  // then starts with their own goal, because Network OS sends an offer from a goal on the wall.
+  function canBrowse() { return canHelp() || !!(helping && !me); }
   function showHelpButtons() {
-    each('[data-browse-open]', function (button) { button.hidden = !canHelp(); });
+    each('[data-browse-open]', function (button) { button.hidden = !canBrowse(); });
     each('[data-done-back]', function (button) { button.hidden = canHelp(); });
     say('[data-done-line]', canHelp() ? 'Now, someone up there could use you.' : 'Thanks for putting it out there.');
     // A guest with a goal is led to helping, never asked to add one again.
@@ -278,6 +280,7 @@
     form.hidden = true;
     added.hidden = false;
     document.getElementById('add-title').hidden = true;
+    document.querySelector('[data-add-first]').hidden = true;
     say('[data-added-title]', title);
     document.querySelector('[data-forget]').hidden = !returning;
     showHelpButtons();
@@ -308,11 +311,10 @@
     item.appendChild(el('p', 'nye-card__label', entry.label));
     if (entry.matched) item.appendChild(el('p', 'nye-card__matched', 'Matched'));
     item.appendChild(el('span', 'nye-tile__gap'));
-    var sent = me.offered.indexOf(entry.goal_id) !== -1;
+    var sent = !!me && me.offered.indexOf(entry.goal_id) !== -1;
     var busy = !!sending && sending.goal_id === entry.goal_id;
     // Only an explicit yes opens a goal to offers; one saved before that answer is closed.
     var closed = entry.open_to_intros !== true;
-    var tapped = !!opened[entry.goal_id] || sent || busy;
     var need = null;
     // Every card says what it needs before any tap (Scooter, 29 Dec 2026). A goal with no need to show
     // (an older one) shows the goal alone.
@@ -325,22 +327,15 @@
     }
     // A closed goal shows what it needs and takes no offer. One already sent from here still says so.
     if (closed && !sent && !busy) return item;
-    var button = el('button', 'nye-btn', sent ? '\u2713 Offer sent' : busy ? 'Sending\u2026' : tapped ? 'I can help' : 'Offer help');
+    var button = el('button', 'nye-btn', sent ? '\u2713 Offer sent' : busy ? 'Sending\u2026' : 'Offer help');
     button.type = 'button';
-    button.disabled = sent || (tapped && !!sending);
+    button.disabled = sent || !!sending;
     var fit = el('p', 'nye-hint nye-tile__fit', '(If Scooter and the West Peek team believe it\'s a fit, they\'ll make an intro.)');
     fit.id = 'nye-fit-' + place;
     button.setAttribute('aria-describedby', need ? need.id + ' ' + fit.id : fit.id);
+    // One tap sends (Scooter, 29 Dec 2026); a second tap while it sends does nothing, the button is off.
     button.addEventListener('click', function () {
-      if (!tapped) {
-        opened[entry.goal_id] = Date.now();
-        var next = tile(entry, place);
-        grid.replaceChild(next, item);
-        next.querySelector('button').focus({ preventScroll: true });
-        return;
-      }
-      // The second half of a double tap on "Offer help" must not send an offer nobody read.
-      if (Date.now() - (opened[entry.goal_id] || 0) < DOUBLE_TAP_MS) return;
+      if (!me) { toAdd = true; window.history.back(); return; }
       offer(entry);
     });
     item.appendChild(button);
@@ -348,7 +343,6 @@
     return item;
   }
   function showGrid() {
-    if (!me) return;
     var role = filter.value;
     var shown = helpable().filter(function (g) { return !role || g.role === role; });
     while (grid.firstChild) grid.removeChild(grid.firstChild);
@@ -384,6 +378,19 @@
     hold();
     if (!open) {
       if (gone) { gone = false; forget(); } else render(false);
+      if (toAdd) {
+        toAdd = false;
+        if (!me && form && !form.hidden) {
+          document.querySelector('[data-add-first]').hidden = false;
+          // They just tapped "Offer help", so the helping box starts ticked; they can untick it.
+          if (form.elements.offer_opt_in) form.elements.offer_opt_in.checked = true;
+          // After the browser puts back the wall's scroll from before "Who can you help".
+          setTimeout(function () {
+            document.getElementById('add').scrollIntoView({ block: 'start' });
+            form.elements.name.focus({ preventScroll: true });
+          }, 60);
+        }
+      }
       return;
     }
     say('[data-browse-title]', named('Who can you help', '?'));
@@ -401,7 +408,7 @@
   });
   document.querySelector('[data-browse-close]').addEventListener('click', function () { window.history.back(); });
   window.addEventListener('popstate', function (event) {
-    showBrowse(!!(me && event.state && event.state.nyeBrowse));
+    showBrowse(!!(canBrowse() && event.state && event.state.nyeBrowse));
   });
 
   // This goal's own random value, kept until it is saved, so a retry (even after a reload) is the same goal.
