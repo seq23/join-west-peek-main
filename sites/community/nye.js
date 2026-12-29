@@ -413,6 +413,7 @@
     var entry = wanted;
     wanted = null;
     sendWanted.hidden = true;
+    document.querySelector('[data-wanted-goal]').hidden = true;
     if (!entry || !canHelp()) return;
     openBrowse();
     offer(entry);
@@ -483,7 +484,10 @@
     document.querySelector('[data-card-held]').hidden = !waiting;
     showHelpButtons();
     sendWanted.hidden = !(wanted && canHelp());
-    if (!sendWanted.hidden) sendWanted.textContent = 'Send your offer to help with ' + quoted(wanted.goal);
+    // The goal they picked is said in full above a short button (a goal runs to 180 characters).
+    var wantedLine = document.querySelector('[data-wanted-goal]');
+    wantedLine.hidden = sendWanted.hidden;
+    if (!sendWanted.hidden) wantedLine.textContent = 'You offered to help with ' + quoted(wanted.goal) + '. One tap sends it.';
     // One main button: with the offer waiting, telling more becomes the quieter choice.
     pop.querySelector('[data-step="card"] [data-tell-more]').className = sendWanted.hidden ? 'nye-btn nye-full' : 'nye-link nye-under';
     // A moment for the card to float in behind the pop-up.

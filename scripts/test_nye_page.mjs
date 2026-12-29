@@ -321,13 +321,29 @@ test('a visitor with nothing saved can see who to help, and "Offer help" leads t
     await v.page.locator('[data-step="card"]').getByRole('button', { name: /see who you can help/i }).waitFor();
     assert.equal(await v.page.locator('[data-add-first]').isHidden(), true);
     // The goal they tapped is one tap away, and that tap sends the offer to it.
-    const again = v.page.locator('[data-step="card"]').getByRole('button', { name: 'Send your offer to help with \u201cFinish the record\u201d' });
+    const again = v.page.locator('[data-step="card"]').getByRole('button', { name: 'Send your offer', exact: true });
+    assert.equal(await v.page.locator('[data-wanted-goal]').innerText(), 'You offered to help with \u201cFinish the record\u201d. One tap sends it.');
     await again.click();
     await v.page.getByRole('heading', { name: SENT, exact: true }).waitFor();
     assert.equal(v.posts.length, 2);
     assert.equal(v.posts[1].goal_id, 'goal_new');
     assert.equal(v.posts[1].ref, 'sub_0123456789ab');
     await shot(v.page, `sent-after-add-${width}`);
+    // A long goal keeps the button to two lines at most.
+    const long = { ...WALL, goals: [{ ...WALL.goals[0], goal: 'Finish the record and take it on a twelve city tour with a full band and a documentary crew' }] };
+    const w = await visit({ width, wall: long });
+    await w.page.locator('.nye-hero').getByRole('button', { name: 'See who you can help' }).click();
+    await w.page.locator('.nye-grid .nye-tile').first().getByRole('button', { name: 'Offer help' }).click();
+    await w.page.locator('[data-add-first]').waitFor();
+    w.reply = saved;
+    await addGoal(w.page);
+    const button = w.page.locator('[data-offer-wanted]');
+    await button.waitFor();
+    assert.ok((await w.page.locator('[data-wanted-goal]').innerText()).includes('documentary crew'), 'the goal is not said in full');
+    assert.ok(await button.evaluate((el) => el.getBoundingClientRect().height <= 56), `the button wraps at ${width}`);
+    assert.equal(await sideways(w.page), false);
+    await shot(w.page, `wanted-long-${width}`);
+    await w.context.close();
     assert.deepEqual(v.errors, []);
     await v.context.close();
   }
