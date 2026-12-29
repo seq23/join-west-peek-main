@@ -22,7 +22,7 @@
 // Reachable from the three Pages projects by the service binding FORMS_MAILER; no route and no
 // workers.dev URL. Every call must also carry FORMS_MAILER_SECRET (x-forms-mailer-secret).
 import {
-  applyOutcome, alarmEmail, fixedEmail, alarmAvoids, incidentsFor, parseAddressList, signProbe, PROBE_HEADER, PROBE_TO
+  applyOutcome, alarmEmail, fixedEmail, alarmAvoids, incidentsFor, parseAddressList, signProbe, PROBE_HEADER, PROBE_TO, noticeHtml
 } from '../../../functions/_lib/lead-delivery.mjs';
 import { isCompanyName, screenEntry } from '../../../functions/_lib/lead-screen.mjs';
 import { drainFounderDeals, fileFounderDeal } from '../../../functions/_lib/founder-deal.mjs';
@@ -183,10 +183,13 @@ export async function sendResend(env, msg, fetchImpl = fetch) {
   const res = await fetchImpl('https://api.resend.com/emails', {
     method: 'POST',
     headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' },
-    body: JSON.stringify({ from, to: [msg.to], subject: msg.subject, text: msg.text, ...(msg.replyTo ? { reply_to: msg.replyTo } : {}) })
+    body: JSON.stringify({ from, to: [msg.to], subject: msg.subject, text: msg.text, ...(msg.html ? { html: msg.html } : {}), ...(msg.replyTo ? { reply_to: msg.replyTo } : {}) })
   });
   if (!res.ok) throw new Error(`resend ${res.status} ${(await res.text().catch(() => '')).slice(0, 200)}`);
 }
+
+/** The Worker's own mails are written as text; they leave with an HTML part too, like the lead notices. */
+const withHtml = (mail) => ({ ...mail, html: noticeHtml(mail.subject, mail.text) });
 
 /**
  * An alarm to every FORMS_ALARM_TO address, each one separately: through the channel that did not
@@ -205,8 +208,8 @@ export async function sendAlarm(env, mail, avoid, fetchImpl = fetch) {
     const errors = [];
     for (const ch of order) {
       try {
-        if (ch === 'cloudflare') await sendCloudflare(env, { ...mail, to: addr });
-        else await sendResend(env, { ...mail, to: addr }, fetchImpl);
+        if (ch === 'cloudflare') await sendCloudflare(env, { ...withHtml(mail), to: addr });
+        else await sendResend(env, { ...withHtml(mail), to: addr }, fetchImpl);
         via = ch;
         break;
       } catch (err) {
@@ -228,8 +231,8 @@ export async function sendWatchMail(env, mail, fetchImpl = fetch) {
   const errors = [];
   for (const ch of ['cloudflare', 'resend']) {
     try {
-      if (ch === 'cloudflare') await sendCloudflare(env, mail);
-      else await sendResend(env, mail, fetchImpl);
+      if (ch === 'cloudflare') await sendCloudflare(env, withHtml(mail));
+      else await sendResend(env, withHtml(mail), fetchImpl);
       return ch;
     } catch (err) { errors.push(`${ch}: ${String(err && err.message ? err.message : err).slice(0, 160)}`); }
   }

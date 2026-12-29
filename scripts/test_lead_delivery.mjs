@@ -9,7 +9,7 @@
  */
 import { pathToFileURL } from 'node:url';
 import { resolve } from 'node:path';
-import { signProbe } from '../functions/_lib/lead-delivery.mjs';
+import { noticeHtml, signProbe } from '../functions/_lib/lead-delivery.mjs';
 import worker from '../workers/forms-mailer/src/index.js';
 import { contactEmailHash } from '../functions/_lib/lead-watch.mjs';
 import { readFileSync, readdirSync, writeFileSync, mkdtempSync, chmodSync } from 'node:fs';
@@ -271,6 +271,7 @@ try {
     const alarms = alarmsIn(w.sent.resend);
     check('primary down: one alarm per address, not two', alarms.length === 3, `${alarms.length} alarm emails`);
     check('primary down: alarm names the code and says the lead was delivered', alarms.every((m) => /cloudflare_failed/.test(m.subject) && /still reached the inbox/.test(m.text)));
+    check('primary down: every alarm carries an HTML copy', alarms.length > 0 && alarms.every((m) => String(m.html || '').startsWith('<!doctype html>')), JSON.stringify(alarms.map((m) => String(m.html || '').slice(0, 40))));
     const rec = JSON.parse((await w.kv.get('incident:cloudflare_failed')) || '{}');
     check('primary down: incident counts both submissions', rec.count === 2 && rec.delivered === 2 && rec.lost === 0, JSON.stringify(rec));
 
@@ -1341,6 +1342,7 @@ try {
     const rdOld = await submit(dOld, { host: V, body: founder() });
     const oldAlarm = alarmsIn(dOld.sent.resend).filter((m) => /sheet_failed/.test(m.subject));
     check('sheet door down + outdated alarm Worker: sheet_failed alarmed from the site', rdOld.body.ok === true && oldAlarm.length > 0, JSON.stringify({ subjects: dOld.sent.resend.map((m) => m.subject) }));
+    check('sheet door down + outdated alarm Worker: the alarm from the site carries an HTML copy', oldAlarm.length > 0 && oldAlarm.every((m) => String(m.html || '').startsWith('<!doctype html>')), JSON.stringify(oldAlarm.map((m) => String(m.html || '').slice(0, 40))));
     const direct = alarmsIn(d.sent.resend).filter((m) => /older code/.test(m.text || ''));
     check('sheet door down + current alarm Worker: no second alarm from the site', direct.length === 0, JSON.stringify({ subjects: d.sent.resend.map((m) => m.subject) }));
 
@@ -2060,6 +2062,43 @@ if (verb === 'list') {
     const part = await said(removeFounderHandoffsByEmail(storeFor(queue.kv), 'ada'));
     check('delete my info: a failed list or delete throws, and part of an address removes nothing', noList === 'threw KV list 500' && noDelete === 'threw KV delete 500' && part.startsWith('threw') && held(queue).length === 3, `${noList} | ${noDelete} | ${part}`);
   }
+  // 40. A notice Gmail will not take for bot mail (29 Dec 2026: real ones sat in Spam with SPF, DKIM
+  //     and DMARC passing): the subject says who it is from, and the same words go as HTML too.
+  {
+    const unescaped = (h) => String(h || '').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, '&');
+    const notice = async (body, opts = {}) => {
+      const w = world(opts.world);
+      const r = await submit(w, { host: opts.host || 'joinwestpeek.com', headers: opts.headers || {}, body: { email: 'dana@harborfund.invalid', lead_type: 'community_join', ...body } });
+      return { w, r, m: allLeads(w)[0] || {} };
+    };
+
+    for (const [lane, down] of [['cloudflare', {}], ['resend', { cloudflare: 'down' }]]) {
+      const { m } = await notice({ name: "Dana O'Reyes", organization: 'Harbor & Fund', message: 'We build <b>tools</b>.' }, { world: down });
+      check(`notice (${lane}): subject says who it is from`, m.subject === "New enquiry from joinwestpeek.com: Dana O'Reyes, Harbor & Fund", m.subject);
+      check(`notice (${lane}): goes as HTML too, with the same words`, /^<!doctype html>/.test(m.html || '') && unescaped(m.html).includes(m.text) && unescaped(m.html).includes(m.subject), String(m.html).slice(0, 200));
+      check(`notice (${lane}): visitor markup is shown, never rendered`, (m.html || '').includes('We build &lt;b&gt;tools&lt;/b&gt;.') && !(m.html || '').includes('<b>tools'), m.html);
+      check(`notice (${lane}): fits a phone and stays readable in dark mode`, /<meta name="viewport" content="width=device-width/.test(m.html || '') && /<meta name="color-scheme" content="light dark">/.test(m.html || ''), String(m.html).slice(0, 300));
+      check(`notice (${lane}): text part still ends where the backfill cuts it`, /\n\nSubmitted from: https:\/\/joinwestpeek\.com\/api\/lead$/.test(m.text || ''), m.text);
+    }
+
+    // The subject carries a visitor's name and company into <title> and <h1>: both escape it.
+    const hostile = noticeHtml('A </title><script>x</script> B', 'body');
+    check('notice: markup in the subject is shown, never rendered', !hostile.includes('<script>') && hostile.split('A &lt;/title&gt;&lt;script&gt;x&lt;/script&gt; B').length === 3, hostile);
+
+    const links = await notice({ name: 'Win at https://spam.example', company: 'spam.example' });
+    check('notice: a link is never put in the subject', links.m.subject === 'New enquiry from joinwestpeek.com', links.m.subject);
+    const same = await notice({ name: 'Acme', company: 'Acme' });
+    check('notice: the same word twice is said once', same.m.subject === 'New enquiry from joinwestpeek.com: Acme', same.m.subject);
+    for (const word of ['probe', 'Ignore', 'New inquiry', 'tests']) {
+      const sorted = await notice({ name: `Dana ${word}`, organization: 'Harbor Fund' });
+      check(`notice: "${word}" never reaches the subject the inbox filters read`, sorted.m.subject === 'New enquiry from joinwestpeek.com: Harbor Fund', sorted.m.subject);
+    }
+    const marked = await notice({ name: 'TEST Dana', organization: 'West Peek' });
+    check('notice: a marked test is TEST once, then the company', marked.m.subject === 'TEST: New enquiry from joinwestpeek.com: West Peek', marked.m.subject);
+    const probe = await notice({ email: 'os@joinwestpeek.com', name: 'Dana Reyes', lead_type: 'probe' }, { headers: { 'x-wp-forms-probe': await signProbe('probe-secret', 'joinwestpeek.com') } });
+    check('notice: a probe keeps its own exact subject', probe.m.subject === '[probe] New enquiry from joinwestpeek.com', probe.m.subject);
+  }
+
 } finally {
   console.error = quiet;
   console.log = loud;
