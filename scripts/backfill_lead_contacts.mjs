@@ -34,7 +34,7 @@
 import { createSign } from 'node:crypto';
 import { readFileSync, readdirSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
-import { networkSheetPayload, writesToSheet, isTestInquiry, previewContactsDoor, looksLikeEmail, DECK_NOT_ATTACHED_LINE, DECK_ATTACHED_SUFFIX, DEAL_FLOW_UNCHECKED_LINE, DEAL_FLOW_SPAM_LINE } from '../functions/api/lead.js';
+import { networkSheetPayload, writesToSheet, isTestInquiry, previewRoute, looksLikeEmail, DECK_NOT_ATTACHED_LINE, DECK_ATTACHED_SUFFIX, DEAL_FLOW_UNCHECKED_LINE, DEAL_FLOW_SPAM_LINE } from '../functions/api/lead.js';
 
 export const DOOR = 'https://network.joinwestpeek.com/api/intake/site-form';
 const SUBJECTS = ['New enquiry from', 'New Community Viability Assessment'];
@@ -154,7 +154,9 @@ export function planBackfill(mails, contactEmails, forms = FORMS, { replayPrevie
     if (!parsed) { counts.not_a_field_list += 1; continue; }
     if (parsed.ambiguous) { counts.held_back_ambiguous += 1; counts.held_back_why[parsed.ambiguous] = (counts.held_back_why[parsed.ambiguous] || 0) + 1; continue; }
     // The only TEST: mail replayed: a real person on a branch preview (no test marker of their own).
-    const neverSaved = testSubject && previewContactsDoor(parsed.fields, env, parsed.requestUrl);
+    // Only the community preview host: the site RUNBOOK's replay covers.
+    const neverSaved = testSubject && previewRoute(env, parsed.fields, parsed.requestUrl).preview === 'real'
+      && new URL(parsed.requestUrl).hostname.toLowerCase().endsWith('.west-peek-community.pages.dev');
     if (testSubject && !neverSaved) { counts.test_subject += 1; continue; }
     const form = parsed.fields.lead_type || parsed.fields.lead_source || 'unknown';
     if (!writesToSheet(parsed.site, form)) { counts.not_sheet_bound += 1; continue; }
