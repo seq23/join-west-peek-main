@@ -5,11 +5,13 @@
  *   - question 1, then question 2 (required, with his placeholder) directly under it;
  *   - every card shows what that person needs before any tap, and each "Offer help" button carries his intro
  *     note under it (his changes of 29 Dec);
- *   - a goal open to introductions says "Offer help", then "I can help"; a goal closed to them (or saved before
+ *   - a goal open to introductions says "Offer help" and one tap sends (29 Dec); a goal closed to them (or saved before
  *     that answer) shows goal and need with no button and no note (his change of 28 Dec);
  *   - a goal keeps one key until it is saved, so a retry is the same goal;
  *   - each form carries one short privacy line; the rest is in closed fold-outs at the foot of the page;
- *   - one tap sends one offer, and a double tap on "Offer help" sends none;
+ *   - one tap sends one offer, and a double tap still sends only one;
+ *   - a visitor with nothing saved (from the New Year email) sees "See who you can help", and "Offer help"
+ *     takes them to add their own goal first (29 Dec);
  *   - sent says his sentence, and every failure says his one line and nothing else.
  *
  *   node scripts/test_nye_page.mjs            (set NYE_SHOTS=<folder> to keep screenshots)
@@ -55,11 +57,12 @@ const base = `http://127.0.0.1:${server.address().port}`;
 const browser = await chromium.launch();
 
 /** A fresh visitor (or a remembered guest) on /nye. `answer` is what a POST gets back. */
-async function visit({ width = 390, guest = false, block = null, answer = () => ({ status: 200, body: { ok: true } }) } = {}) {
+async function visit({ width = 390, guest = false, wall = WALL, block = null, answer = () => ({ status: 200, body: { ok: true } }) } = {}) {
   const context = await browser.newContext({ viewport: { width, height: 844 } });
   const page = await context.newPage();
   const posts = [];
   const errors = [];
+  const handle = {}; // handle.reply, when set, answers the POSTs from then on
   page.on('pageerror', (e) => errors.push(e.message));
   await page.route((url) => url.origin !== base, (route) => (
     route.request().url().startsWith('https://challenges.cloudflare.com/')
@@ -68,23 +71,23 @@ async function visit({ width = 390, guest = false, block = null, answer = () => 
   await page.route('**/api/**', async (route) => {
     const request = route.request();
     if (!request.url().includes('/api/nye-goal')) return route.abort();
-    if (request.method() === 'GET') return route.fulfill({ json: WALL });
+    if (request.method() === 'GET') return route.fulfill({ json: wall });
     // forms.js sends FormData (multipart); read it the way the server would.
     const type = request.headers()['content-type'] || '';
     posts.push(type.includes('json') ? request.postDataJSON()
       : Object.fromEntries(await new Response(request.postDataBuffer(), { headers: { 'content-type': type } }).formData()));
-    const reply = answer();
+    const reply = (handle.reply || answer)();
     if (!reply) return route.abort('failed');
     return route.fulfill({ status: reply.status, json: reply.body });
   });
   if (block) await page.route(block, (route) => route.abort());
   if (guest) {
-    await context.addInitScript(() => window.localStorage.setItem('wp-nye-me', JSON.stringify(
-      { ref: 'sub_0123456789ab', email: 'sam@example.test', first: 'Sam', goal: 'Mine', label: 'A student in Austin', open: true, offered: [] })));
+    const me = { ref: 'sub_0123456789ab', email: 'sam@example.test', first: 'Sam', goal: 'Mine', label: 'A student in Austin', open: true, offered: [], ...(guest === true ? {} : guest) };
+    await context.addInitScript((kept) => window.localStorage.setItem('wp-nye-me', kept), JSON.stringify(me));
   }
   await page.goto(`${base}/nye`);
   await page.locator('[data-wall-list] .nye-card__goal').first().waitFor();
-  return { page, context, posts, errors };
+  return Object.assign(handle, { page, context, posts, errors });
 }
 
 const sideways = (page) => page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth);
@@ -94,11 +97,9 @@ async function browse(page) {
   await page.locator('.nye-hero').getByRole('button', { name: 'See who you can help' }).click();
   await card(page, 'Finish the record').waitFor();
 }
-/** Open a card, wait past the double-tap guard, and press "I can help". */
+/** One tap on "Offer help" sends the offer. */
 async function offer(page, goal) {
   await card(page, goal).getByRole('button', { name: 'Offer help' }).click();
-  await page.waitForTimeout(600);
-  await card(page, goal).getByRole('button', { name: 'I can help' }).click();
 }
 const said = (page) => page.locator('[data-offer-form] [data-form-status]');
 
@@ -129,7 +130,7 @@ test('the two questions, in order, both required, with his placeholder, at 390 a
   }
 });
 
-test('the need shows before any tap, his note sits under each "Offer help", then "I can help" sends one offer', async () => {
+test('the need shows before any tap, his note sits under each "Offer help", and one tap sends one offer', async () => {
   for (const width of [390, 320]) {
     const v = await visit({ width, guest: true });
     await browse(v.page);
@@ -155,10 +156,6 @@ test('the need shows before any tap, his note sits under each "Offer help", then
     await open.scrollIntoViewIfNeeded();
     await shot(v.page, `wall-need-${width}`);
     await open.getByRole('button', { name: 'Offer help' }).click();
-    await under('I can help');
-    assert.equal(v.posts.length, 0, 'the first tap sent an offer');
-    await v.page.waitForTimeout(600);
-    await card(v.page, 'Finish the record').getByRole('button', { name: 'I can help' }).click();
     await v.page.getByRole('heading', { name: SENT, exact: true }).waitFor();
     assert.equal(v.posts.length, 1);
     assert.equal(v.posts[0].goal_id, 'goal_new');
@@ -280,17 +277,105 @@ test('the goal form tells Network OS its sender saw that the need is public', as
   await v.context.close();
 });
 
-test('a double tap on "Offer help" sends nothing', async () => {
+test('a double tap on "Offer help" sends one offer, not two', async () => {
   const v = await visit({ guest: true });
   await browse(v.page);
   await card(v.page, 'Finish the record').getByRole('button', { name: 'Offer help' }).dblclick();
-  // A second tap that does land on the new button, as fast as a double tap, sends nothing either.
-  await card(v.page, 'Finish the record').getByRole('button', { name: 'I can help' }).click();
-  await v.page.waitForTimeout(700);
-  assert.equal(v.posts.length, 0, 'a double tap sent an offer nobody had read');
-  await card(v.page, 'Finish the record').getByRole('button', { name: 'I can help' }).click();
   await v.page.getByRole('heading', { name: SENT, exact: true }).waitFor();
+  await v.page.waitForTimeout(500);
   assert.equal(v.posts.length, 1);
+  await v.context.close();
+});
+
+test('a visitor with nothing saved can see who to help, and "Offer help" leads to adding their goal first', async () => {
+  for (const width of [390, 320]) {
+    const v = await visit({ width });
+    await browse(v.page);
+    const open = card(v.page, 'Finish the record');
+    assert.equal(await open.locator('.nye-tile__words').innerText(), 'Introductions to <b>two</b> labels');
+    assert.equal(await v.page.locator('[data-browse-title]').innerText(), 'Who can you help?');
+    assert.equal(await sideways(v.page), false, `sideways at ${width}`);
+    await shot(v.page, `browse-new-visitor-${width}`);
+    await open.getByRole('button', { name: 'Offer help' }).click();
+    await v.page.locator('[data-add-first]').waitFor();
+    assert.equal(await v.page.locator('[data-browse]').isHidden(), true);
+    await v.page.waitForFunction(() => document.activeElement && document.activeElement.id === 'nye-name');
+    // The form is on screen, not only focused somewhere below.
+    assert.equal(await v.page.evaluate(() => { const r = document.getElementById('nye-name').getBoundingClientRect(); return r.top >= 0 && r.bottom <= window.innerHeight; }), true, `the form is off screen at ${width}`);
+    assert.equal(await v.page.locator('[data-add-first]').isVisible(), true);
+    assert.equal(v.posts.length, 0, 'an offer went out with no goal behind it');
+    await shot(v.page, `add-first-${width}`);
+    assert.equal(await v.page.getByLabel('I\u2019m open to helping someone with theirs.').isChecked(), true, 'the helping box is not ticked');
+    assert.equal(await v.page.getByLabel('Introduce me to people who could help with my goal.').isChecked(), false);
+    // Their goal saves, and the next step leads straight to helping.
+    await v.page.getByLabel('Email', { exact: true }).first().fill('test@example.test');
+    await v.page.getByLabel('Name', { exact: true }).fill('TEST Person');
+    await v.page.getByLabel('City', { exact: true }).fill('Atlanta');
+    await v.page.getByLabel('What do you want to accomplish in 2027?', { exact: true }).fill('TEST goal');
+    await v.page.getByLabel('What specifically do you need help with most to accomplish that goal?', { exact: true }).fill('TEST need');
+    v.reply = saved;
+    await v.page.getByRole('button', { name: 'Add your goal to the wall' }).click();
+    await v.page.locator('[data-step="card"]').waitFor();
+    assert.equal(v.posts.length, 1);
+    assert.equal(v.posts[0]?.offer_opt_in, 'yes');
+    await v.page.locator('[data-step="card"]').getByRole('button', { name: /see who you can help/i }).waitFor();
+    assert.equal(await v.page.locator('[data-add-first]').isHidden(), true);
+    // The goal they tapped is one tap away, and that tap sends the offer to it.
+    const again = v.page.locator('[data-step="card"]').getByRole('button', { name: 'Send your offer', exact: true });
+    assert.equal(await v.page.locator('[data-wanted-goal]').innerText(), 'Want to help with \u201cFinish the record\u201d? One tap sends your offer.');
+    await again.click();
+    await v.page.getByRole('heading', { name: SENT, exact: true }).waitFor();
+    assert.equal(v.posts.length, 2);
+    assert.equal(v.posts[1].goal_id, 'goal_new');
+    assert.equal(v.posts[1].ref, 'sub_0123456789ab');
+    await shot(v.page, `sent-after-add-${width}`);
+    // A long goal keeps the button to two lines at most.
+    const long = { ...WALL, goals: [{ ...WALL.goals[0], goal: 'Finish the record and take it on a twelve city tour with a full band and a documentary crew' }] };
+    const w = await visit({ width, wall: long });
+    await w.page.locator('.nye-hero').getByRole('button', { name: 'See who you can help' }).click();
+    await w.page.locator('.nye-grid .nye-tile').first().getByRole('button', { name: 'Offer help' }).click();
+    await w.page.locator('[data-add-first]').waitFor();
+    w.reply = saved;
+    await addGoal(w.page);
+    const button = w.page.locator('[data-offer-wanted]');
+    await button.waitFor();
+    assert.ok((await w.page.locator('[data-wanted-goal]').innerText()).includes('documentary crew'), 'the goal is not said in full');
+    assert.ok(await button.evaluate((el) => el.getBoundingClientRect().height <= 56), `the button wraps at ${width}`);
+    assert.equal(await sideways(w.page), false);
+    await shot(w.page, `wanted-long-${width}`);
+    await w.context.close();
+    assert.deepEqual(v.errors, []);
+    await v.context.close();
+  }
+});
+
+test('no "See who you can help" with offers off, or for a guest who said they are not open to helping', async () => {
+  for (const [what, options] of [
+    ['offers off, nothing saved', { wall: { ...WALL, features: ['help'] } }],
+    ['offers off, a guest', { wall: { ...WALL, features: ['help'] }, guest: true }],
+    ['a guest not open to helping', { guest: { open: false } }]
+  ]) {
+    const v = await visit(options);
+    await v.page.waitForTimeout(300);
+    assert.equal(await v.page.getByRole('button', { name: /see who you can help/i }).filter({ visible: true }).count(), 0, what);
+    assert.deepEqual(v.errors, [], what);
+    await v.context.close();
+  }
+});
+
+test('after a reload on "Who can you help", back to the wall and "Offer help" still work', async () => {
+  const v = await visit();
+  await browse(v.page);
+  await v.page.reload();
+  await v.page.locator('[data-wall-list] .nye-card__goal').first().waitFor();
+  await browse(v.page);
+  await v.page.getByRole('button', { name: 'Back to the wall' }).click();
+  await v.page.locator('[data-browse]').waitFor({ state: 'hidden' });
+  await browse(v.page);
+  await card(v.page, 'Finish the record').getByRole('button', { name: 'Offer help' }).click();
+  await v.page.locator('[data-add-first]').waitFor();
+  assert.equal(await v.page.locator('[data-browse]').isHidden(), true);
+  assert.deepEqual(v.errors, []);
   await v.context.close();
 });
 
@@ -319,7 +404,7 @@ test('every failed offer says the one line and nothing else', async () => {
     if (what === 'the door is down') {
       // The line is on screen where the thumb is, and the offer can be tried again.
       assert.equal(await said(v.page).evaluate((el) => { const r = el.getBoundingClientRect(); return r.top >= 0 && r.bottom <= window.innerHeight; }), true);
-      assert.equal(await card(v.page, 'Finish the record').getByRole('button', { name: 'I can help' }).isEnabled(), true);
+      assert.equal(await card(v.page, 'Finish the record').getByRole('button', { name: 'Offer help' }).isEnabled(), true);
       await shot(v.page, 'failed-390');
     }
     assert.deepEqual(v.errors, [], what);
