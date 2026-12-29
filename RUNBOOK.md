@@ -64,7 +64,8 @@ His words pinned by `first-run`: the privacy line under the forms, "Learn more a
 - **Introductions and offers (Scooter, 28 Dec 2026, replaces 27 Dec's "every goal takes offers"):** a goal whose sender
   did not tick introductions (or saved before that answer was sent) shows its goal and need with no "Offer help" button,
   and Network OS refuses an offer on it (`not_open`). Offers already saved are kept.
-  An open goal's card says "Offer help"; that shows what they need, and then "I can help", one tap: the sender is named by their goal's reference and email,
+  Every card shows its need before any tap, and the intro note sits under the button (Scooter, 29 Dec 2026).
+  An open goal's card says "Offer help"; that turns it into "I can help", one tap: the sender is named by their goal's reference and email,
   Network OS takes the rest from that record and flags it, with the need, on the partner's goals sheet. The offer
   says one line when sent and one line when it fails, whatever the cause (no address). The partner makes every introduction by hand and
   marks it Matched. No offer approval, no message to the owner, no offer or match totals, no automated intro emails.

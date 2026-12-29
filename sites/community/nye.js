@@ -45,7 +45,7 @@
   var helping = false; // Network OS can save answers and offers
   var me = remembered(); // { ref, email, first, goal, label, open, told, offered: [goal_id] }
   var sending = null; // the card an offer is being sent for
-  var opened = {}; // goal_id -> when its "Offer help" was tapped, so the need is showing
+  var opened = {}; // goal_id -> when its "Offer help" was tapped, so the button now reads "I can help"
   var gone = false; // the remembered goal is no longer known, so the form comes back on the wall
   var addedLine = ''; // said under the added goal whatever buttons show; empty once there is nothing to add
 
@@ -312,10 +312,11 @@
     var busy = !!sending && sending.goal_id === entry.goal_id;
     // Only an explicit yes opens a goal to offers; one saved before that answer is closed.
     var closed = entry.open_to_intros !== true;
-    var shown = closed || !!opened[entry.goal_id] || sent || busy;
+    var tapped = !!opened[entry.goal_id] || sent || busy;
     var need = null;
-    // A goal with no need to show (an older one) shows the goal alone.
-    if (shown && entry.need) {
+    // Every card says what it needs before any tap (Scooter, 29 Dec 2026). A goal with no need to show
+    // (an older one) shows the goal alone.
+    if (entry.need) {
       need = el('div', 'nye-tile__need');
       need.id = 'nye-need-' + place;
       need.appendChild(el('p', 'nye-tile__ask', 'Needs help with'));
@@ -324,12 +325,14 @@
     }
     // A closed goal shows what it needs and takes no offer. One already sent from here still says so.
     if (closed && !sent && !busy) return item;
-    var button = el('button', 'nye-btn', sent ? '\u2713 Offer sent' : busy ? 'Sending\u2026' : shown ? 'I can help' : 'Offer help');
+    var button = el('button', 'nye-btn', sent ? '\u2713 Offer sent' : busy ? 'Sending\u2026' : tapped ? 'I can help' : 'Offer help');
     button.type = 'button';
-    button.disabled = sent || (shown && !!sending);
-    if (need) button.setAttribute('aria-describedby', need.id);
+    button.disabled = sent || (tapped && !!sending);
+    var fit = el('p', 'nye-hint nye-tile__fit', '(If Scooter and the West Peek team believe it\'s a fit, they\'ll make an intro.)');
+    fit.id = 'nye-fit-' + place;
+    button.setAttribute('aria-describedby', need ? need.id + ' ' + fit.id : fit.id);
     button.addEventListener('click', function () {
-      if (!shown) {
+      if (!tapped) {
         opened[entry.goal_id] = Date.now();
         var next = tile(entry, place);
         grid.replaceChild(next, item);
@@ -341,6 +344,7 @@
       offer(entry);
     });
     item.appendChild(button);
+    item.appendChild(fit);
     return item;
   }
   function showGrid() {
