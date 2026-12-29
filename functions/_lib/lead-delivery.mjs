@@ -72,7 +72,7 @@ const PROJECT_ALIASES = ['west-peek-community.pages.dev', 'join-west-peek-main.p
  * the live site). A preview raises no alarm and no "fixed" email (29 Dec 2026): it is logged.
  */
 export function isBranchPreview(hostname) {
-  const host = String(hostname || '').toLowerCase();
+  const host = String(hostname || '').toLowerCase().replace(/\.$/, '');
   return host.endsWith('.pages.dev') && !PROJECT_ALIASES.includes(host) && host.split('.').length >= 4;
 }
 

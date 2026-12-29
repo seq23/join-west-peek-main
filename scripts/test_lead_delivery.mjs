@@ -1992,7 +1992,7 @@ if (verb === 'list') {
     const mixed = world();
     mixed.wpos.mode = 'busy';
     await mixed.kv.put('founder:sub_1_livewait', JSON.stringify({ ...handoff, submission_id: 'sub_1_livewait', host: V }), { expiration: 1000 });
-    await mixed.kv.put('founder:sub_1_prevwait', JSON.stringify({ ...handoff, submission_id: 'sub_1_prevwait', host: 'fix-x.west-peek-ventures.pages.dev' }), { expiration: 2000 });
+    await mixed.kv.put('founder:sub_1_prevwait', JSON.stringify({ ...handoff, submission_id: 'sub_1_prevwait', host: 'fix-x.west-peek-ventures.pages.dev.' }), { expiration: 2000 });
     const mixedSends = [];
     await drainFounderDeals(mixed.workerEnv, { send: async (m) => { mixedSends.push(m); return { sent: 1 }; } });
     check('founder deal: a preview waiting behind a live one leaves the live alarm in place', mixedSends.length === 1 && /founder_deal_waiting on westpeek\.ventures/.test(mixedSends[0].subject), mixedSends.map((m) => m.subject).join());
@@ -2116,7 +2116,8 @@ if (verb === 'list') {
 
   // 41. Previews raise no alarm and no "fixed" email (29 Dec 2026); the live hosts are unchanged.
   {
-    const PREVIEWS = ['work-wpc.west-peek-community.pages.dev', 'fix-x.west-peek-ventures.pages.dev', 'abc123.west-peek-productions.pages.dev', 'fix-x.join-west-peek-main.pages.dev'];
+    const DOTTED_PREVIEW = 'fix-x.west-peek-ventures.pages.dev.';
+    const PREVIEWS = ['work-wpc.west-peek-community.pages.dev', 'fix-x.west-peek-ventures.pages.dev', 'abc123.west-peek-productions.pages.dev', 'fix-x.join-west-peek-main.pages.dev', DOTTED_PREVIEW];
     const LIVE = ['joinwestpeek.com', 'westpeek.ventures', 'westpeekproductions.com', 'west-peek-community.pages.dev'];
     const mails = (w) => [...alarmsIn(w.sent.cloudflare), ...alarmsIn(w.sent.resend), ...fixedIn(w.sent.cloudflare), ...fixedIn(w.sent.resend)];
     const noDoor = { WP_NETWORK_OS_INTAKE_URL: '' };
@@ -2147,7 +2148,7 @@ if (verb === 'list') {
       check(`live ${host}: alarms and then says fixed, to all three`, alarmed === 6 && mails(w).length === 12, `${alarmed} ${mails(w).length}`);
     }
     // The direct Resend path, used when the Worker cannot be reached.
-    for (const [host, want] of [[PREVIEWS[0], 0], ['joinwestpeek.com', 9]]) {
+    for (const [host, want] of [[PREVIEWS[0], 0], [DOTTED_PREVIEW, 0], ['joinwestpeek.com', 9]]) {
       const w = world();
       globalThis.fetch = w.fetchStub;
       try { await lead.reportOutcome({ ...w.pagesEnv, FORMS_MAILER: undefined }, broken(host)); } finally { globalThis.fetch = realFetch; }
@@ -2161,9 +2162,11 @@ if (verb === 'list') {
     const notes = world();
     await report(notes, note(PREVIEWS[1], 'failed'));
     check('preview founder note failure opens no incident and sends no alarm', !notes.kv.map.has(noteKey) && mails(notes).length === 0);
+    await report(notes, note(DOTTED_PREVIEW, 'failed'));
+    check('preview founder note failure with a trailing dot opens no incident and sends no alarm', !notes.kv.map.has(noteKey) && mails(notes).length === 0);
     await report(notes, note('westpeek.ventures', 'failed'));
     check('live founder note failure sends an alarm to all three', notes.kv.map.has(noteKey) && mails(notes).length === 3);
-    await report(notes, note(PREVIEWS[1], 'ok'));
+    await report(notes, note(DOTTED_PREVIEW, 'ok'));
     check('preview founder note success leaves the live incident open and sends no Fixed', notes.kv.map.has(noteKey) && mails(notes).length === 3);
     await report(notes, note('westpeek.ventures', 'ok'));
     check('live founder note success clears the incident and sends Fixed to all three', !notes.kv.map.has(noteKey) && mails(notes).length === 6);
