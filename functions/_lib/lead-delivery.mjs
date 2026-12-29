@@ -65,6 +65,23 @@ export const INCIDENTS = {
 // A held founder application is retried by itself (once a day is enough); every refusal is its own founder.
 export const ALARM_INTERVAL_FOR = { cloudflare_unverified: 24 * 60 * 60 * 1000, founder_deal_waiting: 24 * 60 * 60 * 1000, founder_deal_refused: 0 };
 
+const PROJECT_ALIASES = ['west-peek-community.pages.dev', 'join-west-peek-main.pages.dev', 'west-peek-ventures.pages.dev', 'west-peek-productions.pages.dev'];
+
+/**
+ * <branch or hash>.<project>.pages.dev: a preview deployment, never a project's bare alias (which is
+ * the live site). A preview raises no alarm and no "fixed" email (29 Dec 2026): it is logged.
+ */
+export function isBranchPreview(hostname) {
+  const host = String(hostname || '').toLowerCase();
+  return host.endsWith('.pages.dev') && !PROJECT_ALIASES.includes(host) && host.split('.').length >= 4;
+}
+
+/** A preview's outcome, in the log only: codes, host and form, never visitor data. */
+export function logPreviewOutcome(outcome) {
+  const codes = incidentsFor(outcome);
+  if (codes.length) console.log(`OUTPUT preview alarm not sent ${JSON.stringify({ host: outcome.host, form: outcome.form || 'unknown', codes })}`);
+}
+
 /** What a lead submission's outcome says is broken. */
 export function incidentsFor(outcome) {
   const codes = [];
@@ -129,6 +146,11 @@ export function parseAddressList(value) {
 export async function applyOutcome(store, outcome, now = Date.now()) {
   const alarms = [];
   const fixed = [];
+  // A preview neither opens nor closes an incident: the records are the live sites'.
+  if (isBranchPreview(outcome.host)) {
+    logPreviewOutcome(outcome);
+    return { alarms, fixed };
+  }
   const failing = incidentsFor(outcome);
   for (const code of failing) {
     const key = `incident:${code}`;

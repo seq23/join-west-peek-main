@@ -64,7 +64,8 @@
  */
 
 import {
-  PROBE_HEADER, PROBE_TO, verifyProbe, incidentsFor, alarmEmail, ALARM_INTERVAL_MS, parseAddressList, noticeHtml
+  PROBE_HEADER, PROBE_TO, verifyProbe, incidentsFor, alarmEmail, ALARM_INTERVAL_MS, parseAddressList, noticeHtml,
+  isBranchPreview, logPreviewOutcome
 } from '../_lib/lead-delivery.mjs';
 import { sendFounderNote, noteCompany } from '../_lib/founder-note.mjs';
 import { recordWebInquiry } from '../_lib/pd/deal.mjs';
@@ -202,18 +203,11 @@ export function writesToSheet(hostname, form) {
  *      production run removes if it is ever found there);
  *   2. the host is localhost or a branch preview, never a project's bare pages.dev alias.
  */
-const PROJECT_ALIASES = ['west-peek-community.pages.dev', 'join-west-peek-main.pages.dev', 'west-peek-ventures.pages.dev', 'west-peek-productions.pages.dev'];
 export function mayReturnTestCode(env, hostname) {
   if (String(env?.GIVE_TAKE_PREVIEW_LINKS || '').trim() !== 'on') return false;
   const host = String(hostname || '').toLowerCase();
   if (host === 'localhost' || host === '127.0.0.1') return true;
   return isBranchPreview(host);
-}
-
-/** <branch or hash>.<project>.pages.dev, never a project's bare alias (which is the live site). */
-function isBranchPreview(hostname) {
-  const host = String(hostname || '').toLowerCase();
-  return host.endsWith('.pages.dev') && !PROJECT_ALIASES.includes(host) && host.split('.').length >= 4;
 }
 
 /**
@@ -1199,6 +1193,12 @@ export async function deliver(env, mail, { both = false } = {}) {
  * out from here through Resend instead (deduped per code per hour, per data centre).
  */
 export async function reportOutcome(env, outcome) {
+  // Stopped here as well as in the Worker: the Worker deploys by hand, and the direct Resend path below
+  // does not go through it.
+  if (isBranchPreview(outcome.host)) {
+    logPreviewOutcome(outcome);
+    return 'preview_logged';
+  }
   const incidents = incidentsFor(outcome);
   if (mailerReady(env)) {
     try {

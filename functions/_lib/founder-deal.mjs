@@ -13,7 +13,7 @@
  * hand-off arrives, so trying twice is safe. Nothing here emails a founder, and no alarm, log or
  * report carries a name, an address or a company.
  */
-import { applyOutcome, alarmEmail, fixedEmail } from './lead-delivery.mjs';
+import { applyOutcome, alarmEmail, fixedEmail, isBranchPreview } from './lead-delivery.mjs';
 import { removalAddress, wholeAddress } from './lead-screen.mjs';
 
 export const FOUNDER_FORMS = ['founder_apply', 'founder_pitch'];
@@ -165,7 +165,11 @@ export async function drainFounderDeals(env, { send, waitMs = DRAIN_WAIT_MS, now
     }
     const result = await knock(env, handoff, waitMs);
     count[result.state] += 1;
-    if (result.state === 'waiting') { stuck = about(handoff, `reason ${result.reason}`); continue; }
+    if (result.state === 'waiting') {
+      // A held preview entry raises no alarm, so it must not stand in for a held live one.
+      if (!stuck || !isBranchPreview(handoff.host)) stuck = about(handoff, `reason ${result.reason}`);
+      continue;
+    }
     if (result.state === 'refused' && !(await alarm(env, { ...about(handoff, `reason ${result.reason}`), founder_deal: 'refused' }, send, now))) continue;
     try { await env.ALARMS.delete(key); } catch { /* answered "duplicate" next hour */ }
   }

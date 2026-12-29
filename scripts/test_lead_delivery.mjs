@@ -1988,6 +1988,15 @@ if (verb === 'list') {
     await drainFounderDeals(long.workerEnv, { send });
     check('founder deal: the next pass clears it and says so', held(long).length === 0 && sends.length === 1 && /Fixed: founder_deal_waiting/.test(sends[0].subject), sends.map((m) => m.subject).join());
 
+    // A preview's hand-off raises no alarm, so one waiting behind a live one must not silence the live one.
+    const mixed = world();
+    mixed.wpos.mode = 'busy';
+    await mixed.kv.put('founder:sub_1_livewait', JSON.stringify({ ...handoff, submission_id: 'sub_1_livewait', host: V }), { expiration: 1000 });
+    await mixed.kv.put('founder:sub_1_prevwait', JSON.stringify({ ...handoff, submission_id: 'sub_1_prevwait', host: 'fix-x.west-peek-ventures.pages.dev' }), { expiration: 2000 });
+    const mixedSends = [];
+    await drainFounderDeals(mixed.workerEnv, { send: async (m) => { mixedSends.push(m); return { sent: 1 }; } });
+    check('founder deal: a preview waiting behind a live one leaves the live alarm in place', mixedSends.length === 1 && /founder_deal_waiting on westpeek\.ventures/.test(mixedSends[0].subject), mixedSends.map((m) => m.subject).join());
+
     // Stuck rows never keep the others from a try: oldest first, then on from where the last hour stopped.
     // Ten old rows stay busy and sort LAST by name; a newer one sorts first. The list comes four keys at a time.
     const many = world();
@@ -2099,6 +2108,48 @@ if (verb === 'list') {
     check('notice: a probe keeps its own exact subject', probe.m.subject === '[probe] New enquiry from joinwestpeek.com', probe.m.subject);
   }
 
+
+  // 41. Previews raise no alarm and no "fixed" email (29 Dec 2026); the live hosts are unchanged.
+  {
+    const PREVIEWS = ['work-wpc.west-peek-community.pages.dev', 'fix-x.west-peek-ventures.pages.dev', 'abc123.west-peek-productions.pages.dev', 'fix-x.join-west-peek-main.pages.dev'];
+    const LIVE = ['joinwestpeek.com', 'westpeek.ventures', 'westpeekproductions.com', 'west-peek-community.pages.dev'];
+    const mails = (w) => [...alarmsIn(w.sent.cloudflare), ...alarmsIn(w.sent.resend), ...fixedIn(w.sent.cloudflare), ...fixedIn(w.sent.resend)];
+    const noDoor = { WP_NETWORK_OS_INTAKE_URL: '' };
+    const realFetch = globalThis.fetch;
+    // Straight to the Worker's /report, as a preview copy built before this change does.
+    const report = async (w, outcome) => {
+      globalThis.fetch = w.fetchStub;
+      try { await worker.fetch(new Request('https://mailer.test/report', { method: 'POST', headers: { 'content-type': 'application/json', 'x-forms-mailer-secret': 'mailer-secret' }, body: JSON.stringify(outcome) }), w.workerEnv); } finally { globalThis.fetch = realFetch; }
+    };
+    const broken = (host) => ({ host, form: 'community_join', delivered: true, delivered_by: 'resend', channels: { cloudflare: 'failed' }, sheet: 'not_configured' });
+    const works = (host) => ({ host, form: 'community_join', delivered: true, delivered_by: 'cloudflare', channels: { cloudflare: 'ok' }, sheet: 'ok' });
+    for (const host of PREVIEWS) {
+      const w = world({ cloudflare: 'down', pages: noDoor });
+      const r = await submit(w, { host, body: { email: 'founder@example.test', name: 'TEST Founder', lead_type: 'community_join' } });
+      await report(w, broken(host));
+      check(`preview ${host}: the entry is still delivered, with no alarm and no incident`, r.status === 200 && mails(w).length === 0 && ![...w.kv.map.keys()].some((k) => k.startsWith('incident:')), `${r.status} ${mails(w).length}`);
+      // A live incident is open; a preview working does not close it.
+      await report(w, broken('joinwestpeek.com'));
+      const before = mails(w).length;
+      await report(w, works(host));
+      check(`preview ${host}: sends no "fixed" and leaves the live incident open`, mails(w).length === before && w.kv.map.has('incident:sheet_not_configured'));
+    }
+    for (const host of LIVE) {
+      const w = world({ cloudflare: 'up' });
+      await report(w, broken(host));
+      const alarmed = mails(w).length;
+      await report(w, works(host));
+      check(`live ${host}: alarms and then says fixed, to all three`, alarmed === 6 && mails(w).length === 12, `${alarmed} ${mails(w).length}`);
+    }
+    // The direct Resend path, used when the Worker cannot be reached.
+    for (const [host, want] of [[PREVIEWS[0], 0], ['joinwestpeek.com', 6]]) {
+      const w = world();
+      globalThis.fetch = w.fetchStub;
+      try { await lead.reportOutcome({ ...w.pagesEnv, FORMS_MAILER: undefined }, broken(host)); } finally { globalThis.fetch = realFetch; }
+      // cloudflare_failed, sheet_not_configured and mailer_unreachable, three addresses each.
+      check(`mailer unreachable, ${host}: ${want ? 'alarms directly' : 'sends nothing'}`, mails(w).length === (want ? 9 : 0), `${mails(w).length}`);
+    }
+  }
 } finally {
   console.error = quiet;
   console.log = loud;

@@ -634,6 +634,10 @@ full why: `functions/_lib/lead-delivery.mjs`; guard: `npm run test:lead` (`scrip
   It goes out through a channel that did not fail, at most once per problem per hour (KV
   `west-peek-forms-alarms`), and a "Fixed" email follows once a later submission proves it healthy.
   If the Worker itself cannot be reached, `lead.js` sends the alarm through Resend directly.
+- **Previews never alarm** (29 Dec 2026): a `<branch or hash>.<project>.pages.dev` host sends no
+  problem or "Fixed" email and opens or closes no incident; it logs `OUTPUT preview alarm not sent`.
+  The bare `<project>.pages.dev` alias and the live domains alarm as before. The Worker's half covers
+  older preview copies too, once `npm run mailer:deploy` has run.
 - **The probe**: the Worker's cron runs at 8 AM Central (`0 13,14 * * *` UTC; `probeSitesFor()`
   keeps only the run that is 8 AM in Chicago): westpeek.ventures **every day** (Sequoia, 7 Nov
   2026), all three sites on Mondays. It POSTs to `/api/lead` with a signed `x-wp-forms-probe` header (HMAC-SHA256 over `t.host`, secret
