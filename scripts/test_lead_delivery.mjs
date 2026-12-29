@@ -619,18 +619,25 @@ try {
     const t = world({ cloudflare: 'down' });
     await submit(t, { host: 'work-wpc.west-peek-productions.pages.dev', body: { ...body, organization: '', need_type: 'Other', need_other: 'A gala film', initiative: '' } });
     const tm = t.sent.resend.find((x) => /New inquiry/.test(x.subject)) || {};
-    check('inquiry: a preview submission is TEST in the subject', tm.subject === 'TEST: New inquiry: Dana Reyes', tm.subject);
+    // 29 Dec 2026: a preview host never makes a real person TEST.
+    check('inquiry: a real person on a preview is not TEST and gets the live dashboard', tm.subject === 'New inquiry: Dana Reyes' && (tm.text || '').includes('https://westpeekproductions.com/dashboard/inquiries') && !(tm.text || '').includes('pages.dev/dashboard'), tm.subject);
     check('inquiry: an empty field is left out, not shown blank', !/Organization:/.test(tm.text || '') && /Needs: Something else: A gala film\n/.test(tm.text || ''), tm.text);
-    check('inquiry: on a preview the link opens that preview\'s Inquiries', (tm.text || '').includes('https://work-wpc.west-peek-productions.pages.dev/dashboard/inquiries'));
+    const tt = world({ cloudflare: 'down' });
+    await submit(tt, { host: 'work-wpc.west-peek-productions.pages.dev', body: { ...body, name: 'TEST Preview', organization: '' } });
+    const ttm = tt.sent.resend.find((x) => /New inquiry/.test(x.subject)) || {};
+    check('inquiry: a marked test on a preview is TEST and opens that preview\'s Inquiries', ttm.subject === 'TEST: New inquiry: TEST Preview' && (ttm.text || '').includes('https://work-wpc.west-peek-productions.pages.dev/dashboard/inquiries'), ttm.subject);
     // Scooter, 19 Nov 2026: "confirm new inquiry emails link to the live dashboard, not the preview address".
     const live = 'https://westpeekproductions.com/dashboard/inquiries';
     const hosts = ['westpeekproductions.com', 'www.westpeekproductions.com', 'productions.joinwestpeek.com', 'productions.westpeek.co', 'westpeek-productions.com', 'west-peek-productions.pages.dev'];
     const linked = hosts.map((h) => lead.productionsInquiryMail({ name: 'Dana Reyes', email: 'dana@harborfund.org' }, `https://${h}/api/lead`));
     check('inquiry: every production host links to the live dashboard, never its own host', linked.every((x) => x.dashboard === live && x.text.includes(live) && x.html.includes(`href="${live}"`)), linked.map((x) => x.dashboard).join(' '));
-    const pv = lead.productionsInquiryMail({ name: 'Dana Reyes', email: 'dana@harborfund.org' }, 'https://work-wpc.west-peek-productions.pages.dev/api/lead');
-    check('inquiry: only a branch preview links to itself, and it is marked TEST', pv.dashboard === 'https://work-wpc.west-peek-productions.pages.dev/dashboard/inquiries' && pv.test === true && /^TEST: /.test(pv.subject));
+    const pvUrl = 'https://work-wpc.west-peek-productions.pages.dev/api/lead';
+    const pv = lead.productionsInquiryMail({ name: 'TEST Dana', email: 'dana@harborfund.org' }, pvUrl);
+    const pvReal = lead.productionsInquiryMail({ name: 'Dana Reyes', email: 'dana@harborfund.org' }, pvUrl);
+    check('inquiry: only a marked test on a branch preview links to the preview, and it is marked TEST', pv.dashboard === 'https://work-wpc.west-peek-productions.pages.dev/dashboard/inquiries' && pv.test === true && /^TEST: /.test(pv.subject)
+      && pvReal.dashboard === live && pvReal.test === false && !/^TEST/.test(pvReal.subject));
     {
-      // TEST only in capitals (name or organization), a reserved domain, or a preview host: never a real
+      // TEST only in capitals (name or organization), a reserved domain, or localhost: never a real
       // person whose name or address merely contains "test" (the hourly watch never alerts a TEST lead).
       const prod = 'https://westpeek.ventures/api/lead';
       const real = [
@@ -658,7 +665,37 @@ try {
         ['west-peek-ventures', 'west-peek-community', 'west-peek-productions', 'join-west-peek-main'].every((h) =>
           !lead.isTestInquiry({ name: 'Celeste Moore', email: 'celeste@gmail.com' }, `https://${h}.pages.dev/api/lead`)
           && lead.isTestInquiry({ name: 'TEST Claude', email: 'celeste@gmail.com' }, `https://${h}.pages.dev/api/lead`)));
-      check('inquiry: any preview host is TEST whatever the name', lead.isTestInquiry({ name: 'Celeste Moore', email: 'celeste@gmail.com' }, 'https://abc.west-peek-ventures.pages.dev/api/lead'));
+      const celeste = { name: 'Celeste Moore', email: 'celeste@gmail.com' };
+      check('inquiry: a preview host never makes a real person TEST; a marked name there, and localhost, are TEST',
+        !lead.isTestInquiry(celeste, 'https://abc.west-peek-ventures.pages.dev/api/lead')
+        && !lead.isTestInquiry(celeste, 'https://work-old.west-peek-community.pages.dev/api/lead')
+        && lead.isTestInquiry({ ...celeste, name: 'TEST Celeste' }, 'https://abc.west-peek-ventures.pages.dev/api/lead')
+        && lead.isTestInquiry(celeste, 'http://localhost:8788/api/lead'));
+    }
+    {
+      // 29 Dec 2026: a real visitor signed up on a stale preview, which carries no contacts door
+      // address, and was never written to the sheet.
+      const door = 'https://network.joinwestpeek.com/api/intake/site-form';
+      const on = async (name, { host = 'work-old.west-peek-community.pages.dev', pages = { WP_NETWORK_OS_INTAKE_URL: '' } } = {}) => {
+        const w = world({ pages });
+        const inner = w.fetchStub;
+        const hits = [];
+        w.fetchStub = (u, i) => {
+          if (!String(u).startsWith('https://network.joinwestpeek.com/')) return inner(u, i);
+          hits.push(String(u));
+          return inner('https://intake.example.test/api/intake/site-form', i);
+        };
+        const r = await submit(w, { host, body: { email: 'visitor@gmail.com', name, lead_type: 'community_join' } });
+        return { r, hits, w };
+      };
+      const realOne = await on('Real Visitor');
+      check('preview: a real person with no intake address is saved through the production door', realOne.r.status === 200 && realOne.hits.length === 1 && realOne.hits[0] === door && realOne.w.sheet.length === 1, JSON.stringify({ status: realOne.r.status, hits: realOne.hits, saved: realOne.w.sheet.length }));
+      const testOne = await on('TEST Preview Visitor');
+      check('preview: a marked test never reaches the production door', testOne.hits.length === 0 && testOne.w.sheet.length === 0, JSON.stringify(testOne.hits));
+      const own = await on('Real Visitor', { pages: {} });
+      check('preview: its own intake address wins when it has one', own.hits.length === 0 && own.w.sheet.length === 1, JSON.stringify(own.hits));
+      const elsewhere = ['https://joinwestpeek.com/api/lead', 'https://west-peek-community.pages.dev/api/lead', 'https://work-old.west-peek-community.pages.dev.evil.test/api/lead', 'http://localhost:8788/api/lead'];
+      check('preview: only a branch preview of this project falls back', elsewhere.every((u) => lead.previewContactsDoor({ name: 'Real Visitor', email: 'visitor@gmail.com' }, {}, u) === ''), elsewhere.map((u) => lead.previewContactsDoor({ name: 'Real Visitor', email: 'visitor@gmail.com' }, {}, u)).join(','));
     }
     check('inquiry: a test address on production is TEST too', lead.isTestInquiry({ email: 'scooter+x@example.test', name: 'Scooter' }, 'https://westpeekproductions.com/api/lead') && !lead.isTestInquiry({ email: 'a@testament.org', name: 'Testament Fund' }, 'https://westpeekproductions.com/api/lead'));
 
