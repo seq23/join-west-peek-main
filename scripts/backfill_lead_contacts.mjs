@@ -14,7 +14,10 @@
  *
  * --replay-preview (needs --since and --until): until 29 Dec 2026 a preview copy of the community
  * site marked every person TEST and saved nothing. With this flag a `TEST:` mail whose "Submitted
- * from" is a branch preview, and whose own fields carry no test marker, is replayed like any other.
+ * from" is a branch preview, and whose own fields carry no test marker, is replayed, even when the
+ * person is already a contact from another form (that sign-up itself was never recorded on it). It
+ * is meant for mail from before the fix; a later preview mail was already saved, and replaying it
+ * only adds the same tags and notes to the same contact.
  *
  * Run under the west-peek-os vault (GSC_SERVICE_ACCOUNT_JSON: Gmail read-only by delegation;
  * GOOGLE_APPROVALPREP_SERVICE_ACCOUNT_JSON: Sheets read-only; WP_NETWORK_OS_GOOGLE_SHEET_ID;
@@ -151,13 +154,16 @@ export function planBackfill(mails, contactEmails, forms = FORMS, { replayPrevie
     if (!parsed) { counts.not_a_field_list += 1; continue; }
     if (parsed.ambiguous) { counts.held_back_ambiguous += 1; counts.held_back_why[parsed.ambiguous] = (counts.held_back_why[parsed.ambiguous] || 0) + 1; continue; }
     // The only TEST: mail replayed: a real person on a branch preview (no test marker of their own).
-    if (testSubject && !previewContactsDoor(parsed.fields, env, parsed.requestUrl)) { counts.test_subject += 1; continue; }
+    const neverSaved = testSubject && previewContactsDoor(parsed.fields, env, parsed.requestUrl);
+    if (testSubject && !neverSaved) { counts.test_subject += 1; continue; }
     const form = parsed.fields.lead_type || parsed.fields.lead_source || 'unknown';
     if (!writesToSheet(parsed.site, form)) { counts.not_sheet_bound += 1; continue; }
     if (isTestInquiry(parsed.fields, parsed.requestUrl, env)) { counts.test_submission += 1; continue; }
     const email = String(parsed.fields.email || '').trim().toLowerCase();
     if (!looksLikeEmail(email)) { counts.no_valid_email += 1; continue; }
-    if (contactEmails.has(email)) { counts.already_saved += 1; continue; }
+    // Already a contact from another form is not "this sign-up saved": a preview sign-up that never reached the door
+    // is sent anyway. The door adds its tags and answers to the one contact, and ignores a repeat of the same mail.
+    if (contactEmails.has(email) && !neverSaved) { counts.already_saved += 1; continue; }
     counts.to_replay += 1;
     replay.push({ id: mail.id, email, at: parsed.submittedAt, payload: networkSheetPayload(parsed.fields, parsed.site, `sub_backfill_${mail.id}`) });
   }

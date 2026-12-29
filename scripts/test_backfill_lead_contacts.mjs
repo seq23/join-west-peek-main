@@ -122,6 +122,10 @@ for (const line of [DEAL_FLOW_UNCHECKED_LINE, DEAL_FLOW_SPAM_LINE]) {
     eq([off.counts.test_subject, off.replay.length], [4, 0], 'without the flag every TEST: mail is left alone');
     const on = planBackfill(previewMails, new Set(), undefined, { replayPreview: true });
     eq(on.replay.map((r) => r.id), ['p1'], 'with the flag only the real person on a branch preview is replayed');
+    const known = planBackfill(previewMails.slice(0, 1), new Set(['real@visitor.example.co']), undefined, { replayPreview: true });
+    eq([known.replay.map((r) => r.id), known.counts.already_saved], [['p1'], 0], 'a preview sign-up that never reached the door is replayed even when the person is already a contact');
+    const sent = planBackfill([{ ...previewMails[0], id: 'p5', subject: 'New join request' }], new Set(['real@visitor.example.co']), undefined, { replayPreview: true });
+    eq([sent.replay.length, sent.counts.already_saved], [0, 1], 'a mail that was never marked TEST keeps the already-a-contact rule');
     eq([on.counts.test_subject, on.counts.to_replay], [3, 1], 'marked, reserved and real-domain TEST: mails stay counted as test');
   }
   eq(doorMailCount(counts), 8, 'mails that went through the door: all but the probe, the non-field-list and the off-sheet (productions) one; TEST ones did');
