@@ -3,7 +3,7 @@
 // Network OS check door and a recording mailer. Every outage ends as a named stop or an alert, never a
 // silent pass; every alert is emailed once (a missing lead, or an outage, at most once a day).
 // Run in CI by .github/workflows/entity-validation.yml ("Hourly lead watch").
-import worker, { sendWatchMail } from '../workers/forms-mailer/src/index.js';
+import worker, { sendWatchMail, sendAlarm } from '../workers/forms-mailer/src/index.js';
 import {
   runLeadWatch, watchAlive, recordLead, recordProbe, contactEmailHash, WATCH_CRON, ALIVE_CRON, CONTACT_AFTER_MS, LOST_AFTER_MS
 } from '../functions/_lib/lead-watch.mjs';
@@ -318,9 +318,20 @@ for (const [why, opts, extra, reason] of [['down', { cfDown: true }, {}, 'CF_UNR
   const fetchImpl = async (u, init) => { resend.push(JSON.parse(init.body)); return Response.json({ id: 'r' }); };
   const via = await sendWatchMail({ EMAIL: { send: async () => { throw new Error('destination address is not a verified address'); } }, RESEND_API_KEY: 're', EMAIL_FROM: 'West Peek <hello@joinwestpeek.com>' }, { to: OWNER, subject: 's', text: 't' }, fetchImpl);
   check('sendWatchMail: an unverified Cloudflare address falls back to Resend', via === 'resend' && resend.length === 1 && resend[0].to[0] === OWNER);
+  check('sendWatchMail: the backup copy carries HTML with the same words', /^<!doctype html>.*<p [^>]*>t<\/p>/.test(resend[0].html || ''), JSON.stringify(resend[0]));
+  const direct = [];
+  await sendWatchMail({ EMAIL: { send: async (m) => { direct.push(m); } } }, { to: OWNER, subject: 's', text: 't <b>' }, fetchImpl);
+  check('sendWatchMail: the Cloudflare copy carries HTML, with markup shown and never rendered', /^<!doctype html>.*t &lt;b&gt;<\/p>/.test(direct[0]?.html || '') && direct[0].text === 't <b>', JSON.stringify(direct[0]));
   let threw = false;
   try { await sendWatchMail({ EMAIL: null, RESEND_API_KEY: '' }, { to: OWNER, subject: 's', text: 't' }, fetchImpl); } catch { threw = true; }
   check('sendWatchMail: both channels down throws (the watch records ALERT_NOT_SENT)', threw);
+  const alarms = []; const oldLog = console.log; console.log = quiet;
+  try {
+    await sendAlarm({ EMAIL: { send: async (m) => { alarms.push(m); } }, FORMS_ALARM_TO: 'alarm@example.test' }, { subject: 's', text: 't' }, null, fetchImpl);
+    await sendAlarm({ RESEND_API_KEY: 're', EMAIL_FROM: 'West Peek <hello@joinwestpeek.com>', FORMS_ALARM_TO: 'alarm@example.test' }, { subject: 's', text: 't' }, 'cloudflare', fetchImpl);
+  } finally { console.log = oldLog; }
+  check('sendAlarm: the Cloudflare copy carries HTML with the same words', /^<!doctype html>.*<p [^>]*>t<\/p>/.test(alarms[0]?.html || ''), JSON.stringify(alarms[0]));
+  check('sendAlarm: the backup copy carries HTML with the same words', /^<!doctype html>.*<p [^>]*>t<\/p>/.test(resend.at(-1)?.html || ''), JSON.stringify(resend.at(-1)));
 }
 
 // 15. Lost to the watch: Cloudflare's 200 answers per site and whole hour vs the ledger's accepted

@@ -64,9 +64,9 @@
  */
 
 import {
-  PROBE_HEADER, PROBE_TO, verifyProbe, incidentsFor, alarmEmail, ALARM_INTERVAL_MS, parseAddressList
+  PROBE_HEADER, PROBE_TO, verifyProbe, incidentsFor, alarmEmail, ALARM_INTERVAL_MS, parseAddressList, noticeHtml
 } from '../_lib/lead-delivery.mjs';
-import { sendFounderNote } from '../_lib/founder-note.mjs';
+import { sendFounderNote, noteCompany } from '../_lib/founder-note.mjs';
 import { recordWebInquiry } from '../_lib/pd/deal.mjs';
 import { kindOf, giveTakeOpen, giveTakeProblem, giveTakeMail, giveTakePayload, wantsNewsletter } from '../_lib/give-take.mjs';
 import { codeStoreReady, checkCode, claimCode, releaseCode } from '../_lib/email-code.mjs';
@@ -867,15 +867,20 @@ async function handlePost({ request, env, waitUntil }) {
   // A productions inquiry is read on Scooter's phone (Scooter, 15 Nov 2026): his own layout, no
   // empty or tracking lines, a link to Inquiries. Every other site keeps its raw field list.
   const inquiry = siteForHost(host) === 'productions' ? productionsInquiryMail(fields, request.url, new Date(), env, savedLive) : null;
+  // Every notice used to carry one identical subject over a plain-text dump, the shape the bot entries
+  // had before the spam read (23 Dec 2026), and Gmail filed real ones with them though SPF, DKIM and
+  // DMARC all passed. So a notice now says who it is from and carries the same words as HTML.
+  // The subject is one line, always: no visitor text can add a header. A TEST submission says so up front.
+  const subject = `${isProbe ? '[probe] ' : ''}${!inquiry && !isProbe && isTestInquiry(fields, request.url, env) ? 'TEST: ' : ''}${inquiry ? inquiry.subject : nosMail ? nosMail.subject : isCommunityViabilityAssessment
+      ? `New Community Viability Assessment — ${clean(fields.organization) || email}`
+      : `New enquiry from ${site}${isProbe ? '' : subjectWho(fields)}`}`.replace(/[\r\n]+/g, ' ');
+  const text = inquiry ? inquiry.text : nosMail ? `${nosMail.text}\n\nSubmitted from: ${request.url}` : `${lines}\n\nSubmitted from: ${request.url}`;
   const mail = {
     to,
     replyTo: email,
-    // One line, always: no visitor text can add a header. A TEST submission says so up front.
-    subject: `${isProbe ? '[probe] ' : ''}${!inquiry && !isProbe && isTestInquiry(fields, request.url, env) ? 'TEST: ' : ''}${inquiry ? inquiry.subject : nosMail ? nosMail.subject : isCommunityViabilityAssessment
-      ? `New Community Viability Assessment — ${clean(fields.organization) || email}`
-      : `New enquiry from ${site}`}`.replace(/[\r\n]+/g, ' '),
-    text: inquiry ? inquiry.text : nosMail ? `${nosMail.text}\n\nSubmitted from: ${request.url}` : `${lines}\n\nSubmitted from: ${request.url}`,
-    ...(inquiry ? { html: inquiry.html } : {}),
+    subject,
+    text,
+    html: inquiry ? inquiry.html : noticeHtml(subject, text),
     deckFile
   };
 
@@ -1010,6 +1015,19 @@ export function eventDatesFrom(fields) {
   if (!start && !end) return null;
   const say = (d) => new Date(`${d}T12:00:00Z`).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' });
   return { start, end, words: start && end && start !== end ? `${say(start)} to ${say(end)}` : say(start || end) };
+}
+
+/**
+ * Who sent it, for the end of a notice's subject: the name, then the company. Visitor text, so only
+ * what is plainly a name (founder-note.mjs: no link, no phone number, no odd characters, capped), and
+ * never a part holding a word the inboxes' own filters and West Peek OS sort on, or a real person
+ * would be filed as a test.
+ */
+export function subjectWho(fields) {
+  const parts = [fields.name, clean(fields.organization) || fields.company]
+    .map((v) => noteCompany(v))
+    .filter((v) => v && !/\b(test|probe|ignore)s?\b|new inquiry/i.test(v));
+  return parts.length ? `: ${[...new Set(parts)].join(', ')}` : '';
 }
 
 /**
@@ -1212,7 +1230,7 @@ async function alarmDirect(env, outcome, incidents, why) {
     if (!(await claimDirectAlarm(code))) continue;
     const mail = alarmEmail({ code, record: { first_seen: why === 'mailer_unreachable' ? 'unknown (the alarm Worker could not be reached, so no history)' : 'unknown (the alarm Worker runs older code that does not know this alarm)', count: 'at least 1', delivered: outcome.delivered ? 'at least 1' : 0, lost: outcome.delivered ? 0 : 'at least 1', last_detail: outcome.detail }, outcome });
     for (const to of parseAddressList(env.FORMS_ALARM_TO)) {
-      const r = await sendViaResend(env, { to, subject: mail.subject, text: mail.text });
+      const r = await sendViaResend(env, { to, subject: mail.subject, text: mail.text, html: noticeHtml(mail.subject, mail.text) });
       if (r.status === 'ok') sent += 1;
       else console.error('lead alarm could not be sent', JSON.stringify({ code, detail: r.detail }));
     }

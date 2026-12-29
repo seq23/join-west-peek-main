@@ -25,6 +25,13 @@
  * run all of it under Node.
  */
 
+import { escapeHtml } from './site-forms.mjs';
+
+/** A mail's text part as well-formed HTML (support.google.com/a/answer/81126): the same words. */
+export function noticeHtml(subject, text) {
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light dark"><title>${escapeHtml(subject)}</title></head><body style="margin:0;padding:16px;font-family:Arial,sans-serif;font-size:15px;line-height:1.5"><h1 style="font-size:18px;margin:0 0 16px">${escapeHtml(subject)}</h1><p style="margin:0;white-space:pre-wrap;overflow-wrap:anywhere">${escapeHtml(text)}</p></body></html>`;
+}
+
 export const ALARM_INTERVAL_MS = 60 * 60 * 1000;
 export const PROBE_HEADER = 'x-wp-forms-probe';
 export const PROBE_MAX_AGE_SECONDS = 600;
