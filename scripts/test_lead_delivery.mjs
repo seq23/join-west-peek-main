@@ -754,6 +754,50 @@ try {
     }
     check('inquiry: a test address on production is TEST too', lead.isTestInquiry({ email: 'scooter+x@example.test', name: 'Scooter' }, 'https://westpeekproductions.com/api/lead') && !lead.isTestInquiry({ email: 'a@testament.org', name: 'Testament Fund' }, 'https://westpeekproductions.com/api/lead'));
 
+    // Each preview read, through its real route: a visitor on an old preview link gets the live record,
+    // a test runner that asks for test data gets the preview's own.
+    {
+      const live = 'network.joinwestpeek.com';
+      const own = 'intake.example.test';
+      const env = world().pagesEnv;
+      const asked = { [lead.PREVIEW_DATA_HEADER]: 'preview' };
+      const hostsAsked = async (run) => {
+        const seen = [];
+        const real = globalThis.fetch;
+        globalThis.fetch = async (u) => {
+          seen.push(new URL(String(u)).hostname);
+          return new Response(JSON.stringify({ ok: true }), { status: 200, headers: { 'content-type': 'application/json' } });
+        };
+        try { await run(); } catch { /* only where it asked is checked here */ } finally { globalThis.fetch = real; }
+        return seen;
+      };
+      const reads = [
+        ['board', '/api/give-take/board', (request) => gtBoard.onRequestGet({ request, env, params: {} })],
+        ['member count', '/api/member-count', (request) => memberCount.onRequestGet({ request, env, params: {} })],
+        ['event form', '/f/spring-signup', (request) => formRoute.onRequestGet({ request, env, params: { slug: 'spring-signup' } })],
+        ['update page', '/update', (request) => updateRoute.onRequestGet({ request, env, params: {} })],
+      ];
+      let n = 0;
+      for (const [name, path, call] of reads) {
+        for (const [who, headers, want] of [['a visitor', {}, live], ['a test run', asked, own]]) {
+          n += 1;
+          const request = new Request(`https://read-${n}.west-peek-community.pages.dev${path}`, { headers });
+          const seen = await hostsAsked(() => call(request));
+          check(`preview ${name}: ${who} reads from ${want}`, seen.length > 0 && seen.every((h) => h === want), seen.join(',') || 'nothing asked');
+        }
+      }
+    }
+    // A TEST entry on a preview never knocks on the live contacts door.
+    {
+      const w = world();
+      const inner = w.fetchStub;
+      const urls = [];
+      w.fetchStub = (u, i) => { urls.push(String(u)); return inner(u, i); };
+      const got = await submit(w, { host: 'work-x.west-peek-community.pages.dev', body: { email: 'founder@example.test', name: 'TEST Founder', lead_type: 'community_join' } });
+      const liveCalls = urls.filter((u) => u.includes('network.joinwestpeek.com'));
+      check('preview: a TEST sign-up is never posted to the live contacts door', got.status === 200 && liveCalls.length === 0 && w.sheet.length === 0, `${got.status} live=${liveCalls.length} rows=${w.sheet.length}`);
+    }
+
     const c = world({ cloudflare: 'down' });
     await submit(c);
     check('inquiry: other sites keep their own email', leadsIn(c.sent.resend).length === 1 && !c.sent.resend.some((x) => /New inquiry/.test(x.subject)));
@@ -833,6 +877,10 @@ try {
     const onAlias = await codeReq(cw, 'alias@example.test', { host: 'west-peek-community.pages.dev', env: { ...cw.pagesEnv, ...testKeys, GIVE_TAKE_PREVIEW_LINKS: 'on' } });
     const noFlag = await codeReq(cw, 'noflag@example.test', { host: 'work-x.west-peek-community.pages.dev', env: { ...cw.pagesEnv, ...testKeys } });
     check('email code: only a flagged branch preview returns the code to the browser (first-run), never the live site', /^\d{6}$/.test(onPreview.body.test_code || '') && onAlias.status === 200 && !onAlias.body.test_code && noFlag.status === 200 && !noFlag.body.test_code, JSON.stringify([onPreview.body, onAlias.body, noFlag.body]));
+    {
+      const real = await codeReq(cw, 'dana.reyes@gmail.com', { host: 'work-x.west-peek-community.pages.dev', env: { ...cw.pagesEnv, ...testKeys, GIVE_TAKE_PREVIEW_LINKS: 'on' } });
+      check('email code: a real-looking address on a flagged preview is never handed its code', real.status === 200 && !('test_code' in real.body), JSON.stringify(real.body));
+    }
     const mailDown = world({ resend: 'down', pages: C });
     const md = await codeReq(mailDown, 'nomail@example.test');
     check('email code: a code that could not be emailed is refused and not kept', md.status === 503 && !(await C.GIVE_TAKE_DB.prepare("SELECT id FROM gt_email_code WHERE email = 'nomail@example.test'").first()));
@@ -882,6 +930,14 @@ try {
     w.nos.down = false;
     const retry = await submit(w, { body: { ...ask, email: 'down@example.test', email_code: dc } });
     check('give and take: Network OS down means refused 503, nothing emailed, and the same code works on retry', down.status === 503 && down.body.error === 'give_take_unavailable' && retry.status === 200, JSON.stringify([down.body, retry.body]));
+    // A TEST ask on a preview copy gets no door at all, so it can never reach the live records.
+    const tw = world({ pages: GT });
+    const twInner = tw.fetchStub;
+    const twUrls = [];
+    tw.fetchStub = (url, init) => { twUrls.push(String(url)); return twInner(url, init); };
+    const tcode = await codeFor(GT, 'tester@example.test');
+    const t = await submit(tw, { host: 'work-x.west-peek-community.pages.dev', body: { ...ask, name: 'TEST Asker', email: 'tester@example.test', email_code: tcode } });
+    check('preview: a TEST give and take ask with a good code is never posted to the live records', t.body.error === 'give_take_unavailable' && !twUrls.some((url) => url.includes('network.joinwestpeek.com')), `${t.status} ${JSON.stringify(t.body)} ${twUrls.join(' ')}`);
     const unc = world({ pages: { ...GT, WP_NETWORK_OS_INTAKE_URL: '' } });
     const ucode = await codeFor(GT, 'unc@example.test');
     const u = await submit(unc, { body: { ...ask, email: 'unc@example.test', email_code: ucode } });
@@ -1192,6 +1248,18 @@ try {
         const joined = await submit(cw, { host: 'joinwestpeek.com', body: { lead_type: 'community_join_home', site: 'community', name: 'New Member', email: 'new-member@example.test', role: 'Founder' } });
         const afterJoin = await count(cw, 'joinwestpeek.com');
         check('member count: a successful community join invalidates the edge cache so the next load sees the incremented count', joined.status === 200 && joined.body.sheet === 'ok' && afterJoin.body.count === 4713, JSON.stringify({ joined: joined.body, afterJoin: afterJoin.body }));
+        // A test run on a preview reads the preview's own count and leaves no copy behind for visitors.
+        const previewHost = 'work-x.west-peek-community.pages.dev';
+        entries.clear();
+        cw.nos.members = 11;
+        const realFetch = globalThis.fetch;
+        globalThis.fetch = cw.fetchStub;
+        const testRun = await memberCount.onRequestGet({ request: new Request(`https://${previewHost}/api/member-count`, { headers: { [lead.PREVIEW_DATA_HEADER]: 'preview' } }), env: cw.pagesEnv });
+        globalThis.fetch = realFetch;
+        const testBody = await testRun.json();
+        cw.nos.members = 4713;
+        const visitor = await count(cw, previewHost);
+        check('member count: a test run on a preview is never kept, and the next visitor there gets the real number', testBody.count === 11 && testRun.headers.get('cache-control') === 'no-store' && visitor.body.count === 4713, JSON.stringify({ testBody, visitor: visitor.body }));
       } finally {
         if (prevCaches === undefined) delete globalThis.caches; else globalThis.caches = prevCaches;
       }
