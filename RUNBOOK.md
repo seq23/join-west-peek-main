@@ -657,6 +657,7 @@ Pages Function has after its answer:
 - the lead was delivered to us, the bot check passed (the `checked` lane) and the daily count was
   readable; never a probe, another form or another site;
 - a TEST only when it is our own (`isOurTest`: our test inbox), with `TEST:` in the subject;
+- never from a branch preview (its bot check is Cloudflare's always-pass test key);
 - no note to that inbox in the last 24 hours (`+tag` addresses count as one inbox): a hash in the
   mailer's KV (`/note-claim`), plus Resend's Idempotency-Key for two requests at the same instant. A
   store that cannot be read sends nothing.
@@ -724,9 +725,10 @@ without failures"; 79 leads reached the inbox but not contacts from 10 Nov to 9 
   minutes ago, Cloudflare counted more 200 answers on a site than the ledger holds accepted leads plus
   the Worker's own probes (only those two answer 200; a dropped cross-origin post answers 202), so its
   outcome never reached `/report`. Sampled Cloudflare counts (`CF_SAMPLED`) skip that compare for the
-  site and say so; any 5xx seen is still alerted. A lead is TEST only on a preview host, at a reserved
-  domain (`.test`, `example.com/.org/.net`), or with the word `TEST` in capitals in its name or
-  organization: never a real name or address that merely contains "test". Each once; a missing lead or a running 5xx outage at most
+  site and say so; any 5xx seen is still alerted. A lead is TEST only at a reserved
+  domain (`.test`, `example.com/.org/.net`), with the word `TEST` in capitals in its name or
+  organization, or from a local run: never a real name or address that merely contains "test", and
+  never just because it came from a preview. The watch covers the production hosts only. Each once; a missing lead or a running 5xx outage at most
   daily. "Could not check" (named stops) once per Central day per reason; "has not run in 2 hours" once
   per Central day. Counts, times, site, form and ledger ids only.
 - **A lost lead:** open the forms inbox for that hour; each lead there must be in Network OS contacts.
@@ -735,6 +737,15 @@ without failures"; 79 leads reached the inbox but not contacts from 10 Nov to 9 
   you must, redeploy the Worker from the same commit too.
 - **A missing lead:** the forms inbox has the lead email; add the person, or run the backfill
   (`scripts/backfill_lead_contacts.mjs`, see the task notes for the mailbox).
+- **A real person who signed up on a preview** (29 Dec 2026: old preview links stay live, and they are
+  real visitors to the person on them): a community preview with no `WP_NETWORK_OS_INTAKE_URL` saves a
+  community join that is not TEST through the live contacts door
+  (`https://network.joinwestpeek.com/api/intake/contacts`, with the preview's intake secret). Its email
+  links to the live dashboard. It gets no "it arrived" note. One lost before that fix is replayed by
+  hand, window required: `node scripts/backfill_lead_contacts.mjs --replay-preview --after <ISO>
+  --before <ISO>` (a dry run prints counts; add `--apply`). Only the community preview host and only
+  a person who is not a test are replayed. Give and Take asks, site form answers and wall goals sent
+  from a preview still go to that preview's own Network OS, not the live one.
 - **Secrets** (vault, never in the repo): from west-peek-os,
   `npm run -s vault:run -- node ~/GitHub/join-west-peek-main/scripts/ops/set_watch_secrets.mjs` sets
   `WATCH_ALERT_TO`, `CF_ANALYTICS_TOKEN` and `WP_NETWORK_OS_INTAKE_SECRET`. Then `npm run mailer:deploy`.
@@ -806,6 +817,9 @@ Derived by Porter from this repo's `package.json` because the RUNBOOK had no suc
   On preview always pass `--branch <the PR's branch>`: other branches share the preview environment, and
   without it the redeploy would rebuild whichever branch deployed last.
 - `network-os:link-preview` — `node scripts/network_os_link_preview.mjs --env preview --url https://<branch>.west-peek-network-os.pages.dev --branch <this PR's branch> [--unlink]`:
+  **The resting link** is Network OS's `forms-preview` branch (`https://forms-preview.west-peek-network-os.pages.dev`),
+  never a work branch: a work branch's preview goes stale and every preview form answers 503. After an
+  end-to-end test against a work branch, run it again with the resting link.
   links this project's PREVIEW environment to a Network OS BRANCH preview so the two previews run the
   end-to-end test with TEST entries. Refuses (NAMED STOP, exit 2, nothing changed) any env but preview,
   network.joinwestpeek.com, the bare west-peek-network-os.pages.dev alias (it serves production), http,
