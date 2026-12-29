@@ -19,7 +19,8 @@
  *    contacts write in functions/api/lead.js stays off on every preview;
  * 4. removes WP_NETWORK_OS_PREVIEW_URL from PRODUCTION if it is ever found there;
  * 5. redeploys --branch's own newest preview so the link is live when it exits.
- * --unlink removes both variables from the preview environment again (after the test).
+ * --unlink removes WP_NETWORK_OS_PREVIEW_URL from the preview environment again (after the test). It
+ * keeps the secret: a real person's entry on a preview copy needs it to reach the live list.
  * Safe to repeat. Prints `NETWORK_OS_LINK OK …` on success; NAMED STOP exit 2 on a refused input.
  * Needs CLOUDFLARE_API_TOKEN, CLOUDFLARE_ACCOUNT_ID and (to link) WP_NETWORK_OS_INTAKE_SECRET.
  */
@@ -69,7 +70,6 @@ const patch = {};
 const previewPatch = {};
 if (unlink) {
   if (preview.WP_NETWORK_OS_PREVIEW_URL) previewPatch.WP_NETWORK_OS_PREVIEW_URL = null;
-  if (preview.WP_NETWORK_OS_INTAKE_SECRET) previewPatch.WP_NETWORK_OS_INTAKE_SECRET = null;
   done.push(`preview link ${Object.keys(previewPatch).length ? 'removed' : 'absent'}`);
 } else {
   const sameUrl = preview.WP_NETWORK_OS_PREVIEW_URL?.value === origin;

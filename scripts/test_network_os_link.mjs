@@ -7,7 +7,7 @@
  *   - a Network OS preview that refuses the secret is a NAMED STOP with nothing changed;
  *   - a link sets WP_NETWORK_OS_PREVIEW_URL + WP_NETWORK_OS_INTAKE_SECRET on PREVIEW only, never
  *     WP_NETWORK_OS_INTAKE_URL, removes a preview URL planted on production, redeploys only this
- *     branch's preview, and a second run keeps the URL; --unlink removes both;
+ *     branch's preview, and a second run keeps the URL; --unlink removes the URL and keeps the secret;
  *   - networkOsBase reads the preview URL only for a branch preview, and the older direct contacts
  *     write (lead.js addToNetworkSheet) stays not_configured on a linked preview.
  * Prints `NETWORK_OS_LINK_TEST OK`.
@@ -154,8 +154,8 @@ check('the secret is never printed', !linked.out.includes(SECRET));
 const again = await run(['--env', 'preview', '--url', NOS, '--branch', 'work/ours']);
 check('a second run keeps the URL', again.code === 0 && /preview url present/.test(again.out), again.out);
 const un = await run(['--env', 'preview', '--unlink', '--branch', 'work/ours'], { WP_NETWORK_OS_INTAKE_SECRET: '' });
-check('--unlink removes both from preview', un.code === 0 && /preview link removed/.test(un.out) && !proj.deployment_configs.preview.env_vars.WP_NETWORK_OS_PREVIEW_URL && !proj.deployment_configs.preview.env_vars.WP_NETWORK_OS_INTAKE_SECRET, un.out);
+check('--unlink removes the URL and keeps the secret preview sign-ups need', un.code === 0 && /preview link removed/.test(un.out) && !proj.deployment_configs.preview.env_vars.WP_NETWORK_OS_PREVIEW_URL && !!proj.deployment_configs.preview.env_vars.WP_NETWORK_OS_INTAKE_SECRET, un.out);
 server.close();
 
 if (fails.length) { for (const f of fails) console.error(`FAIL ${f}`); process.exit(1); }
-console.log('NETWORK_OS_LINK_TEST OK production and non-preview origins refused; a refused secret stops; preview linked (URL + secret, never the contacts door), production cleaned, this branch redeployed; second run keeps it; unlink removes it; a linked preview makes no direct contacts write');
+console.log('NETWORK_OS_LINK_TEST OK production and non-preview origins refused; a refused secret stops; preview linked (URL + secret, never the contacts door), production cleaned, this branch redeployed; second run keeps it; unlink removes the URL and keeps the secret; a linked preview makes no direct contacts write');

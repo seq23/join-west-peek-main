@@ -833,7 +833,8 @@ Derived by Porter from this repo's `package.json` because the RUNBOOK had no suc
   `WP_NETWORK_OS_INTAKE_SECRET` (secret, the runner's injected vault value, never printed) on preview
   only, NEVER `WP_NETWORK_OS_INTAKE_URL` (so the older direct contacts write in `lead.js` stays off on
   every preview), removes `WP_NETWORK_OS_PREVIEW_URL` if ever found on production, and redeploys
-  --branch's own preview. `--unlink` removes both after the test. Prints `NETWORK_OS_LINK OK`.
+  --branch's own preview. `--unlink` removes `WP_NETWORK_OS_PREVIEW_URL` after the test and keeps the secret, which a real
+  person's entry on a preview copy needs to reach the live list. Prints `NETWORK_OS_LINK OK`.
   `test:network-os-link` (in `validate` and CI) proves every refusal and that a linked preview makes no
   contacts write. Order: once the Network OS PR's preview is up and publishes a TEST form named
   `first-run-test`, run it, then `first-run -- --url <this preview>` must end `end_to_end=kept_in_network_os`.
