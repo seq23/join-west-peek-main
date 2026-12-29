@@ -322,7 +322,7 @@ test('a visitor with nothing saved can see who to help, and "Offer help" leads t
     assert.equal(await v.page.locator('[data-add-first]').isHidden(), true);
     // The goal they tapped is one tap away, and that tap sends the offer to it.
     const again = v.page.locator('[data-step="card"]').getByRole('button', { name: 'Send your offer', exact: true });
-    assert.equal(await v.page.locator('[data-wanted-goal]').innerText(), 'You offered to help with \u201cFinish the record\u201d. One tap sends it.');
+    assert.equal(await v.page.locator('[data-wanted-goal]').innerText(), 'Want to help with \u201cFinish the record\u201d? One tap sends your offer.');
     await again.click();
     await v.page.getByRole('heading', { name: SENT, exact: true }).waitFor();
     assert.equal(v.posts.length, 2);
