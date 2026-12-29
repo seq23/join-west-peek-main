@@ -13,7 +13,7 @@
  * hand-off arrives, so trying twice is safe. Nothing here emails a founder, and no alarm, log or
  * report carries a name, an address or a company.
  */
-import { applyOutcome, alarmEmail, fixedEmail } from './lead-delivery.mjs';
+import { applyOutcome, alarmEmail, fixedEmail, isBranchPreview } from './lead-delivery.mjs';
 import { removalAddress, wholeAddress } from './lead-screen.mjs';
 
 export const FOUNDER_FORMS = ['founder_apply', 'founder_pitch'];
@@ -135,7 +135,8 @@ export async function fileFounderDeal(env, handoff, { send, waitMs = DOOR_WAIT_M
 /** The :25 cron: everything still held is tried again. Alarms while any is stuck; says when clear. */
 export async function drainFounderDeals(env, { send, waitMs = DRAIN_WAIT_MS, now = Date.now() } = {}) {
   const count = { filed: 0, refused: 0, waiting: 0, unread: 0 };
-  let stuck = null;
+  let liveStuck = null;
+  let previewStuck = null;
   const keys = [];
   let listed;
   try {
@@ -165,11 +166,17 @@ export async function drainFounderDeals(env, { send, waitMs = DRAIN_WAIT_MS, now
     }
     const result = await knock(env, handoff, waitMs);
     count[result.state] += 1;
-    if (result.state === 'waiting') { stuck = about(handoff, `reason ${result.reason}`); continue; }
+    if (result.state === 'waiting') {
+      const waiting = about(handoff, `reason ${result.reason}`);
+      if (isBranchPreview(handoff.host)) previewStuck = waiting;
+      else liveStuck = waiting;
+      continue;
+    }
     if (result.state === 'refused' && !(await alarm(env, { ...about(handoff, `reason ${result.reason}`), founder_deal: 'refused' }, send, now))) continue;
     try { await env.ALARMS.delete(key); } catch { /* answered "duplicate" next hour */ }
   }
-  if (stuck) await alarm(env, { ...stuck, founder_deal: 'waiting' }, send, now);
+  if (previewStuck) await alarm(env, { ...previewStuck, founder_deal: 'waiting' }, send, now);
+  if (liveStuck) await alarm(env, { ...liveStuck, founder_deal: 'waiting' }, send, now);
   else if (!count.unread && names.length <= DRAIN_LIMIT && listed.list_complete !== false) await alarm(env, { founder_deal: 'drained' }, send, now);
   if (names.length) console.log(`OUTPUT founder-deal drain ${JSON.stringify({ held: names.length, ...count })}`);
   return count;
