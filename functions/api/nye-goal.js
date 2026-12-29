@@ -250,9 +250,18 @@ export async function onRequestPost({ request, env }) {
   }
 
   if (onOwnGoal) {
-    const sent = await postGoal(route.env, kind === 'offer'
+    const payload = kind === 'offer'
       ? { submission_id: submissionId(), host, ...entry, test: isTestInquiry(fields, request.url, env) }
-      : entry);
+      : entry;
+    let sent = await postGoal(route.env, payload);
+    // These carry no name, so a tester whose goal is in the preview's records (TEST in their name) is routed live.
+    // When the live records hold no record of the sender, ask the preview's; a refusal writes nothing.
+    const unknownSender = kind === 'offer' ? 'helper_not_found' : 'goal_not_found';
+    if (route.preview === 'real' && sent.error === unknownSender) {
+      const retry = await postGoal({ ...env, WP_NETWORK_OS_INTAKE_URL: '' }, payload);
+      // Take that answer only when it shows the preview knows the sender; else keep the live one (preview down too).
+      if (retry.state === 'ok' || (kind === 'offer' && ['not_open', 'goal_not_found'].includes(retry.error))) sent = retry;
+    }
     if (kind === 'offer') {
       if (sent.error === 'helper_not_found') return json({ ok: false, error: 'helper_not_found' }, 404);
       if (sent.error === 'not_open' || sent.error === 'goal_not_found') return json({ ok: false, error: 'goal_not_open' }, 409);

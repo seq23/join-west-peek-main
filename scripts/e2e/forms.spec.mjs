@@ -17,7 +17,7 @@ const FORMS = {
   pitch: { path: '/pitch', form: 'form[data-westpeek-form]', fields: (who) => ({ name: who.name, email: who.email, company: who.org, description: who.note, deck: 'https://example.com/test-deck' }) }
 };
 
-/** A marked TEST identity. Live: her test inbox with +test (its own contacts row, cleared after). */
+/** A marked TEST identity. Against a deployed site: her test inbox with +test. The live site writes it to the contacts tab; a branch preview does not. */
 function identity(testInfo, label) {
   const project = testInfo.project.name;
   let email;

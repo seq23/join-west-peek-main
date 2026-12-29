@@ -60,7 +60,9 @@ His words pinned by `first-run`: the privacy line under the forms, "Learn more a
   an email are not enough to rebuild a guest's reference. The answer carries the saved row's own `wall_status`.
 - **Test goals (Scooter, 28 Dec 2026):** a goal that is only the word TEST, or opens with `TEST` in capitals, is saved
   marked test, like a TEST name, and is never public. Nothing else in the words is matched. A branch preview alone
-  does not mark a goal test; it is saved to the preview's own Network OS, never to the live wall.
+  does not mark a goal test: a real person's goal sent from a preview is saved to the live Network OS but held, off
+  the wall. A goal marked TEST only by its words, sent from a preview, is kept on the live list marked test and is
+  never public; to keep a preview test off the live list, put TEST in the name or use an example.com address.
 - **Who can you help**: the "I want to help [anyone]" filter and every goal on the wall, never your own.
 - **Introductions and offers (Scooter, 28 Dec 2026, replaces 27 Dec's "every goal takes offers"):** a goal whose sender
   did not tick introductions (or saved before that answer was sent) shows its goal and need with no "Offer help" button,
@@ -739,17 +741,24 @@ without failures"; 79 leads reached the inbox but not contacts from 10 Nov to 9 
 - **A missing lead:** the forms inbox has the lead email; add the person, or run the backfill
   (`scripts/backfill_lead_contacts.mjs`, see the task notes for the mailbox).
 - **A real person who signed up on a preview** (29 Dec 2026: old preview links stay live, and they are
-  real visitors to the person on them): a community preview with no `WP_NETWORK_OS_INTAKE_URL` saves a
-  community join that is not TEST through the live contacts door
-  (`https://network.joinwestpeek.com/api/intake/site-form`, with the preview's intake secret). Preview
-  writes share the small "unchecked" cap (3 a connection, 25 a day), and nothing is written to the
-  live door when the count cannot be read. Its email
-  links to the live dashboard. It gets no "it arrived" note. One lost before that fix is replayed by
-  hand, window required: `node scripts/backfill_lead_contacts.mjs --replay-preview --since <ISO>
-  --until <ISO> --min-mails 1` (a dry run prints counts; add `--apply`; a short window holds fewer
-  than the default floor of 10 mails, so lower it). Only the community preview host and only
-  a person who is not a test are replayed. Give and Take asks, site form answers and wall goals sent
-  from a preview still go to that preview's own Network OS, not the live one.
+  real visitors to the person on them): on a preview copy of any of the three sites, an entry that is
+  not TEST goes to the live Network OS (`https://network.joinwestpeek.com`, with the preview's intake
+  secret): joins and inquiries, Give and Take asks, site form answers, and wall goals (held off the
+  wall). A preview also reads the live wall, board, forms and member count. A TEST entry never reaches
+  the live list. Preview copies have their own cap (20 a connection, 50 a day), and nothing is written
+  when the count cannot be read. A real productions inquiry is also kept on the live productions
+  dashboard list through the forms mailer, and only that email links to the live dashboard. A preview
+  sends no "it arrived" note. A community join lost before this fix is replayed by hand, window
+  required: `node scripts/backfill_lead_contacts.mjs --replay-preview --since <ISO> --until <ISO>
+  --min-mails 1` (a dry run prints counts; add `--apply`; a short window holds fewer than the default
+  floor of 10 mails, so lower it). Only the community preview host and only a person who is not a test
+  are replayed.
+- **Testing a preview:** mark the entry TEST: the word `TEST` in capitals in the name or organization,
+  or an `example.com` / `.test` / `resend.dev` address (`isTestInquiry` in `functions/api/lead.js`; on a wall
+  goal the goal's own words also mark it test, but only the name or address keeps it off the live list). A
+  follow-up on a goal (details, "I can help with", an offer) asks the live list first and, when the live list does
+  not know the goal or the sender, the preview's own store. To read the preview's own test data instead of
+  the live records, send the header `x-wp-preview-data: preview`.
 - **Secrets** (vault, never in the repo): from west-peek-os,
   `npm run -s vault:run -- node ~/GitHub/join-west-peek-main/scripts/ops/set_watch_secrets.mjs` sets
   `WATCH_ALERT_TO`, `CF_ANALYTICS_TOKEN` and `WP_NETWORK_OS_INTAKE_SECRET`. Then `npm run mailer:deploy`.
@@ -855,6 +864,9 @@ Per Pages project; set through `pages_env`, never by hand.
 - `join-west-peek-main` PREVIEW only: `WP_NETWORK_OS_PREVIEW_URL` + `WP_NETWORK_OS_INTAKE_SECRET`, set by
   `npm run network-os:link-preview` (the runner injects the vault's `WP_NETWORK_OS_INTAKE_SECRET` for it),
   never by hand. Production keeps `WP_NETWORK_OS_INTAKE_URL` + `WP_NETWORK_OS_INTAKE_SECRET` as before.
+- Preview copies, as checked by variable name on 29 Dec 2026: all three site projects' previews hold
+  `WP_NETWORK_OS_INTAKE_SECRET`; `join-west-peek-main` preview holds no intake URL (the code names the live door);
+  `west-peek-ventures` and `west-peek-productions` previews also hold `WP_NETWORK_OS_INTAKE_URL`.
 - All three site projects (production): `RESEND_API_KEY` (vault `WP_FORMS_RESEND_API_KEY`), service
   binding `FORMS_MAILER` → `west-peek-forms-mailer`, `FORMS_MAILER_SECRET`, `FORMS_PROBE_SECRET`,
   `FORMS_ALARM_TO` (the alarm addresses; vault `WP_FORMS_ALARM_TO`, never committed), `FORMS_PROBE_CF_TO` (vault `WP_FORMS_PROBE_CF_TO`). The Worker holds

@@ -625,6 +625,64 @@ test('a real goal from a branch preview goes to the live records, held, inside t
   assert.deepEqual(typed.lanes, ['preview']);
 });
 
+const LIVE = 'https://network.joinwestpeek.com';
+const STORE = 'https://forms-preview.west-peek-network-os.pages.dev';
+
+/** A branch preview whose two goal stores answer differently: { origin: [status, body] }. */
+function doorsByStore(replies) {
+  const w = asBranchPreview(world());
+  const inner = globalThis.fetch;
+  globalThis.fetch = async (url, init) => {
+    const { origin, hostname } = new URL(url);
+    if (hostname === 'challenges.cloudflare.com' || init?.method !== 'POST' || !replies[origin]) return inner(url, init);
+    w.postedTo.push(origin);
+    w.posts.push(JSON.parse(init.body));
+    const [status, body] = replies[origin];
+    return new Response(JSON.stringify(body), { status });
+  };
+  return w;
+}
+const refusal = (status, code) => [status, { ok: false, error: code }];
+const SAVED = [200, { ok: true }];
+
+test('a preview TEST guest named only on the goal can still add details and offer help', async () => {
+  for (const [sent, code] of [[DETAILS, 'goal_not_found'], [OFFER, 'helper_not_found']]) {
+    const w = doorsByStore({ [LIVE]: refusal(404, code), [STORE]: SAVED });
+    const res = await post(w, sent, { host: PREVIEW });
+    assert.equal(res.status, 200, code);
+    assert.deepEqual(w.postedTo, [LIVE, STORE], code);
+    assert.deepEqual(w.posts[0], w.posts[1], 'the same row, never a second id');
+  }
+});
+
+test('a preview offer the preview store knows keeps that store\'s reason', async () => {
+  const w = doorsByStore({ [LIVE]: refusal(404, 'helper_not_found'), [STORE]: refusal(409, 'not_open') });
+  const res = await post(w, OFFER, { host: PREVIEW });
+  assert.deepEqual([res.status, res.body.error], [409, 'goal_not_open']);
+});
+
+test('the preview store is asked only when the live records do not know the sender', async () => {
+  for (const [sent, live] of [[DETAILS, SAVED], [OFFER, SAVED], [OFFER, refusal(404, 'goal_not_found')], [OFFER, refusal(409, 'not_open')]]) {
+    const w = doorsByStore({ [LIVE]: live, [STORE]: SAVED });
+    await post(w, sent, { host: PREVIEW });
+    assert.deepEqual(w.postedTo, [LIVE], JSON.stringify(live));
+  }
+  const production = doorsByStore({ [LIVE]: refusal(404, 'goal_not_found'), [STORE]: SAVED });
+  production.env.WP_NETWORK_OS_INTAKE_URL = `${LIVE}/api/intake/site-form`;
+  assert.equal((await post(production, DETAILS)).status, 503);
+  assert.deepEqual(production.postedTo, [LIVE]);
+});
+
+test('when the preview store does not know the sender either, or is down, the live answer stands', async () => {
+  for (const other of [refusal(404, 'helper_not_found'), [502, {}]]) {
+    const w = doorsByStore({ [LIVE]: refusal(404, 'helper_not_found'), [STORE]: other });
+    const res = await post(w, OFFER, { host: PREVIEW });
+    assert.deepEqual([res.status, res.body.error], [404, 'helper_not_found']);
+  }
+  const w = doorsByStore({ [LIVE]: refusal(404, 'goal_not_found'), [STORE]: refusal(404, 'goal_not_found') });
+  assert.equal((await post(w, DETAILS, { host: PREVIEW })).status, 503);
+});
+
 test('a preview goal is refused when its cap cannot be read or is used up', async () => {
   for (const [quota, status] of [['down', 503], [false, 429]]) {
     const w = asBranchPreview(world({ quota }));
