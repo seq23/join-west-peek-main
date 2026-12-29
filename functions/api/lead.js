@@ -65,7 +65,7 @@
 
 import {
   PROBE_HEADER, PROBE_TO, verifyProbe, incidentsFor, alarmEmail, ALARM_INTERVAL_MS, parseAddressList, noticeHtml,
-  isBranchPreview, logPreviewOutcome
+  isBranchPreview, suppressPreviewAlarm
 } from '../_lib/lead-delivery.mjs';
 import { sendFounderNote, noteCompany } from '../_lib/founder-note.mjs';
 import { recordWebInquiry } from '../_lib/pd/deal.mjs';
@@ -1195,10 +1195,7 @@ export async function deliver(env, mail, { both = false } = {}) {
 export async function reportOutcome(env, outcome) {
   // Stopped here as well as in the Worker: the Worker deploys by hand, and the direct Resend path below
   // does not go through it.
-  if (isBranchPreview(outcome.host)) {
-    logPreviewOutcome(outcome);
-    return 'preview_logged';
-  }
+  if (suppressPreviewAlarm(outcome)) return 'preview_logged';
   const incidents = incidentsFor(outcome);
   if (mailerReady(env)) {
     try {

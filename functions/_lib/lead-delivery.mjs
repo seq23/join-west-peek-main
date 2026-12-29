@@ -76,10 +76,13 @@ export function isBranchPreview(hostname) {
   return host.endsWith('.pages.dev') && !PROJECT_ALIASES.includes(host) && host.split('.').length >= 4;
 }
 
-/** A preview's outcome, in the log only: codes, host and form, never visitor data. */
-export function logPreviewOutcome(outcome) {
+/** Suppress preview alarms at both senders. Founder notes carry note_host to stay off the lead ledger. */
+export function suppressPreviewAlarm(outcome) {
+  const host = outcome.host || outcome.note_host;
+  if (!isBranchPreview(host)) return false;
   const codes = incidentsFor(outcome);
-  if (codes.length) console.log(`OUTPUT preview alarm not sent ${JSON.stringify({ host: outcome.host, form: outcome.form || 'unknown', codes })}`);
+  if (codes.length) console.log(`OUTPUT preview alarm not sent ${JSON.stringify({ host, form: outcome.form || 'unknown', codes })}`);
+  return true;
 }
 
 /** What a lead submission's outcome says is broken. */
@@ -147,10 +150,7 @@ export async function applyOutcome(store, outcome, now = Date.now()) {
   const alarms = [];
   const fixed = [];
   // A preview neither opens nor closes an incident: the records are the live sites'.
-  if (isBranchPreview(outcome.host)) {
-    logPreviewOutcome(outcome);
-    return { alarms, fixed };
-  }
+  if (suppressPreviewAlarm(outcome)) return { alarms, fixed };
   const failing = incidentsFor(outcome);
   for (const code of failing) {
     const key = `incident:${code}`;

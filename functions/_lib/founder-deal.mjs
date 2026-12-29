@@ -135,7 +135,8 @@ export async function fileFounderDeal(env, handoff, { send, waitMs = DOOR_WAIT_M
 /** The :25 cron: everything still held is tried again. Alarms while any is stuck; says when clear. */
 export async function drainFounderDeals(env, { send, waitMs = DRAIN_WAIT_MS, now = Date.now() } = {}) {
   const count = { filed: 0, refused: 0, waiting: 0, unread: 0 };
-  let stuck = null;
+  let liveStuck = null;
+  let previewStuck = null;
   const keys = [];
   let listed;
   try {
@@ -166,14 +167,16 @@ export async function drainFounderDeals(env, { send, waitMs = DRAIN_WAIT_MS, now
     const result = await knock(env, handoff, waitMs);
     count[result.state] += 1;
     if (result.state === 'waiting') {
-      // A held preview entry raises no alarm, so it must not stand in for a held live one.
-      if (!stuck || !isBranchPreview(handoff.host)) stuck = about(handoff, `reason ${result.reason}`);
+      const waiting = about(handoff, `reason ${result.reason}`);
+      if (isBranchPreview(handoff.host)) previewStuck = waiting;
+      else liveStuck = waiting;
       continue;
     }
     if (result.state === 'refused' && !(await alarm(env, { ...about(handoff, `reason ${result.reason}`), founder_deal: 'refused' }, send, now))) continue;
     try { await env.ALARMS.delete(key); } catch { /* answered "duplicate" next hour */ }
   }
-  if (stuck) await alarm(env, { ...stuck, founder_deal: 'waiting' }, send, now);
+  if (previewStuck) await alarm(env, { ...previewStuck, founder_deal: 'waiting' }, send, now);
+  if (liveStuck) await alarm(env, { ...liveStuck, founder_deal: 'waiting' }, send, now);
   else if (!count.unread && names.length <= DRAIN_LIMIT && listed.list_complete !== false) await alarm(env, { founder_deal: 'drained' }, send, now);
   if (names.length) console.log(`OUTPUT founder-deal drain ${JSON.stringify({ held: names.length, ...count })}`);
   return count;

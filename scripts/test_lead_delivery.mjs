@@ -1996,6 +1996,11 @@ if (verb === 'list') {
     const mixedSends = [];
     await drainFounderDeals(mixed.workerEnv, { send: async (m) => { mixedSends.push(m); return { sent: 1 }; } });
     check('founder deal: a preview waiting behind a live one leaves the live alarm in place', mixedSends.length === 1 && /founder_deal_waiting on westpeek\.ventures/.test(mixedSends[0].subject), mixedSends.map((m) => m.subject).join());
+    mixed.wpos.file = async (row) => row.submission_id === 'sub_1_prevwait'
+      ? { ok: false, retry: true, reason: 'busy' }
+      : { ok: true, outcome: 'filed' };
+    await drainFounderDeals(mixed.workerEnv, { send: async (m) => { mixedSends.push(m); return { sent: 1 }; } });
+    check('founder deal: live recovery is reported while the preview is still waiting', held(mixed).length === 1 && mixedSends.length === 2 && /Fixed: founder_deal_waiting/.test(mixedSends[1].subject), mixedSends.map((m) => m.subject).join());
 
     // Stuck rows never keep the others from a try: oldest first, then on from where the last hour stopped.
     // Ten old rows stay busy and sort LAST by name; a newer one sorts first. The list comes four keys at a time.
@@ -2142,13 +2147,37 @@ if (verb === 'list') {
       check(`live ${host}: alarms and then says fixed, to all three`, alarmed === 6 && mails(w).length === 12, `${alarmed} ${mails(w).length}`);
     }
     // The direct Resend path, used when the Worker cannot be reached.
-    for (const [host, want] of [[PREVIEWS[0], 0], ['joinwestpeek.com', 6]]) {
+    for (const [host, want] of [[PREVIEWS[0], 0], ['joinwestpeek.com', 9]]) {
       const w = world();
       globalThis.fetch = w.fetchStub;
       try { await lead.reportOutcome({ ...w.pagesEnv, FORMS_MAILER: undefined }, broken(host)); } finally { globalThis.fetch = realFetch; }
       // cloudflare_failed, sheet_not_configured and mailer_unreachable, three addresses each.
-      check(`mailer unreachable, ${host}: ${want ? 'alarms directly' : 'sends nothing'}`, mails(w).length === (want ? 9 : 0), `${mails(w).length}`);
+      check(`mailer unreachable, ${host}: ${want ? 'alarms directly' : 'sends nothing'}`, mails(w).length === want, `${mails(w).length}`);
     }
+
+    // Founder notes deliberately use note_host to avoid adding a lead-watch ledger row.
+    const note = (note_host, founder_note) => ({ note_host, form: 'founder_apply', founder_note });
+    const noteKey = 'incident:founder_note_failed';
+    const notes = world();
+    await report(notes, note(PREVIEWS[1], 'failed'));
+    check('preview founder note failure opens no incident and sends no alarm', !notes.kv.map.has(noteKey) && mails(notes).length === 0);
+    await report(notes, note('westpeek.ventures', 'failed'));
+    check('live founder note failure sends an alarm to all three', notes.kv.map.has(noteKey) && mails(notes).length === 3);
+    await report(notes, note(PREVIEWS[1], 'ok'));
+    check('preview founder note success leaves the live incident open and sends no Fixed', notes.kv.map.has(noteKey) && mails(notes).length === 3);
+    await report(notes, note('westpeek.ventures', 'ok'));
+    check('live founder note success clears the incident and sends Fixed to all three', !notes.kv.map.has(noteKey) && mails(notes).length === 6);
+    check('founder note outcomes never add a lead-watch ledger row', ![...notes.kv.map.keys()].some((key) => key.startsWith('watch:lead:')));
+
+    const directNotes = world();
+    globalThis.fetch = directNotes.fetchStub;
+    try {
+      const noMailer = { ...directNotes.pagesEnv, FORMS_MAILER: undefined };
+      const preview = await lead.reportOutcome(noMailer, note(PREVIEWS[1], 'failed'));
+      check('preview founder note failure stops before direct Resend fallback', preview === 'preview_logged' && mails(directNotes).length === 0);
+      const live = await lead.reportOutcome(noMailer, note('westpeek.ventures', 'failed'));
+      check('live founder note failure uses direct Resend fallback', live === 'alarmed_direct' && mails(directNotes).length === 6, `${live} ${mails(directNotes).length}`);
+    } finally { globalThis.fetch = realFetch; }
   }
 } finally {
   console.error = quiet;
