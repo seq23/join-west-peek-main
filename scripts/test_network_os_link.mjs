@@ -7,7 +7,7 @@
  *   - a Network OS preview that refuses the secret is a NAMED STOP with nothing changed;
  *   - a link sets WP_NETWORK_OS_PREVIEW_URL + WP_NETWORK_OS_INTAKE_SECRET on PREVIEW only, never
  *     WP_NETWORK_OS_INTAKE_URL, removes a preview URL planted on production, redeploys only this
- *     branch's preview, and a second run keeps the URL; --unlink removes both;
+ *     branch's preview, and a second run keeps the URL; --unlink removes the URL and keeps the secret;
  *   - networkOsBase reads the preview URL only for a branch preview, and the older direct contacts
  *     write (lead.js addToNetworkSheet) stays not_configured on a linked preview.
  * Prints `NETWORK_OS_LINK_TEST OK`.
@@ -42,12 +42,13 @@ check('a linked preview is ready', networkOsReady({ WP_NETWORK_OS_PREVIEW_URL: '
   const req = new Request(url, { method: 'POST', body: fd, headers: { origin: new URL(url).origin, referer: new URL(url).origin + '/' } });
   const kv = new Map();
   const KV = { get: async (k) => kv.get(k) ?? null, put: async (k, v) => { kv.set(k, v); }, delete: async (k) => { kv.delete(k); } };
-  const envLinked = { WP_NETWORK_OS_PREVIEW_URL: 'https://work-x.west-peek-network-os.pages.dev', WP_NETWORK_OS_INTAKE_SECRET: SECRET, TURNSTILE_SITE_KEY: '1x00000000000000000000AA', TURNSTILE_SECRET_KEY: '1x0000000000000000000000000000000AA', RESEND_API_KEY: 're_test', EMAIL_FROM: 'test@example.test', LEAD_COUNTS: KV, RATE_LIMIT: KV, LEADS_KV: KV };
+  const mailer = { fetch: async () => Response.json({ ok: true, allowed: true }) };
+  const envLinked = { FORMS_MAILER: mailer, FORMS_MAILER_SECRET: 'mailer-secret', WP_NETWORK_OS_PREVIEW_URL: 'https://work-x.west-peek-network-os.pages.dev', WP_NETWORK_OS_INTAKE_SECRET: SECRET, TURNSTILE_SITE_KEY: '1x00000000000000000000AA', TURNSTILE_SECRET_KEY: '1x0000000000000000000000000000000AA', RESEND_API_KEY: 're_test', EMAIL_FROM: 'test@example.test', LEAD_COUNTS: KV, RATE_LIMIT: KV, LEADS_KV: KV };
   let body = {};
   try { const res = await onRequestPost({ request: req, env: envLinked, waitUntil: () => {} }); body = await res.json().catch(() => ({})); } catch (e) { body = { thrown: String(e) }; }
   globalThis.fetch = realFetch;
   check('a linked preview never posts to a Network OS site-form door', !sent.some((u) => /network-os|site-form/.test(u)), sent.join(' '));
-  check('a linked preview answers sheet not_configured for a newsletter sign-up', body.sheet === 'not_configured', JSON.stringify(body));
+  check('a linked preview answers sheet skipped for a TEST newsletter sign-up', body.ok === true && body.sheet === 'skipped', JSON.stringify(body));
 }
 
 // The script, against fakes.
@@ -153,8 +154,8 @@ check('the secret is never printed', !linked.out.includes(SECRET));
 const again = await run(['--env', 'preview', '--url', NOS, '--branch', 'work/ours']);
 check('a second run keeps the URL', again.code === 0 && /preview url present/.test(again.out), again.out);
 const un = await run(['--env', 'preview', '--unlink', '--branch', 'work/ours'], { WP_NETWORK_OS_INTAKE_SECRET: '' });
-check('--unlink removes both from preview', un.code === 0 && /preview link removed/.test(un.out) && !proj.deployment_configs.preview.env_vars.WP_NETWORK_OS_PREVIEW_URL && !proj.deployment_configs.preview.env_vars.WP_NETWORK_OS_INTAKE_SECRET, un.out);
+check('--unlink removes the URL and keeps the secret preview sign-ups need', un.code === 0 && /preview link removed/.test(un.out) && !proj.deployment_configs.preview.env_vars.WP_NETWORK_OS_PREVIEW_URL && !!proj.deployment_configs.preview.env_vars.WP_NETWORK_OS_INTAKE_SECRET, un.out);
 server.close();
 
 if (fails.length) { for (const f of fails) console.error(`FAIL ${f}`); process.exit(1); }
-console.log('NETWORK_OS_LINK_TEST OK production and non-preview origins refused; a refused secret stops; preview linked (URL + secret, never the contacts door), production cleaned, this branch redeployed; second run keeps it; unlink removes it; a linked preview makes no direct contacts write');
+console.log('NETWORK_OS_LINK_TEST OK production and non-preview origins refused; a refused secret stops; preview linked (URL + secret, never the contacts door), production cleaned, this branch redeployed; second run keeps it; unlink removes the URL and keeps the secret; a linked preview makes no direct contacts write');

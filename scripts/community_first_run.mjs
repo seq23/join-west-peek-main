@@ -43,6 +43,10 @@ if (!urls.length) { console.error("FIRST_RUN FAIL no URL: pass --url <preview>")
 const base = new URL(urls[0]).origin;
 const host = new URL(base).hostname;
 const isPreview = host.endsWith(".pages.dev") || host === "localhost" || host === "127.0.0.1";
+// A preview copy reads the live records unless the caller asks for its own. This run always asks,
+// so its TEST entries and what it reads back stay on the preview side.
+const realFetch = globalThis.fetch;
+const fetch = (url, init = {}) => realFetch(url, isPreview && String(url).startsWith(base) ? { ...init, headers: { ...(init.headers || {}), "x-wp-preview-data": "preview" } } : init);
 
 const fails = [];
 let steps = 0;

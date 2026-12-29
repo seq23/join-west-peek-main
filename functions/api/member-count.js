@@ -12,7 +12,7 @@
  * reads a minute, 28 Dec 2026); with none kept it is 503 { ok:false } and the button keeps its plain
  * label ("Join West Peek"). One visitor reads for everyone (_lib/shared-read.mjs).
  */
-import { siteForHost } from './lead.js';
+import { siteForHost, asksPreviewData, previewReadEnv } from './lead.js';
 import { fetchMemberCount } from '../_lib/network-os.mjs';
 import { expireCopy, sharedRead } from '../_lib/shared-read.mjs';
 
@@ -57,7 +57,11 @@ async function readCount(env) {
 export async function onRequestGet({ request, env }) {
   const host = new URL(request.url).hostname;
   if (siteForHost(host) !== 'community') return json({ ok: false, error: 'not_found' }, 404);
-  const count = await sharedRead({ key: memberCountCacheKey(host), read: () => readCount(env), freshMs: TTL_SECONDS * 1000, lastMs: LAST_MS });
+  // A test run on a preview reads the preview's own count, never through the copy kept for visitors.
+  const testView = asksPreviewData(request);
+  const count = testView
+    ? await readCount(env)
+    : await sharedRead({ key: memberCountCacheKey(host), read: () => readCount(previewReadEnv(env, request)), freshMs: TTL_SECONDS * 1000, lastMs: LAST_MS });
   if (count === null) return json({ ok: false, error: 'count_unavailable' }, 503);
-  return json({ ok: true, count }, 200, TTL_SECONDS);
+  return json({ ok: true, count }, 200, testView ? 0 : TTL_SECONDS);
 }

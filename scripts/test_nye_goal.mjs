@@ -35,11 +35,17 @@ const env = () => ({
 function world({ bot = 'ok', read = 'real', quota = true, door = 'ok', wall, savedAs } = {}) {
   const posts = [];
   const gets = [];
+  const postedTo = [];
+  const lanes = [];
   const e = env();
   e.FORMS_MAILER = {
-    async fetch(url) {
+    async fetch(url, init) {
       const path = new URL(url).pathname;
-      if (path === '/quota') return Response.json({ ok: true, allowed: quota });
+      if (path === '/quota') {
+        lanes.push(JSON.parse(init.body).lane);
+        if (quota === 'down') return new Response('no', { status: 500 });
+        return Response.json({ ok: true, allowed: quota });
+      }
       if (read === 'down') return new Response('no', { status: 500 });
       if (read === 'spam') return Response.json({ ok: true, action: 'hold', reason: 'spam' });
       return Response.json({ ok: true, action: 'deliver', reason: read });
@@ -52,14 +58,21 @@ function world({ bot = 'ok', read = 'real', quota = true, door = 'ok', wall, sav
       const host = init.body.get('response').split('|')[1];
       return Response.json(bot === 'ok' ? { success: true, hostname: host } : { success: false, 'error-codes': ['invalid-input-response'] });
     }
-    if (init.method === 'POST') posts.push(JSON.parse(init.body));
+    if (init.method === 'POST') { posts.push(JSON.parse(init.body)); postedTo.push(u.origin); }
     else gets.push(u.pathname + u.search);
     if (door === 'down') return new Response('<html>502</html>', { status: 502 });
     // Network OS answers with the saved row's own wall_status, which on a retry is the first try's.
     if (init.method === 'POST') return Response.json({ ok: true, wall_status: savedAs ?? posts.at(-1).wall_status });
     return Response.json(wall ?? { ok: true, count: 1, goals: [{ goal_id: 'g1', goal: 'Ship it', label: 'A creative in Atlanta', email: 'leak@gmail.com', name: 'Real Name' }] });
   };
-  return { env: e, posts, gets };
+  return { env: e, posts, gets, postedTo, lanes };
+}
+
+/** A branch preview copy's settings: no live intake address, only the preview Network OS. */
+function asBranchPreview(w) {
+  delete w.env.WP_NETWORK_OS_INTAKE_URL;
+  w.env.WP_NETWORK_OS_PREVIEW_URL = 'https://forms-preview.west-peek-network-os.pages.dev';
+  return w;
 }
 
 function post(w, fields = {}, { host = HOST, origin, token = `tok|${host}` } = {}) {
@@ -73,10 +86,12 @@ function post(w, fields = {}, { host = HOST, origin, token = `tok|${host}` } = {
   return onRequestPost({ request, env: w.env }).then(async (r) => ({ status: r.status, body: await r.json() }));
 }
 
-function get(w, host = HOST) {
-  return onRequestGet({ request: new Request(`https://${host}/api/nye-goal`), env: w.env })
+function get(w, host = HOST, headers = {}) {
+  return onRequestGet({ request: new Request(`https://${host}/api/nye-goal`, { headers }), env: w.env })
     .then(async (r) => ({ status: r.status, body: await r.json() }));
 }
+// A test run of a preview copy says so; a visitor's browser never does.
+const TEST_VIEW = { 'x-wp-preview-data': 'preview' };
 
 /** The door answers `reply`; the bot check still passes. */
 function wrapDoor(reply) {
@@ -113,8 +128,8 @@ test('the new steps and offers stay off until Network OS says it can save them; 
 
 test('only a preview without the Network OS side gets the labelled sample card', async () => {
   assert.equal((await get(world({ wall: WALL }))).body.goals.some((g) => g.sample), false);
-  assert.equal((await get(world({ wall: WALL }), PREVIEW)).body.goals[0].sample, true);
-  assert.equal((await get(world({ wall: { ...WALL, helping: true } }), PREVIEW)).body.goals.some((g) => g.sample), false);
+  assert.equal((await get(world({ wall: WALL }), PREVIEW, TEST_VIEW)).body.goals[0].sample, true);
+  assert.equal((await get(world({ wall: { ...WALL, helping: true } }), PREVIEW, TEST_VIEW)).body.goals.some((g) => g.sample), false);
 });
 
 test('?form=1 answers the bot-check key without reading the wall', async () => {
@@ -182,7 +197,7 @@ test('the live wall never asks for TEST rows; a preview does', async () => {
   await get(live);
   assert.deepEqual(live.gets, ['/api/intake/goals-2027']);
   const preview = world();
-  await get(preview, PREVIEW);
+  await get(preview, PREVIEW, TEST_VIEW);
   assert.deepEqual(preview.gets, ['/api/intake/goals-2027?include_test=1']);
 });
 
@@ -261,8 +276,8 @@ test('a cold burst on a refusing sheet reads once, says unread, and leaves the s
 
 test('a preview always reads fresh and never touches the live copy', () => atTheEdge(async () => {
   const w = world();
-  await get(w, PREVIEW);
-  await get(w, PREVIEW);
+  await get(w, PREVIEW, TEST_VIEW);
+  await get(w, PREVIEW, TEST_VIEW);
   await get(w);
   assert.deepEqual(w.gets, ['/api/intake/goals-2027?include_test=1', '/api/intake/goals-2027?include_test=1', '/api/intake/goals-2027']);
 }));
@@ -593,9 +608,95 @@ test('TEST entries are marked test; a preview host alone makes nobody a TEST', a
   const preview = world();
   await post(preview, {}, { host: PREVIEW });
   assert.equal(preview.posts[0].test, false);
-  const previewNamed = world();
+  const previewNamed = asBranchPreview(world());
   await post(previewNamed, { name: 'TEST Guest' }, { host: PREVIEW });
   assert.equal(previewNamed.posts[0].test, true);
+});
+
+test('a real goal from a branch preview goes to the live records, held, inside the preview cap', async () => {
+  const real = asBranchPreview(world());
+  const sent = await post(real, {}, { host: PREVIEW });
+  assert.equal(sent.body.wall_status, 'held');
+  assert.deepEqual(real.postedTo, ['https://network.joinwestpeek.com']);
+  assert.deepEqual(real.lanes, ['preview']);
+  const typed = asBranchPreview(world());
+  await post(typed, { name: 'TEST Guest' }, { host: PREVIEW });
+  assert.deepEqual(typed.postedTo, ['https://forms-preview.west-peek-network-os.pages.dev']);
+  assert.deepEqual(typed.lanes, ['preview']);
+});
+
+const LIVE = 'https://network.joinwestpeek.com';
+const STORE = 'https://forms-preview.west-peek-network-os.pages.dev';
+
+/** A branch preview whose two goal stores answer differently: { origin: [status, body] }. */
+function doorsByStore(replies) {
+  const w = asBranchPreview(world());
+  const inner = globalThis.fetch;
+  globalThis.fetch = async (url, init) => {
+    const { origin, hostname } = new URL(url);
+    if (hostname === 'challenges.cloudflare.com' || init?.method !== 'POST' || !replies[origin]) return inner(url, init);
+    w.postedTo.push(origin);
+    w.posts.push(JSON.parse(init.body));
+    const [status, body] = replies[origin];
+    return new Response(JSON.stringify(body), { status });
+  };
+  return w;
+}
+const refusal = (status, code) => [status, { ok: false, error: code }];
+const SAVED = [200, { ok: true }];
+
+test('a preview TEST guest named only on the goal can still add details and offer help', async () => {
+  for (const [sent, code] of [[DETAILS, 'goal_not_found'], [OFFER, 'helper_not_found']]) {
+    const w = doorsByStore({ [LIVE]: refusal(404, code), [STORE]: SAVED });
+    const res = await post(w, sent, { host: PREVIEW });
+    assert.equal(res.status, 200, code);
+    assert.deepEqual(w.postedTo, [LIVE, STORE], code);
+    assert.deepEqual(w.posts[0], w.posts[1], 'the same row, never a second id');
+  }
+});
+
+test('a preview offer the preview store knows keeps that store\'s reason', async () => {
+  const w = doorsByStore({ [LIVE]: refusal(404, 'helper_not_found'), [STORE]: refusal(409, 'not_open') });
+  const res = await post(w, OFFER, { host: PREVIEW });
+  assert.deepEqual([res.status, res.body.error], [409, 'goal_not_open']);
+});
+
+test('the preview store is asked only when the live records do not know the sender', async () => {
+  for (const [sent, live] of [[DETAILS, SAVED], [OFFER, SAVED], [OFFER, refusal(404, 'goal_not_found')], [OFFER, refusal(409, 'not_open')]]) {
+    const w = doorsByStore({ [LIVE]: live, [STORE]: SAVED });
+    await post(w, sent, { host: PREVIEW });
+    assert.deepEqual(w.postedTo, [LIVE], JSON.stringify(live));
+  }
+  const production = doorsByStore({ [LIVE]: refusal(404, 'goal_not_found'), [STORE]: SAVED });
+  production.env.WP_NETWORK_OS_INTAKE_URL = `${LIVE}/api/intake/site-form`;
+  assert.equal((await post(production, DETAILS)).status, 503);
+  assert.deepEqual(production.postedTo, [LIVE]);
+});
+
+test('when the preview store does not know the sender either, or is down, the live answer stands', async () => {
+  for (const other of [refusal(404, 'helper_not_found'), [502, {}]]) {
+    const w = doorsByStore({ [LIVE]: refusal(404, 'helper_not_found'), [STORE]: other });
+    const res = await post(w, OFFER, { host: PREVIEW });
+    assert.deepEqual([res.status, res.body.error], [404, 'helper_not_found']);
+  }
+  const w = doorsByStore({ [LIVE]: refusal(404, 'goal_not_found'), [STORE]: refusal(404, 'goal_not_found') });
+  assert.equal((await post(w, DETAILS, { host: PREVIEW })).status, 503);
+});
+
+test('a preview goal is refused when its cap cannot be read or is used up', async () => {
+  for (const [quota, status] of [['down', 503], [false, 429]]) {
+    const w = asBranchPreview(world({ quota }));
+    assert.equal((await post(w, {}, { host: PREVIEW })).status, status);
+    assert.equal(w.posts.length, 0);
+  }
+});
+
+test('a visitor to a branch preview reads the live wall, with no sample card and no TEST rows', async () => {
+  const w = asBranchPreview(world());
+  const res = await get(w, PREVIEW);
+  assert.deepEqual(w.gets, ['/api/intake/goals-2027']);
+  assert.equal(res.body.preview, false);
+  assert.equal(res.body.goals.some((g) => g.sample), false);
 });
 
 test('/api/lead never writes a goal-wall guest to the contacts tab', async () => {

@@ -19,7 +19,7 @@
  */
 import { fetchCurrentUpdate } from './_lib/network-os.mjs';
 import { serveFormPage } from './_lib/form-page.mjs';
-import { siteForHost, isLocalHost } from './api/lead.js';
+import { siteForHost, isLocalHost, previewReadEnv } from './api/lead.js';
 import { updateWindowAt } from './_lib/update-window.mjs';
 
 const START_MARKER = '<!-- UPDATE_FORM_START -->';
@@ -37,7 +37,7 @@ export async function onRequestGet({ request, env }) {
   // and Productions get their own static answer (their 404) and never a Network OS call.
   const reqHost = new URL(request.url).hostname;
   if (siteForHost(reqHost) !== 'community' && !isLocalHost(reqHost)) return env.ASSETS.fetch(request);
-  const current = await fetchCurrentUpdate(env || {});
+  const current = await fetchCurrentUpdate(previewReadEnv(env || {}, request));
   if (current.state === 'ok') {
     const slug = String(current.data?.form?.slug || '');
     return serveFormPage({ request, env, slug, got: current });

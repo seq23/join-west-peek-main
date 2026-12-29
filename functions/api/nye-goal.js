@@ -19,8 +19,9 @@
  */
 
 import {
-  siteForHost, isLocalHost, isPreviewHost, sameOrigin, turnstileState, verifyTurnstile, looksLikeEmail,
-  isTestInquiry, countSubmission, screenRead, HONEYPOT_FIELDS, TURNSTILE_FIELD, FALLBACK_EMAIL
+  siteForHost, isLocalHost, sameOrigin, turnstileState, verifyTurnstile, looksLikeEmail,
+  isTestInquiry, countSubmission, screenRead, HONEYPOT_FIELDS, TURNSTILE_FIELD, FALLBACK_EMAIL,
+  previewRoute, previewReadEnv, asksPreviewData
 } from './lead.js';
 import { fetchGoals, goalSubmissionId, postGoal, submissionId } from '../_lib/network-os.mjs';
 import { sharedRead } from '../_lib/shared-read.mjs';
@@ -104,9 +105,13 @@ export async function onRequestGet({ request, env, waitUntil }) {
   const key = turnstileState(env, host) === 'ok' ? String(env.TURNSTILE_SITE_KEY).trim() : '';
   const bot = key ? { turnstile_site_key: key } : {};
   if (new URL(request.url).searchParams.has('form')) return json({ ok: true, ...bot }, 200);
-  // Previews show the TEST rows so the wall can be tried end to end, always read fresh; the live wall never does.
-  const preview = isPreviewHost(host);
-  const wall = preview ? await readWall(env, true) : await liveWall(env, host, waitUntil);
+  // A preview copy shows a visitor the live wall, read fresh. A test run (and a local run) reads the
+  // preview's own wall with its TEST rows, so the wall can be tried end to end; the live wall never does.
+  const readEnv = previewReadEnv(env, request);
+  const preview = isLocalHost(host) || asksPreviewData(request);
+  const wall = preview ? await readWall(env, true)
+    : readEnv !== env ? await readWall(readEnv, false)
+      : await liveWall(env, host, waitUntil);
   if (!wall) return json({ ok: false, error: 'wall_unread', ...bot }, 503);
   const { count, features } = wall;
   const goals = preview && !features.includes('offers') ? [SAMPLE_CARD, ...wall.goals] : wall.goals;
@@ -234,16 +239,29 @@ export async function onRequestPost({ request, env }) {
 
   // Checked, these are not counted: they act only on the sender's own goal (Network OS wants its reference
   // AND email), and counting them would use up the goals one party's wifi can send.
-  const quota = onOwnGoal && lane === 'checked' ? 'ok' : await countSubmission(env, request, lane);
+  // A preview copy writes where lead.js would: a real person into the live records, a TEST into the
+  // preview's. Previews accept test keys, so every preview write is counted against the preview's caps.
+  const route = previewRoute(env, fields, request.url);
+  const quota = route.preview ? await countSubmission(env, request, 'preview')
+    : onOwnGoal && lane === 'checked' ? 'ok' : await countSubmission(env, request, lane);
   if (quota === 'over') return json({ ok: false, error: 'rate_limited' }, 429);
-  if (quota === 'unreadable' && lane === 'unchecked') {
+  if (quota === 'unreadable' && (lane === 'unchecked' || route.preview)) {
     return json({ ok: false, error: 'try_again', message: 'We could not add that just now. Please try again in a few minutes.' }, 503);
   }
 
   if (onOwnGoal) {
-    const sent = await postGoal(env, kind === 'offer'
+    const payload = kind === 'offer'
       ? { submission_id: submissionId(), host, ...entry, test: isTestInquiry(fields, request.url, env) }
-      : entry);
+      : entry;
+    let sent = await postGoal(route.env, payload);
+    // These carry no name, so a tester whose goal is in the preview's records (TEST in their name) is routed live.
+    // When the live records hold no record of the sender, ask the preview's; a refusal writes nothing.
+    const unknownSender = kind === 'offer' ? 'helper_not_found' : 'goal_not_found';
+    if (route.preview === 'real' && sent.error === unknownSender) {
+      const retry = await postGoal({ ...env, WP_NETWORK_OS_INTAKE_URL: '' }, payload);
+      // Take that answer only when it shows the preview knows the sender; else keep the live one (preview down too).
+      if (retry.state === 'ok' || (kind === 'offer' && ['not_open', 'goal_not_found'].includes(retry.error))) sent = retry;
+    }
     if (kind === 'offer') {
       if (sent.error === 'helper_not_found') return json({ ok: false, error: 'helper_not_found' }, 404);
       if (sent.error === 'not_open' || sent.error === 'goal_not_found') return json({ ok: false, error: 'goal_not_open' }, 409);
@@ -269,9 +287,10 @@ export async function onRequestPost({ request, env }) {
     console.error('nye held', JSON.stringify({ reason: 'spam_read', lane, host }));
     return json({ ok: true, card: { goal: entry.goal, label }, wall_status: 'held', ref: id }, 200);
   }
-  const wallStatus = read?.reason === 'real' && botCheck === 'ok' ? 'shown' : 'held';
+  // A preview's bot check proves nothing, so a goal from one never goes straight onto the live wall.
+  const wallStatus = read?.reason === 'real' && botCheck === 'ok' && route.preview !== 'real' ? 'shown' : 'held';
 
-  const saved = await postGoal(env, {
+  const saved = await postGoal(route.env, {
     submission_id: id,
     host,
     ...entry,
