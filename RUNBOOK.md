@@ -59,7 +59,8 @@ His words pinned by `first-run`: the privacy line under the forms, "Learn more a
   The form keeps one random `goal_key` in `sessionStorage` until the goal is saved; it goes into the id, so the words and
   an email are not enough to rebuild a guest's reference. The answer carries the saved row's own `wall_status`.
 - **Test goals (Scooter, 28 Dec 2026):** a goal that is only the word TEST, or opens with `TEST` in capitals, is saved
-  marked test, like a TEST name or a preview entry, and is never public. Nothing else in the words is matched.
+  marked test, like a TEST name, and is never public. Nothing else in the words is matched. A branch preview alone
+  does not mark a goal test; it is saved to the preview's own Network OS, never to the live wall.
 - **Who can you help**: the "I want to help [anyone]" filter and every goal on the wall, never your own.
 - **Introductions and offers (Scooter, 28 Dec 2026, replaces 27 Dec's "every goal takes offers"):** a goal whose sender
   did not tick introductions (or saved before that answer was sent) shows its goal and need with no "Offer help" button,

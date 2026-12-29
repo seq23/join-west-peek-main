@@ -43,15 +43,16 @@ const mail = (id, fields, { url = URL_V, subject = 'New enquiry from westpeek.ve
     { id: '14', subject: 'New enquiry from westpeek.ventures', text: 'hello there', deckPart: null },
     mail('15', founder(), { dealFlow: DEAL_FLOW_UNCHECKED_LINE }),
     mail('16', founder({ deck_file: 'junk.pdf' }), { dealFlow: DEAL_FLOW_SPAM_LINE, pdf: PDF }),
+    mail('17', founder(), { url: 'https://some-branch.west-peek-ventures.pages.dev/api/lead', subject: 'TEST: New enquiry from some-branch.west-peek-ventures.pages.dev' }),
   ];
   const { counts, plan } = planFounderDeals(mails);
-  eq(plan.map((r) => r.id), ['2', '3', '1'], 'only checked founder mails are handed over, oldest first');
-  eq(counts.mails, 16, 'every mail is counted');
-  eq([counts.probe, counts.test], [1, 3], 'a probe, a TEST subject, a TEST name and a preview never enter the pipeline');
+  eq(plan.map((r) => r.id), ['2', '3', '7', '1'], 'only checked founder mails are handed over, oldest first; a preview host alone makes nobody a TEST');
+  eq(counts.mails, 17, 'every mail is counted');
+  eq([counts.probe, counts.test], [1, 3], 'a probe, a TEST subject, a TEST name and a TEST-subject preview mail never enter the pipeline');
   eq(counts.held_back_unchecked, 2, 'an entry or a file the bot check never cleared waits for a person');
   eq(counts.held_back_spam, 1, 'an entry the spam read kept out of Deal flow is never handed over by the backfill');
   eq(counts.held_back_deck_missing, 1, 'a named deck that is not there holds the mail: it is never filed without its deck');
-  eq([counts.to_file, counts.with_deck, counts.distinct_founders], [3, 1, 2], 'two applications from one address are one founder');
+  eq([counts.to_file, counts.with_deck, counts.distinct_founders], [4, 1, 2], 'two applications from one address are one founder');
   eq(counts.probe + counts.test + counts.not_a_founder_form + counts.held_back_unreadable + counts.held_back_unchecked + counts.held_back_spam + counts.held_back_deck_missing + counts.to_file, counts.mails, 'each mail is in exactly one bucket');
   ok(!/@|Ada|example/.test(JSON.stringify(counts)), 'the counts name nobody');
 }
