@@ -867,9 +867,9 @@ async function handlePost({ request, env, waitUntil }) {
   // A productions inquiry is read on Scooter's phone (Scooter, 15 Nov 2026): his own layout, no
   // empty or tracking lines, a link to Inquiries. Every other site keeps its raw field list.
   const inquiry = siteForHost(host) === 'productions' ? productionsInquiryMail(fields, request.url, new Date(), env, savedLive) : null;
-  // Every notice used to carry one identical subject over a plain-text dump, the shape the bot entries
-  // had before the spam read (23 Dec 2026), and Gmail filed real ones with them though SPF, DKIM and
-  // DMARC all passed. So a notice now says who it is from and carries the same words as HTML.
+  // A notice says who it is from and carries the same words as HTML. This is NOT a proven Spam fix:
+  // why Gmail filed notices as Spam is not established. SPF, DKIM and DMARC pass, and a preview TEST
+  // in this shape still went to Spam (29 Dec 2026).
   // The subject is one line, always: no visitor text can add a header. A TEST submission says so up front.
   const subject = `${isProbe ? '[probe] ' : ''}${!inquiry && !isProbe && isTestInquiry(fields, request.url, env) ? 'TEST: ' : ''}${inquiry ? inquiry.subject : nosMail ? nosMail.subject : isCommunityViabilityAssessment
       ? `New Community Viability Assessment — ${clean(fields.organization) || email}`

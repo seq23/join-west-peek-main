@@ -9,7 +9,7 @@
  */
 import { pathToFileURL } from 'node:url';
 import { resolve } from 'node:path';
-import { signProbe } from '../functions/_lib/lead-delivery.mjs';
+import { noticeHtml, signProbe } from '../functions/_lib/lead-delivery.mjs';
 import worker from '../workers/forms-mailer/src/index.js';
 import { contactEmailHash } from '../functions/_lib/lead-watch.mjs';
 import { readFileSync, readdirSync, writeFileSync, mkdtempSync, chmodSync } from 'node:fs';
@@ -2080,6 +2080,10 @@ if (verb === 'list') {
       check(`notice (${lane}): fits a phone and stays readable in dark mode`, /<meta name="viewport" content="width=device-width/.test(m.html || '') && /<meta name="color-scheme" content="light dark">/.test(m.html || ''), String(m.html).slice(0, 300));
       check(`notice (${lane}): text part still ends where the backfill cuts it`, /\n\nSubmitted from: https:\/\/joinwestpeek\.com\/api\/lead$/.test(m.text || ''), m.text);
     }
+
+    // The subject carries a visitor's name and company into <title> and <h1>: both escape it.
+    const hostile = noticeHtml('A </title><script>x</script> B', 'body');
+    check('notice: markup in the subject is shown, never rendered', !hostile.includes('<script>') && hostile.split('A &lt;/title&gt;&lt;script&gt;x&lt;/script&gt; B').length === 3, hostile);
 
     const links = await notice({ name: 'Win at https://spam.example', company: 'spam.example' });
     check('notice: a link is never put in the subject', links.m.subject === 'New enquiry from joinwestpeek.com', links.m.subject);
