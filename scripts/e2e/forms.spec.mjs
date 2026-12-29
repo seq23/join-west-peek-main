@@ -154,7 +154,9 @@ for (const formKey of Object.keys(FORMS)) {
     } else if (live.real) {
       const body = await res.json();
       testInfo.annotations.push({ type: 'server', description: `status=${res.status()} sheet=${body.sheet} lane=${body.lane} test_inbox=${body.test_inbox}` });
-      expect(body).toMatchObject({ ok: true, test_inbox: true, sheet: 'ok' });
+      // A branch preview never writes a TEST entry to the contacts tab ('skipped'); the live site does.
+      const branchPreview = /^[^.]+\.[^.]+\.pages\.dev$/.test(new URL(LIVE).hostname);
+      expect(body).toMatchObject({ ok: true, test_inbox: true, sheet: branchPreview ? 'skipped' : 'ok' });
       // A press before the widget loaded once posted with no token (preview, 9 Dec 2026).
       if (liveTestKey) expect(body.lane, 'the bot check passed (always-pass key)').toBe('checked');
     }

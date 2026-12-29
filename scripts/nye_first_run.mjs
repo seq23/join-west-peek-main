@@ -37,6 +37,10 @@ const savePathChanged = () => {
 const browser = await chromium.launch();
 try {
   const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
+  // A preview copy reads the live wall unless asked for its own: this walk always asks, so its TEST
+  // goal is read back from the preview. Registered first, so it runs after any later route's fallback.
+  const testData = preview ? { "x-wp-preview-data": "preview" } : {};
+  if (preview) await page.route((url) => url.origin === new URL(base).origin, (route) => route.fallback({ headers: { ...route.request().headers(), ...testData } }));
   const errors = [];
   page.on("pageerror", (e) => errors.push(e.message));
   let wall;
@@ -268,7 +272,7 @@ try {
     await open();
     await reachable("on return");
     // Neither box ticked: the need is on the wall all the same (a held goal is not on the wall at all).
-    const last = await (await page.request.get(`${base}/api/nye-goal`)).json();
+    const last = await (await page.request.get(`${base}/api/nye-goal`, { headers: testData })).json();
     const bare = last.goals.find((g) => g.goal === `TEST goal ${stamp}: not open to helping`);
     if (bare && bare.need !== `TEST need ${stamp}: shown without the introductions box`) fail(`a goal without the introductions box shows its need as ${JSON.stringify(bare.need)}`);
     console.log(`  TEST goal without the introductions box: need on the wall ${JSON.stringify(bare ? bare.need : "(goal not on the wall)")}`);
