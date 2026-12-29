@@ -57,7 +57,7 @@ const base = `http://127.0.0.1:${server.address().port}`;
 const browser = await chromium.launch();
 
 /** A fresh visitor (or a remembered guest) on /nye. `answer` is what a POST gets back. */
-async function visit({ width = 390, guest = false, block = null, answer = () => ({ status: 200, body: { ok: true } }) } = {}) {
+async function visit({ width = 390, guest = false, wall = WALL, block = null, answer = () => ({ status: 200, body: { ok: true } }) } = {}) {
   const context = await browser.newContext({ viewport: { width, height: 844 } });
   const page = await context.newPage();
   const posts = [];
@@ -71,7 +71,7 @@ async function visit({ width = 390, guest = false, block = null, answer = () => 
   await page.route('**/api/**', async (route) => {
     const request = route.request();
     if (!request.url().includes('/api/nye-goal')) return route.abort();
-    if (request.method() === 'GET') return route.fulfill({ json: WALL });
+    if (request.method() === 'GET') return route.fulfill({ json: wall });
     // forms.js sends FormData (multipart); read it the way the server would.
     const type = request.headers()['content-type'] || '';
     posts.push(type.includes('json') ? request.postDataJSON()
@@ -82,8 +82,8 @@ async function visit({ width = 390, guest = false, block = null, answer = () => 
   });
   if (block) await page.route(block, (route) => route.abort());
   if (guest) {
-    await context.addInitScript(() => window.localStorage.setItem('wp-nye-me', JSON.stringify(
-      { ref: 'sub_0123456789ab', email: 'sam@example.test', first: 'Sam', goal: 'Mine', label: 'A student in Austin', open: true, offered: [] })));
+    const me = { ref: 'sub_0123456789ab', email: 'sam@example.test', first: 'Sam', goal: 'Mine', label: 'A student in Austin', open: true, offered: [], ...(guest === true ? {} : guest) };
+    await context.addInitScript((kept) => window.localStorage.setItem('wp-nye-me', kept), JSON.stringify(me));
   }
   await page.goto(`${base}/nye`);
   await page.locator('[data-wall-list] .nye-card__goal').first().waitFor();
@@ -320,9 +320,47 @@ test('a visitor with nothing saved can see who to help, and "Offer help" leads t
     assert.equal(v.posts[0]?.offer_opt_in, 'yes');
     await v.page.locator('[data-step="card"]').getByRole('button', { name: /see who you can help/i }).waitFor();
     assert.equal(await v.page.locator('[data-add-first]').isHidden(), true);
+    // The goal they tapped is one tap away, and that tap sends the offer to it.
+    const again = v.page.locator('[data-step="card"]').getByRole('button', { name: 'Send your offer to help with \u201cFinish the record\u201d' });
+    await again.click();
+    await v.page.getByRole('heading', { name: SENT, exact: true }).waitFor();
+    assert.equal(v.posts.length, 2);
+    assert.equal(v.posts[1].goal_id, 'goal_new');
+    assert.equal(v.posts[1].ref, 'sub_0123456789ab');
+    await shot(v.page, `sent-after-add-${width}`);
     assert.deepEqual(v.errors, []);
     await v.context.close();
   }
+});
+
+test('no "See who you can help" with offers off, or for a guest who said they are not open to helping', async () => {
+  for (const [what, options] of [
+    ['offers off, nothing saved', { wall: { ...WALL, features: ['help'] } }],
+    ['offers off, a guest', { wall: { ...WALL, features: ['help'] }, guest: true }],
+    ['a guest not open to helping', { guest: { open: false } }]
+  ]) {
+    const v = await visit(options);
+    await v.page.waitForTimeout(300);
+    assert.equal(await v.page.getByRole('button', { name: /see who you can help/i }).filter({ visible: true }).count(), 0, what);
+    assert.deepEqual(v.errors, [], what);
+    await v.context.close();
+  }
+});
+
+test('after a reload on "Who can you help", back to the wall and "Offer help" still work', async () => {
+  const v = await visit();
+  await browse(v.page);
+  await v.page.reload();
+  await v.page.locator('[data-wall-list] .nye-card__goal').first().waitFor();
+  await browse(v.page);
+  await v.page.getByRole('button', { name: 'Back to the wall' }).click();
+  await v.page.locator('[data-browse]').waitFor({ state: 'hidden' });
+  await browse(v.page);
+  await card(v.page, 'Finish the record').getByRole('button', { name: 'Offer help' }).click();
+  await v.page.locator('[data-add-first]').waitFor();
+  assert.equal(await v.page.locator('[data-browse]').isHidden(), true);
+  assert.deepEqual(v.errors, []);
+  await v.context.close();
 });
 
 test('every failed offer says the one line and nothing else', async () => {

@@ -45,6 +45,7 @@
   var me = remembered(); // { ref, email, first, goal, label, open, told, offered: [goal_id] }
   var sending = null; // the card an offer is being sent for
   var toAdd = false; // a visitor with nothing saved tapped "Offer help": back on the wall, the goal form opens
+  var wanted = null; // the goal they tapped it on, offered as one tap once their own goal is saved
   var gone = false; // the remembered goal is no longer known, so the form comes back on the wall
   var addedLine = ''; // said under the added goal whatever buttons show; empty once there is nothing to add
 
@@ -335,7 +336,7 @@
     button.setAttribute('aria-describedby', need ? need.id + ' ' + fit.id : fit.id);
     // One tap sends (Scooter, 29 Dec 2026); a second tap while it sends does nothing, the button is off.
     button.addEventListener('click', function () {
-      if (!me) { toAdd = true; window.history.back(); return; }
+      if (!me) { toAdd = true; wanted = entry; leaveBrowse(); return; }
       offer(entry);
     });
     item.appendChild(button);
@@ -398,15 +399,32 @@
     window.scrollTo(0, 0);
     document.querySelector('[data-browse-title]').focus({ preventScroll: true });
   }
-  each('[data-browse-open]', function (button) {
-    button.addEventListener('click', function () {
-      if (pop.open) pop.close();
-      // The phone's back button returns to the wall rather than leaving the page.
-      window.history.pushState({ nyeBrowse: true }, '');
-      showBrowse(true);
-    });
+  function openBrowse() {
+    if (pop.open) pop.close();
+    // The phone's back button returns to the wall rather than leaving the page.
+    window.history.pushState({ nyeBrowse: true }, '');
+    showBrowse(true);
+  }
+  each('[data-browse-open]', function (button) { button.addEventListener('click', openBrowse); });
+  // The goal a new visitor tapped "Offer help" on, one tap away once their own goal is saved. It is sent
+  // from "Who can you help", so its result shows where every offer's does.
+  var sendWanted = document.querySelector('[data-offer-wanted]');
+  sendWanted.addEventListener('click', function () {
+    var entry = wanted;
+    wanted = null;
+    sendWanted.hidden = true;
+    if (!entry || !canHelp()) return;
+    openBrowse();
+    offer(entry);
   });
-  document.querySelector('[data-browse-close]').addEventListener('click', function () { window.history.back(); });
+  // Back to the wall: undo our own history step when it is the current one; after a reload there is none.
+  function leaveBrowse() {
+    if (window.history.state && window.history.state.nyeBrowse) window.history.back();
+    else showBrowse(false);
+  }
+  document.querySelector('[data-browse-close]').addEventListener('click', leaveBrowse);
+  // A reload while "Who can you help" was open starts on the wall, so that history step is spent.
+  if (window.history.state && window.history.state.nyeBrowse) window.history.replaceState(null, '');
   window.addEventListener('popstate', function (event) {
     showBrowse(!!(canBrowse() && event.state && event.state.nyeBrowse));
   });
@@ -464,6 +482,10 @@
     say('[data-card-title]', waiting ? named('Thanks', '. Your goal is in.') : named('You\u2019re on the wall', '.'));
     document.querySelector('[data-card-held]').hidden = !waiting;
     showHelpButtons();
+    sendWanted.hidden = !(wanted && canHelp());
+    if (!sendWanted.hidden) sendWanted.textContent = 'Send your offer to help with ' + quoted(wanted.goal);
+    // One main button: with the offer waiting, telling more becomes the quieter choice.
+    pop.querySelector('[data-step="card"] [data-tell-more]').className = sendWanted.hidden ? 'nye-btn nye-full' : 'nye-link nye-under';
     // A moment for the card to float in behind the pop-up.
     setTimeout(function () { showStep('card'); }, still && still.matches ? 0 : 900);
   });

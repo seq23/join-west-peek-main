@@ -149,7 +149,7 @@ gtag("js",new Date());gtag("set",{page_location:l.origin+l.pathname+(q?"?"+q:"")
 
   <section class="nye-add" id="add" aria-labelledby="add-title">
     <h2 id="add-title">Put your goal into words.</h2>
-    <p class="nye-hint" data-add-first role="status" hidden>Add your goal first. Then one tap on &ldquo;Offer help&rdquo; sends your offer.</p>
+    <p class="nye-hint" data-add-first role="status" hidden>Add your goal first, then your offer is one tap. We&rsquo;ve ticked &ldquo;I&rsquo;m open to helping&rdquo; for you.</p>
     <form data-westpeek-form data-bot-check="turnstile" action="/api/nye-goal?form=1" method="POST" data-fallback-email="os@joinwestpeek.com" data-success="Goal added. See it on the wall.">
       <input type="hidden" name="lead_type" value="nye_goal_2027">
       <input type="hidden" name="goal_key" value="">
@@ -264,6 +264,7 @@ gtag("js",new Date());gtag("set",{page_location:l.origin+l.pathname+(q?"?"+q:"")
     <h2 data-card-title tabindex="-1">You&rsquo;re on the wall.</h2>
     <p data-card-held hidden>It will show on the wall after a quick look.</p>
     <div class="nye-mine" data-mine></div>
+    <button class="nye-btn nye-full" type="button" data-offer-wanted hidden>Send your offer</button>
     <button class="nye-btn nye-full" type="button" data-tell-more>Tell us more about your goal</button>
     <button class="nye-link nye-under" type="button" data-browse-open hidden>Or see who you can help &rarr;</button>
   </div>
