@@ -741,10 +741,12 @@ without failures"; 79 leads reached the inbox but not contacts from 10 Nov to 9 
 - **A real person who signed up on a preview** (29 Dec 2026: old preview links stay live, and they are
   real visitors to the person on them): a community preview with no `WP_NETWORK_OS_INTAKE_URL` saves a
   community join that is not TEST through the live contacts door
-  (`https://network.joinwestpeek.com/api/intake/contacts`, with the preview's intake secret). Its email
+  (`https://network.joinwestpeek.com/api/intake/site-form`, with the preview's intake secret). Preview
+  writes share the small "unchecked" cap (3 a connection, 25 a day), and nothing is written to the
+  live door when the count cannot be read. Its email
   links to the live dashboard. It gets no "it arrived" note. One lost before that fix is replayed by
-  hand, window required: `node scripts/backfill_lead_contacts.mjs --replay-preview --after <ISO>
-  --before <ISO>` (a dry run prints counts; add `--apply`). Only the community preview host and only
+  hand, window required: `node scripts/backfill_lead_contacts.mjs --replay-preview --since <ISO>
+  --until <ISO>` (a dry run prints counts; add `--apply`). Only the community preview host and only
   a person who is not a test are replayed. Give and Take asks, site form answers and wall goals sent
   from a preview still go to that preview's own Network OS, not the live one.
 - **Secrets** (vault, never in the repo): from west-peek-os,

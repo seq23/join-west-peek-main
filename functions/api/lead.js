@@ -387,7 +387,9 @@ const PREVIEW_SUFFIX = '.west-peek-community.pages.dev';
 /**
  * The production door for a real person who signed up on a preview copy of this site. A preview has
  * no intake address, so their entry was mailed but never saved (29 Dec 2026). Never for a TEST
- * entry or any other host; a spam read has already held the entry before this.
+ * entry or any other host; a spam read has already held the entry before this. A preview accepts
+ * Cloudflare's test keys, so these entries are capped as UNCHECKED ones (3 a connection, the same
+ * 25 a day site-wide) and written only when that count answered ok.
  */
 export function previewContactsDoor(fields, env, requestUrl) {
   const host = new URL(requestUrl).hostname.toLowerCase();
@@ -400,8 +402,8 @@ export function previewContactsDoor(fields, env, requestUrl) {
  * Returns a short status string rather than throwing, because no outcome here
  * may change what the visitor sees. The caller records it and moves on.
  */
-async function addToNetworkSheet(fields, env, request, site) {
-  const url = clean(env.WP_NETWORK_OS_INTAKE_URL) || previewContactsDoor(fields, env, request.url);
+async function addToNetworkSheet(fields, env, request, site, counted) {
+  const url = clean(env.WP_NETWORK_OS_INTAKE_URL) || (counted ? previewContactsDoor(fields, env, request.url) : '');
   const secret = clean(env.WP_NETWORK_OS_INTAKE_SECRET);
   const form = clean(fields.lead_type) || clean(fields.lead_source) || 'unknown';
 
@@ -728,7 +730,9 @@ async function handlePost({ request, env, waitUntil }) {
   // The daily caps. A probe is signed, so it is never counted.
   let quota = 'probe';
   if (!isProbe) {
-    quota = await countSubmission(env, request, lane);
+    // A preview entry bound for the live contacts is counted as unchecked (see previewContactsDoor).
+    const toLiveDoor = !gtKind && !isSiteForm && !clean(env.WP_NETWORK_OS_INTAKE_URL) && previewContactsDoor(fields, env, request.url) !== '';
+    quota = await countSubmission(env, request, toLiveDoor ? 'unchecked' : lane);
     if (quota === 'over') {
       console.error('lead refused', JSON.stringify({ reason: 'daily_cap', lane, form: formName, host }));
       return json({ ok: false, error: 'rate_limited' }, 429);
@@ -823,7 +827,7 @@ async function handlePost({ request, env, waitUntil }) {
   // first. A probe never writes.
   // Give and Take and Network OS forms never write the contacts tab from here (NEVER_SHEET_FORMS):
   // they are already in Network OS's review queue, newsletter consent included.
-  const sheetWrite = isProbe ? Promise.resolve('skipped') : nosMail ? Promise.resolve('not_applicable') : addToNetworkSheet(fields, env, request, site);
+  const sheetWrite = isProbe ? Promise.resolve('skipped') : nosMail ? Promise.resolve('not_applicable') : addToNetworkSheet(fields, env, request, site, quota === 'ok');
   // A productions inquiry also lands in Scooter's own dashboard (his private database on this same
   // Pages project), beside his form's responses (Scooter, 14 Nov 2026: "Wire the forms on my live
   // sites to feed this same flow"). Never a network sheet; it never changes what the visitor sees.
@@ -1012,8 +1016,11 @@ export function productionsInquiryMail(fields, requestUrl, now = new Date(), env
     ['Timing', v('timing')], ['Heard about us', heard], ['Submitted', easternTime(now)]
   ].filter(([, val]) => val);
   const who = [org, name].filter(Boolean).join(' - ') || email;
+  const notListed = !test && inquiryDashboardOrigin(requestUrl) !== LIVE_DASHBOARD_ORIGIN
+    ? 'Sent from a preview copy of the site, so it is not in the live dashboard list. The details are all in this email.'
+    : '';
   const subject = `${test ? 'TEST: ' : ''}New inquiry: ${who}`;
-  const text = `${test ? 'TEST SUBMISSION\n\n' : ''}${rows.map(([k, val]) => `${k}: ${val}`).join('\n')}\n\nOpen in the dashboard: ${dashboard}\n\nReply to this email to answer ${name || email} directly.`;
+  const text = `${test ? 'TEST SUBMISSION\n\n' : ''}${rows.map(([k, val]) => `${k}: ${val}`).join('\n')}\n\nOpen in the dashboard: ${dashboard}${notListed ? `\n${notListed}` : ''}\n\nReply to this email to answer ${name || email} directly.`;
   const cell = (k, val) => {
     const shown = k === 'Email' ? `<a href="mailto:${escapeHtml(val)}" style="color:#c25e00">${escapeHtml(val)}</a>` : escapeHtml(val).replace(/\n/g, '<br>');
     return `<tr><td style="padding:10px 0 2px;font-size:13px;color:#6b6b6b">${k}</td></tr><tr><td style="padding:0 0 10px;font-size:17px;line-height:1.45;color:#111;border-bottom:1px solid #eee;word-break:break-word;overflow-wrap:anywhere">${shown}</td></tr>`;
@@ -1023,6 +1030,7 @@ export function productionsInquiryMail(fields, requestUrl, now = new Date(), env
     + `<h1 style="margin:0 0 8px;font-size:20px;line-height:1.3;color:#111">New inquiry: ${escapeHtml(who)}</h1>`
     + `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse;table-layout:fixed">${rows.map(([k, val]) => cell(k, val)).join('')}</table>`
     + `<p style="margin:20px 0 8px"><a href="${escapeHtml(dashboard)}" style="display:inline-block;padding:14px 20px;background:#ff8500;color:#111;font-weight:700;font-size:16px;text-decoration:none;border-radius:8px">Open in the dashboard</a></p>`
+    + (notListed ? `<p style="margin:0 0 8px;font-size:13px;color:#6b6b6b">${notListed}</p>` : '')
     + `<p style="margin:12px 0 0;font-size:13px;color:#6b6b6b">Reply to this email to answer ${escapeHtml(name || email)} directly.</p></div></body></html>`;
   return { subject, text, html, test, dashboard };
 }

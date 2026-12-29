@@ -636,6 +636,9 @@ try {
     const pvReal = lead.productionsInquiryMail({ name: 'Dana Reyes', email: 'dana@harborfund.org' }, pvUrl);
     check('inquiry: only a marked test on a branch preview links to the preview, and it is marked TEST', pv.dashboard === 'https://work-wpc.west-peek-productions.pages.dev/dashboard/inquiries' && pv.test === true && /^TEST: /.test(pv.subject)
       && pvReal.dashboard === live && pvReal.test === false && !/^TEST/.test(pvReal.subject));
+    const note = 'Sent from a preview copy of the site';
+    check('inquiry: a real one from a preview says it is not in the live list; production and tests do not', pvReal.text.includes(note) && pvReal.html.includes(note)
+      && !pv.text.includes(note) && linked.every((x) => !x.text.includes(note) && !x.html.includes(note)));
     {
       // TEST only in capitals (name or organization), a reserved domain, or localhost: never a real
       // person whose name or address merely contains "test" (the hourly watch never alerts a TEST lead).
@@ -695,6 +698,20 @@ try {
       const own = await on('Real Visitor', { pages: {} });
       check('preview: its own intake address wins when it has one', own.hits.length === 0 && own.w.sheet.length === 1, JSON.stringify(own.hits));
       const elsewhere = ['https://joinwestpeek.com/api/lead', 'https://west-peek-community.pages.dev/api/lead', 'https://work-old.west-peek-community.pages.dev.evil.test/api/lead', 'http://localhost:8788/api/lead'];
+      const host = 'work-old.west-peek-community.pages.dev';
+      const join = (w, ip) => submit(w, { host, ip, body: { email: 'visitor@gmail.com', name: 'Real Visitor', lead_type: 'community_join' } });
+      const through = (w) => {
+        const inner = w.fetchStub;
+        w.fetchStub = (u, i) => inner(String(u) === door ? 'https://intake.example.test/api/intake/site-form' : u, i);
+        return w;
+      };
+      const capped = through(world({ pages: { WP_NETWORK_OS_INTAKE_URL: '' } }));
+      const got = [];
+      for (let i = 0; i < 4; i += 1) got.push((await join(capped, '198.51.100.9')).status);
+      check('preview: the live door takes 3 from one connection, the 4th is refused', got.join(',') === '200,200,200,429' && capped.sheet.length === 3, `${got.join(',')} rows=${capped.sheet.length}`);
+      const blind = through(world({ pages: { WP_NETWORK_OS_INTAKE_URL: '' }, kv: deadKV() }));
+      const unread = await join(blind, '198.51.100.9');
+      check('preview: count unreadable is still mailed but never written to the live door', unread.status === 200 && allLeads(blind).length > 0 && blind.sheet.length === 0, `${unread.status} mails=${allLeads(blind).length} rows=${blind.sheet.length}`);
       check('preview: only a branch preview of this project falls back', elsewhere.every((u) => lead.previewContactsDoor({ name: 'Real Visitor', email: 'visitor@gmail.com' }, {}, u) === ''), elsewhere.map((u) => lead.previewContactsDoor({ name: 'Real Visitor', email: 'visitor@gmail.com' }, {}, u)).join(','));
     }
     check('inquiry: a test address on production is TEST too', lead.isTestInquiry({ email: 'scooter+x@example.test', name: 'Scooter' }, 'https://westpeekproductions.com/api/lead') && !lead.isTestInquiry({ email: 'a@testament.org', name: 'Testament Fund' }, 'https://westpeekproductions.com/api/lead'));
