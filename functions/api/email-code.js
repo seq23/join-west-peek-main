@@ -15,10 +15,11 @@
  * hour per address, 10 per connection, 300 a day site-wide (429).
  * Only a keyed hash of the code is kept (functions/_lib/email-code.mjs). A code that could not be
  * emailed is deleted. On a PREVIEW deployment only (mayReturnTestCode: the preview environment's own
- * flag AND a branch host) the code also comes back in the answer, so `npm run first-run` can finish
+ * flag AND a branch host), and only for a TEST address (isTestInquiry: a real person's code is never
+ * handed back), the code also comes back in the answer, so `npm run first-run` can finish
  * a TEST submission.
  */
-import { siteForHost, isLocalHost, sameOrigin, looksLikeEmail, sendViaResend, mayReturnTestCode, turnstileState, verifyTurnstile } from './lead.js';
+import { siteForHost, isLocalHost, sameOrigin, looksLikeEmail, sendViaResend, mayReturnTestCode, isTestInquiry, turnstileState, verifyTurnstile } from './lead.js';
 import { giveTakeOpen } from '../_lib/give-take.mjs';
 import { codeStoreReady, issueCode, dropCode, codeMail, CODE_TTL_MINUTES } from '../_lib/email-code.mjs';
 
@@ -63,7 +64,10 @@ export async function onRequestPost({ request, env }) {
     await dropCode(env, issued.id);
     return json({ ok: false, error: 'code_not_emailed' }, 503);
   }
-  return json({ ok: true, sent: true, minutes: CODE_TTL_MINUTES, ...(mayReturnTestCode(env, host) ? { test_code: issued.code } : {}) }, 200);
+  // A preview writes real people to the live lists, so it hands a code back only for a TEST address:
+  // otherwise a script could confirm, and sign up, an address that is someone else's.
+  const testCode = mayReturnTestCode(env, host) && isTestInquiry({ email }, request.url, env);
+  return json({ ok: true, sent: true, minutes: CODE_TTL_MINUTES, ...(testCode ? { test_code: issued.code } : {}) }, 200);
 }
 
 export function onRequestGet() {

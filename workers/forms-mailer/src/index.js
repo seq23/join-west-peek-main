@@ -10,6 +10,8 @@
 //   POST /note-claim  one founder "we received your note" email per address per 24 h (claimNote below)
 //   POST /quota   count one submission against the daily caps (QUOTA below); refuses over a cap,
 //                 and answers 503 count_unreadable when the count cannot be read or written
+//   POST /web-inquiry  a real Productions inquiry sent from a preview copy -> the LIVE dashboard's
+//                 list (a preview's own database is not the one Scooter reads)
 //   cron          the end-to-end probe at 8 AM Central: westpeek.ventures daily, the other two
 //                 sites on Mondays (see wrangler.toml and probeSitesFor)
 //   cron :25      the hourly lead watch (functions/_lib/lead-watch.mjs): sheet_failed, handler_crashed,
@@ -24,6 +26,7 @@ import {
 } from '../../../functions/_lib/lead-delivery.mjs';
 import { isCompanyName, screenEntry } from '../../../functions/_lib/lead-screen.mjs';
 import { drainFounderDeals, fileFounderDeal } from '../../../functions/_lib/founder-deal.mjs';
+import { recordWebInquiry } from '../../../functions/_lib/pd/deal.mjs';
 import { recordLead, recordProbe, runLeadWatch, watchAlive, WATCH_CRON, ALIVE_CRON } from '../../../functions/_lib/lead-watch.mjs';
 
 export const FROM = { email: 'forms@joinwestpeek.com', name: 'West Peek forms' };
@@ -44,7 +47,12 @@ export const QUOTA = {
   perIpUnchecked: 3,
   perIpAll: 150,
   globalUnchecked: 25,
-  globalChecked: 500
+  globalChecked: 500,
+  // Preview copies of the sites (29 Dec 2026). They run test Turnstile keys, which a bot passes, and
+  // a real entry from one is saved to the live lists. So they count on their own keys, tightly: they
+  // can never use up the live sites' room.
+  perIpPreview: 20,
+  globalPreview: 50
 };
 const QUOTA_TTL_SECONDS = 2 * 24 * 60 * 60;
 
@@ -65,13 +73,18 @@ async function ipKey(ip) {
  * few requests in flight at once; the caps exist to stop a flood, not to count exactly.
  */
 export async function countSubmission(env, { ip, lane }, now = Date.now()) {
-  if (lane !== 'checked' && lane !== 'unchecked') return { ok: false, error: 'bad_lane', status: 400 };
+  if (lane !== 'checked' && lane !== 'unchecked' && lane !== 'preview') return { ok: false, error: 'bad_lane', status: 400 };
+  const preview = lane === 'preview';
+  const cap = {
+    ip: preview ? QUOTA.perIpPreview : QUOTA.perIpAll,
+    global: preview ? QUOTA.globalPreview : lane === 'unchecked' ? QUOTA.globalUnchecked : QUOTA.globalChecked
+  };
   const kv = env.ALARMS;
   if (!kv) return { ok: false, error: 'count_unreadable', detail: 'ALARMS_KV_MISSING' };
   const day = chicagoDay(now);
   const ipHash = await ipKey(ip);
   const keys = {
-    ipAll: `quota:${day}:ip:${ipHash}`,
+    ipAll: `quota:${day}:${preview ? 'ip-preview' : 'ip'}:${ipHash}`,
     ipUnchecked: `quota:${day}:ip-unchecked:${ipHash}`,
     global: `quota:${day}:all:${lane}`
   };
@@ -85,8 +98,8 @@ export async function countSubmission(env, { ip, lane }, now = Date.now()) {
     const ipAll = await read(keys.ipAll);
     const ipUnchecked = lane === 'unchecked' ? await read(keys.ipUnchecked) : 0;
     const global = await read(keys.global);
-    if (ipAll >= QUOTA.perIpAll || (lane === 'unchecked' && ipUnchecked >= QUOTA.perIpUnchecked)) return { ok: true, allowed: false, reason: 'ip' };
-    if (global >= (lane === 'unchecked' ? QUOTA.globalUnchecked : QUOTA.globalChecked)) return { ok: true, allowed: false, reason: 'global' };
+    if (ipAll >= cap.ip || (lane === 'unchecked' && ipUnchecked >= QUOTA.perIpUnchecked)) return { ok: true, allowed: false, reason: 'ip' };
+    if (global >= cap.global) return { ok: true, allowed: false, reason: 'global' };
     const opts = { expirationTtl: QUOTA_TTL_SECONDS };
     await kv.put(keys.ipAll, String(ipAll + 1), opts);
     if (lane === 'unchecked') await kv.put(keys.ipUnchecked, String(ipUnchecked + 1), opts);
@@ -352,6 +365,11 @@ const worker = {
       const result = await countSubmission(env, body || {});
       if (!result.ok) console.error(`OUTPUT quota ${result.error}`, result.detail || '');
       return Response.json(result, { status: result.ok ? 200 : result.status || 503 });
+    }
+    if (path === '/web-inquiry') {
+      const kept = await recordWebInquiry(env, (body && body.fields) || {});
+      if (kept !== 'ok') console.error(`OUTPUT web-inquiry ${kept}`);
+      return Response.json({ ok: kept === 'ok', kept }, { status: kept === 'ok' ? 200 : 503 });
     }
     if (path === '/note-claim') {
       const result = await claimNote(env, body || {});

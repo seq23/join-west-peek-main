@@ -147,9 +147,9 @@ const COMMUNITY_HOSTS = [
   // <branch>.west-peek-community.pages.dev). The old entry named a host that
   // does not exist, so a real person submitting through the alias skipped the
   // sheet - measured 28 Sep 2026: a preview POST answered sheet:"not_applicable".
-  // FORM-10 pins the real one. Preview deployments share this suffix and carry no
-  // intake address: previewContactsDoor() sends a real person's entry to the
-  // production door, and a TEST entry goes nowhere.
+  // FORM-10 pins the real one. Preview deployments share this suffix:
+  // previewRoute() sends a real person's entry to the production records, and a
+  // TEST entry stays out of them.
   'west-peek-community.pages.dev'
 ];
 
@@ -382,18 +382,38 @@ export const DEAL_FLOW_UNCHECKED_LINE = 'deal_flow: NOT added to Deal flow (the 
 export const DEAL_FLOW_SPAM_LINE = 'deal_flow: NOT added to Deal flow (the spam read takes this for an automated entry). Add this founder by hand if the application is real.';
 
 const CONTACTS_DOOR = 'https://network.joinwestpeek.com/api/intake/site-form';
-const PREVIEW_SUFFIX = '.west-peek-community.pages.dev';
 
 /**
- * The production door for a real person who signed up on a preview copy of this site. A preview has
- * no intake address, so their entry was mailed but never saved (29 Dec 2026). Never for a TEST
- * entry or any other host; a spam read has already held the entry before this. A preview accepts
- * Cloudflare's test keys, so these entries are capped as UNCHECKED ones (3 a connection, the same
- * 25 a day site-wide) and written only when that count answered ok.
+ * Where an entry from a preview copy of any of the three sites goes (29 Dec 2026). A real person
+ * who lands on a preview link is saved in the LIVE records, the same place a live entry goes; a
+ * TEST entry never reaches them (the live door is taken out of its env, so the Give and Take and
+ * form writes fall back to the preview Network OS). Previews accept Cloudflare's test keys, so
+ * every preview entry is counted against the preview's own daily caps, never live's.
+ * preview is null on any other host, else 'real' or 'test'.
  */
-export function previewContactsDoor(fields, env, requestUrl) {
-  const host = new URL(requestUrl).hostname.toLowerCase();
-  return host.endsWith(PREVIEW_SUFFIX) && !isTestInquiry(fields, requestUrl, env) ? CONTACTS_DOOR : '';
+export function previewRoute(env, fields, requestUrl) {
+  if (!isBranchPreview(new URL(requestUrl).hostname.toLowerCase())) return { env, preview: null };
+  if (isTestInquiry(fields, requestUrl, env)) return { env: { ...env, WP_NETWORK_OS_INTAKE_URL: '' }, preview: 'test' };
+  return { env: { ...env, WP_NETWORK_OS_INTAKE_URL: CONTACTS_DOOR }, preview: 'real' };
+}
+
+/** The header the builder's own test runs send to read a preview copy's TEST data. */
+export const PREVIEW_DATA_HEADER = 'x-wp-preview-data';
+
+/** Is this a test run asking a preview copy for its own TEST data? Never true on a live host. */
+export function asksPreviewData(request) {
+  return isBranchPreview(new URL(request.url).hostname.toLowerCase())
+    && request.headers.get(PREVIEW_DATA_HEADER) === 'preview';
+}
+
+/**
+ * What a preview copy READS (29 Dec 2026): the same live records a real person's entry goes to, so
+ * what they see is what they can answer. A test run asks for the preview's own data with the header.
+ * Any other host gets its env back unchanged.
+ */
+export function previewReadEnv(env, request) {
+  if (!isBranchPreview(new URL(request.url).hostname.toLowerCase()) || asksPreviewData(request)) return env;
+  return { ...env, WP_NETWORK_OS_INTAKE_URL: CONTACTS_DOOR };
 }
 
 /**
@@ -402,8 +422,8 @@ export function previewContactsDoor(fields, env, requestUrl) {
  * Returns a short status string rather than throwing, because no outcome here
  * may change what the visitor sees. The caller records it and moves on.
  */
-async function addToNetworkSheet(fields, env, request, site, counted) {
-  const url = clean(env.WP_NETWORK_OS_INTAKE_URL) || (counted ? previewContactsDoor(fields, env, request.url) : '');
+async function addToNetworkSheet(fields, env, request, site) {
+  const url = clean(env.WP_NETWORK_OS_INTAKE_URL);
   const secret = clean(env.WP_NETWORK_OS_INTAKE_SECRET);
   const form = clean(fields.lead_type) || clean(fields.lead_source) || 'unknown';
 
@@ -675,11 +695,13 @@ async function handlePost({ request, env, waitUntil }) {
     const problem = giveTakeProblem(gtKind, fields);
     if (problem) return json({ ok: false, error: problem }, 400);
   }
+  // A preview copy's entry is pointed at the live records, or kept out of them if it is a test.
+  const route = previewRoute(env, fields, request.url);
   if (isSiteForm) {
     const slug = clean(fields.form_slug).toLowerCase();
     if (!validSlug(slug)) return json({ ok: false, error: 'form_not_found' }, 404);
     if (slug === SAMPLE_SLUG) return json({ ok: false, error: 'sample_form', message: 'This is a preview sample. Nothing was sent.' }, 400);
-    const got = await fetchForm(env, slug);
+    const got = await fetchForm(route.env, slug);
     if (got.state === 'not_found') return json({ ok: false, error: 'form_not_found' }, 404);
     const norm = got.state === 'ok' ? normalizeForm(got.data.form) : null;
     if (!norm || !norm.form) {
@@ -730,16 +752,16 @@ async function handlePost({ request, env, waitUntil }) {
   // The daily caps. A probe is signed, so it is never counted.
   let quota = 'probe';
   if (!isProbe) {
-    // A preview entry bound for the live contacts is counted as unchecked (see previewContactsDoor).
-    const toLiveDoor = !gtKind && !isSiteForm && !clean(env.WP_NETWORK_OS_INTAKE_URL) && previewContactsDoor(fields, env, request.url) !== '';
-    quota = await countSubmission(env, request, toLiveDoor ? 'unchecked' : lane);
+    // A preview has its own caps (its test keys let any bot pass), and is refused without a count.
+    quota = await countSubmission(env, request, route.preview ? 'preview' : lane);
     if (quota === 'over') {
       console.error('lead refused', JSON.stringify({ reason: 'daily_cap', lane, form: formName, host }));
       return json({ ok: false, error: 'rate_limited' }, 429);
     }
-    if (quota === 'unreadable' && lane === 'unchecked') {
+    if (quota === 'unreadable' && (route.preview || lane === 'unchecked')) {
       console.error('lead refused', JSON.stringify({ reason: 'count_unreadable', lane, form: formName, host }));
-      later(reportOutcome(env, { host, form: formName, delivered: false, delivered_by: null, channels: {}, bot_check: botCheck, quota, error: 'count_unreadable' }));
+      // A refused TEST loses no lead, so it raises no alert.
+      if (route.preview !== 'test') later(reportOutcome(env, { host, form: formName, delivered: false, delivered_by: null, channels: {}, bot_check: botCheck, quota, error: 'count_unreadable' }));
       return json({ ok: false, error: 'try_again', message: 'We could not send that just now. Please try again in a few minutes.' }, 503);
     }
   }
@@ -805,7 +827,7 @@ async function handlePost({ request, env, waitUntil }) {
       }
       if (!claimed) return json({ ok: false, error: 'code_not_sent' }, 400);
     }
-    const kept = gtKind ? await postGiveTake(env, payload) : await postFormResponse(env, payload);
+    const kept = gtKind ? await postGiveTake(route.env, payload) : await postFormResponse(route.env, payload);
     if (kept.state !== 'ok' && codeId) await releaseCode(env, codeId, codeClaimedAt);
     if (kept.state === 'refused' && ['ask_not_found', 'own_ask', 'already_offered', 'form_closed', 'form_not_found'].includes(kept.error)) {
       return json({ ok: false, error: kept.error }, kept.error === 'form_closed' ? 410 : kept.error.endsWith('not_found') ? 404 : 409);
@@ -827,18 +849,24 @@ async function handlePost({ request, env, waitUntil }) {
   // first. A probe never writes.
   // Give and Take and Network OS forms never write the contacts tab from here (NEVER_SHEET_FORMS):
   // they are already in Network OS's review queue, newsletter consent included.
-  const sheetWrite = isProbe ? Promise.resolve('skipped') : nosMail ? Promise.resolve('not_applicable') : addToNetworkSheet(fields, env, request, site, quota === 'ok');
+  // A preview's TEST entry is 'skipped', which raises no "not saved" alert.
+  const sheetWrite = isProbe || route.preview === 'test' ? Promise.resolve('skipped') : nosMail ? Promise.resolve('not_applicable') : addToNetworkSheet(fields, route.env, request, site);
   // A productions inquiry also lands in Scooter's own dashboard (his private database on this same
   // Pages project), beside his form's responses (Scooter, 14 Nov 2026: "Wire the forms on my live
   // sites to feed this same flow"). Never a network sheet; it never changes what the visitor sees.
-  const dashboardKept = !isProbe && siteForHost(host) === 'productions' ? recordWebInquiry(env, fields) : Promise.resolve('not_applicable');
+  // A preview's database is its own, so a real person's inquiry there is kept by the mailer Worker,
+  // which holds the live one.
+  const dashboardKept = !isProbe && siteForHost(host) === 'productions'
+    ? (route.preview === 'real' ? keepInquiryLive(env, fields) : recordWebInquiry(env, fields))
+    : Promise.resolve('not_applicable');
+  const savedLive = route.preview === 'real' && (await dashboardKept) === 'ok';
 
   // Only the traps are stripped from the notification. company_website is real
   // founder-supplied data the fund wants, so it stays in the email body.
   const lines = leadMailLines(fields, deck, new Date(), keptOutLine);
   // A productions inquiry is read on Scooter's phone (Scooter, 15 Nov 2026): his own layout, no
   // empty or tracking lines, a link to Inquiries. Every other site keeps its raw field list.
-  const inquiry = siteForHost(host) === 'productions' ? productionsInquiryMail(fields, request.url, new Date(), env) : null;
+  const inquiry = siteForHost(host) === 'productions' ? productionsInquiryMail(fields, request.url, new Date(), env, savedLive) : null;
   const mail = {
     to,
     replyTo: email,
@@ -937,7 +965,7 @@ export function isOurTest(fields, env, requestUrl) {
 
 /**
  * A submission is a TEST when it came from a local run (localhost), its email
- * is at a reserved domain no person can own (.test, example.com/.org/.net, RFC 2606), its name or
+ * is at a domain no person can own (.test, example.com/.org/.net, RFC 2606; resend.dev), its name or
  * organization is marked with the word TEST in capitals, or it comes from our own test inbox
  * (env.LEAD_TEST_TO) with a +test tag (the email-only newsletter form has no name to mark). Never a
  * word in lower or mixed case: a real founder named "Celeste Testa", "Test Kitchen LLC" or
@@ -949,7 +977,7 @@ export function isTestInquiry(fields, requestUrl, env = {}) {
   // the alias (a founder, 26 Dec 2026) and a preview (a sign-up, 29 Dec 2026). Test runs mark themselves.
   if (isLocalHost(host)) return true;
   const email = clean(fields.email).toLowerCase();
-  if (/\.test$/.test(email) || /@(?:[^@]+\.)?example\.(?:com|org|net)$/.test(email)) return true;
+  if (/\.test$/.test(email) || /@(?:[^@]+\.)?(?:example\.(?:com|org|net)|resend\.dev)$/.test(email)) return true;
   const tagged = email.match(/^([^@+]+)\+test(?:[-_.][^@]*)?@(.+)$/);
   if (tagged && parseAddressList(env && env.LEAD_TEST_TO).includes(`${tagged[1]}@${tagged[2]}`)) return true;
   return [fields.name, fields.organization].some((v) => /(^|[^A-Za-z])TEST([^A-Za-z]|$)/.test(clean(v)));
@@ -998,7 +1026,7 @@ export function inquiryDashboardOrigin(requestUrl) {
   return preview ? u.origin : LIVE_DASHBOARD_ORIGIN;
 }
 
-export function productionsInquiryMail(fields, requestUrl, now = new Date(), env = {}) {
+export function productionsInquiryMail(fields, requestUrl, now = new Date(), env = {}, savedLive = false) {
   const v = (k) => clean(fields[k]);
   const name = v('name');
   const org = v('organization') || v('company');
@@ -1016,7 +1044,7 @@ export function productionsInquiryMail(fields, requestUrl, now = new Date(), env
     ['Timing', v('timing')], ['Heard about us', heard], ['Submitted', easternTime(now)]
   ].filter(([, val]) => val);
   const who = [org, name].filter(Boolean).join(' - ') || email;
-  const notListed = !test && inquiryDashboardOrigin(requestUrl) !== LIVE_DASHBOARD_ORIGIN
+  const notListed = !test && !savedLive && inquiryDashboardOrigin(requestUrl) !== LIVE_DASHBOARD_ORIGIN
     ? 'Sent from a preview copy of the site, so it is not in the live dashboard list. The details are all in this email.'
     : '';
   const subject = `${test ? 'TEST: ' : ''}New inquiry: ${who}`;
@@ -1047,6 +1075,19 @@ async function callMailer(env, path, payload) {
     headers: { 'content-type': 'application/json', 'x-forms-mailer-secret': clean(env.FORMS_MAILER_SECRET) },
     body: JSON.stringify(payload)
   });
+}
+
+/** A preview's real productions inquiry, kept in the LIVE dashboard database by the mailer Worker. */
+async function keepInquiryLive(env, fields) {
+  if (!mailerReady(env)) return 'failed';
+  try {
+    const res = await callMailer(env, '/web-inquiry', { fields });
+    if (res.ok) return 'ok';
+    console.error('web inquiry not kept live', JSON.stringify({ status: res.status }));
+  } catch (err) {
+    console.error('web inquiry not kept live', String(err).slice(0, 200));
+  }
+  return 'failed';
 }
 
 /**

@@ -42,12 +42,13 @@ check('a linked preview is ready', networkOsReady({ WP_NETWORK_OS_PREVIEW_URL: '
   const req = new Request(url, { method: 'POST', body: fd, headers: { origin: new URL(url).origin, referer: new URL(url).origin + '/' } });
   const kv = new Map();
   const KV = { get: async (k) => kv.get(k) ?? null, put: async (k, v) => { kv.set(k, v); }, delete: async (k) => { kv.delete(k); } };
-  const envLinked = { WP_NETWORK_OS_PREVIEW_URL: 'https://work-x.west-peek-network-os.pages.dev', WP_NETWORK_OS_INTAKE_SECRET: SECRET, TURNSTILE_SITE_KEY: '1x00000000000000000000AA', TURNSTILE_SECRET_KEY: '1x0000000000000000000000000000000AA', RESEND_API_KEY: 're_test', EMAIL_FROM: 'test@example.test', LEAD_COUNTS: KV, RATE_LIMIT: KV, LEADS_KV: KV };
+  const mailer = { fetch: async () => Response.json({ ok: true, allowed: true }) };
+  const envLinked = { FORMS_MAILER: mailer, FORMS_MAILER_SECRET: 'mailer-secret', WP_NETWORK_OS_PREVIEW_URL: 'https://work-x.west-peek-network-os.pages.dev', WP_NETWORK_OS_INTAKE_SECRET: SECRET, TURNSTILE_SITE_KEY: '1x00000000000000000000AA', TURNSTILE_SECRET_KEY: '1x0000000000000000000000000000000AA', RESEND_API_KEY: 're_test', EMAIL_FROM: 'test@example.test', LEAD_COUNTS: KV, RATE_LIMIT: KV, LEADS_KV: KV };
   let body = {};
   try { const res = await onRequestPost({ request: req, env: envLinked, waitUntil: () => {} }); body = await res.json().catch(() => ({})); } catch (e) { body = { thrown: String(e) }; }
   globalThis.fetch = realFetch;
   check('a linked preview never posts to a Network OS site-form door', !sent.some((u) => /network-os|site-form/.test(u)), sent.join(' '));
-  check('a linked preview answers sheet not_configured for a newsletter sign-up', body.sheet === 'not_configured', JSON.stringify(body));
+  check('a linked preview answers sheet skipped for a TEST newsletter sign-up', body.ok === true && body.sheet === 'skipped', JSON.stringify(body));
 }
 
 // The script, against fakes.

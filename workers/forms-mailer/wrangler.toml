@@ -45,6 +45,13 @@ binding = "AI"
 binding = "ALARMS"
 id = "c2d479e283de43549e1671a74d6fbfa2"
 
+# The LIVE Productions dashboard database (the one westpeekproductions.com writes), for POST
+# /web-inquiry only: a real inquiry sent from a preview copy still lands in Scooter's list.
+[[d1_databases]]
+binding = "PRODUCTIONS_DB"
+database_name = "west-peek-productions-dashboard-production"
+database_id = "0610fd29-e724-44aa-9363-9a60d943bd97"
+
 # The probe at 8 AM Central: westpeek.ventures every day, all three sites on Mondays. Cron is UTC,
 # so it fires at 13:00 (CDT) and 14:00 (CST) every day and probeSitesFor() runs only the one that
 # is 8 AM in Chicago. No change at DST.

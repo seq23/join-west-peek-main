@@ -7,7 +7,7 @@
  * approval in Network OS shows on the next reload on any device.
  * Network OS not configured or not answering: 503, so the page says so in plain words.
  */
-import { siteForHost } from '../lead.js';
+import { siteForHost, previewReadEnv } from '../lead.js';
 import { fetchBoard } from '../../_lib/network-os.mjs';
 
 function json(body, status) {
@@ -31,7 +31,7 @@ export function boardRows(list) {
 
 export async function onRequestGet({ request, env }) {
   if (siteForHost(new URL(request.url).hostname) !== 'community') return json({ ok: false, error: 'not_found' }, 404);
-  const got = await fetchBoard(env || {});
+  const got = await fetchBoard(previewReadEnv(env || {}, request));
   if (got.state !== 'ok') {
     console.error(`give and take board${got.state === 'not_configured' ? ' NAMED_STOP=NETWORK_OS_INTAKE_NOT_CONFIGURED' : ''}`, JSON.stringify({ state: got.state, status: got.status }));
     return json({ ok: false, error: 'unavailable', asks: [] }, 503);
