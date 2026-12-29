@@ -12,6 +12,10 @@
  *   node scripts/backfill_lead_contacts.mjs [--since 2026-11-10] [--until <ISO>]           dry run
  *   node scripts/backfill_lead_contacts.mjs ... --apply                                       replay
  *
+ * --replay-preview (needs --since and --until): until 29 Dec 2026 a preview copy of the community
+ * site marked every person TEST and saved nothing. With this flag a `TEST:` mail whose "Submitted
+ * from" is a branch preview, and whose own fields carry no test marker, is replayed like any other.
+ *
  * Run under the west-peek-os vault (GSC_SERVICE_ACCOUNT_JSON: Gmail read-only by delegation;
  * GOOGLE_APPROVALPREP_SERVICE_ACCOUNT_JSON: Sheets read-only; WP_NETWORK_OS_GOOGLE_SHEET_ID;
  * WP_FORMS_PROBE_CF_TO; WP_NETWORK_OS_INTAKE_SECRET for --apply). --apply sends each missing
@@ -27,7 +31,7 @@
 import { createSign } from 'node:crypto';
 import { readFileSync, readdirSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
-import { networkSheetPayload, writesToSheet, isTestInquiry, looksLikeEmail, DECK_NOT_ATTACHED_LINE, DECK_ATTACHED_SUFFIX, DEAL_FLOW_UNCHECKED_LINE, DEAL_FLOW_SPAM_LINE } from '../functions/api/lead.js';
+import { networkSheetPayload, writesToSheet, isTestInquiry, previewContactsDoor, looksLikeEmail, DECK_NOT_ATTACHED_LINE, DECK_ATTACHED_SUFFIX, DEAL_FLOW_UNCHECKED_LINE, DEAL_FLOW_SPAM_LINE } from '../functions/api/lead.js';
 
 export const DOOR = 'https://network.joinwestpeek.com/api/intake/site-form';
 const SUBJECTS = ['New enquiry from', 'New Community Viability Assessment'];
@@ -134,19 +138,23 @@ export function doorMailCount(counts) {
  * Which mails to replay. `mails`: [{ id, subject, text }]; `contactEmails`: a Set of lowercased
  * addresses in `contacts`. Every mail is counted in exactly one bucket.
  */
-export function planBackfill(mails, contactEmails, forms = FORMS) {
+export function planBackfill(mails, contactEmails, forms = FORMS, { replayPreview = false } = {}) {
+  const env = { LEAD_TEST_TO: process.env.WP_LEAD_TEST_TO };
   const counts = { mails: mails.length, probe_subject: 0, test_subject: 0, not_a_field_list: 0, held_back_ambiguous: 0, held_back_why: {}, not_sheet_bound: 0, test_submission: 0, no_valid_email: 0, already_saved: 0, to_replay: 0 };
   const replay = [];
   for (const mail of mails) {
     // A probe never reaches the door; a TEST submission does (and is cleared afterwards). Neither is replayed.
     if (/^\s*\[probe\]/i.test(mail.subject || '')) { counts.probe_subject += 1; continue; }
-    if (/^\s*TEST:/i.test(mail.subject || '')) { counts.test_subject += 1; continue; }
+    const testSubject = /^\s*TEST:/i.test(mail.subject || '');
+    if (testSubject && !replayPreview) { counts.test_subject += 1; continue; }
     const parsed = parseLeadMail(mail.text, forms);
     if (!parsed) { counts.not_a_field_list += 1; continue; }
     if (parsed.ambiguous) { counts.held_back_ambiguous += 1; counts.held_back_why[parsed.ambiguous] = (counts.held_back_why[parsed.ambiguous] || 0) + 1; continue; }
+    // The only TEST: mail replayed: a real person on a branch preview (no test marker of their own).
+    if (testSubject && !previewContactsDoor(parsed.fields, env, parsed.requestUrl)) { counts.test_subject += 1; continue; }
     const form = parsed.fields.lead_type || parsed.fields.lead_source || 'unknown';
     if (!writesToSheet(parsed.site, form)) { counts.not_sheet_bound += 1; continue; }
-    if (isTestInquiry(parsed.fields, parsed.requestUrl, { LEAD_TEST_TO: process.env.WP_LEAD_TEST_TO })) { counts.test_submission += 1; continue; }
+    if (isTestInquiry(parsed.fields, parsed.requestUrl, env)) { counts.test_submission += 1; continue; }
     const email = String(parsed.fields.email || '').trim().toLowerCase();
     if (!looksLikeEmail(email)) { counts.no_valid_email += 1; continue; }
     if (contactEmails.has(email)) { counts.already_saved += 1; continue; }
@@ -271,10 +279,12 @@ async function main(argv) {
   const minMails = Number(arg('min-mails', '10'));
   const apply = argv.includes('--apply');
   if (Number.isNaN(since) || Number.isNaN(until) || until <= since) throw stop('BAD_WINDOW', 2, '--since and --until must be dates, since before until');
+  const replayPreview = argv.includes('--replay-preview');
+  if (replayPreview && !(arg('since') && arg('until'))) throw stop('BAD_WINDOW', 2, '--replay-preview needs both --since and --until');
   const mails = await readMails(since, until);
   if (mails.length < minMails) throw stop('TOO_FEW_MAILS', 2, `read ${mails.length} lead emails (< ${minMails}) from ${new Date(since).toISOString()} to ${new Date(until).toISOString()}; nothing compared. Check the mailbox and the window.`);
   const before = await readContactEmails();
-  const { counts, replay: plan } = planBackfill(mails, before);
+  const { counts, replay: plan } = planBackfill(mails, before, FORMS, { replayPreview });
   // Coverage: the door saw one guard row per submission; mails fewer than that are submissions this
   // mailbox never received (only the lead recipient's inbox has them), so they cannot be rebuilt here.
   const guardRows = await readGuardCount(since, until).catch((err) => `not read: ${String(err.message || err).slice(0, 80)}`);
