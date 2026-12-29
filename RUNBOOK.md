@@ -746,7 +746,8 @@ without failures"; 79 leads reached the inbox but not contacts from 10 Nov to 9 
   live door when the count cannot be read. Its email
   links to the live dashboard. It gets no "it arrived" note. One lost before that fix is replayed by
   hand, window required: `node scripts/backfill_lead_contacts.mjs --replay-preview --since <ISO>
-  --until <ISO>` (a dry run prints counts; add `--apply`). Only the community preview host and only
+  --until <ISO> --min-mails 1` (a dry run prints counts; add `--apply`; a short window holds fewer
+  than the default floor of 10 mails, so lower it). Only the community preview host and only
   a person who is not a test are replayed. Give and Take asks, site form answers and wall goals sent
   from a preview still go to that preview's own Network OS, not the live one.
 - **Secrets** (vault, never in the repo): from west-peek-os,
