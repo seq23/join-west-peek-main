@@ -96,20 +96,44 @@ for (const line of [DEAL_FLOW_UNCHECKED_LINE, DEAL_FLOW_SPAM_LINE]) {
     { id: 'm5', subject: '[probe] New enquiry from westpeek.ventures', text: mailText(founder({ email: 'probe@x.example.co' })) },
     { id: 'm6', subject: 'TEST: New enquiry from westpeek.ventures', text: mailText(founder({ email: 'tester@x.example.co' })) },
     { id: 'm7', subject: 'New enquiry from westpeek.ventures', text: mailText(founder({ name: 'TEST person', email: 'someone@x.example.co' })) },
-    { id: 'm8', subject: 'New enquiry from westpeek.ventures', text: mailText(founder({ email: 'pv@x.example.co' }), { url: 'https://abc123.west-peek-ventures.pages.dev/api/lead' }) },
+    { id: 'm8', subject: 'New enquiry from westpeek.ventures', text: mailText(founder({ email: 'pv@x.example.co' }), { url: 'https://abc123.west-peek-ventures.pages.dev/api/lead', at: new Date('2026-12-01T10:00:00Z') }) },
     { id: 'm9', subject: 'New enquiry from westpeekproductions.com', text: mailText(founder({ email: 'client@x.example.co' }), { url: 'https://westpeekproductions.com/api/lead' }) },
     { id: 'm10', subject: 'New enquiry from westpeek.ventures', text: mailText(founder({ email: 'not-an-email' })) },
     { id: 'm11', subject: 'New enquiry from westpeek.ventures', text: 'no field list here' }
   ];
   const { counts, replay: plan } = planBackfill(mails, new Set(['saved@known.example.co']));
-  eq(counts, { mails: 11, probe_subject: 1, test_subject: 1, not_a_field_list: 1, held_back_ambiguous: 0, held_back_why: {}, not_sheet_bound: 1, test_submission: 2, no_valid_email: 1, already_saved: 1, to_replay: 3, people_to_replay: 2 }, 'every mail is in exactly one bucket');
-  eq(plan.map((r) => r.id), ['m2', 'm1', 'm3'], 'replays go oldest first');
+  eq(counts, { mails: 11, probe_subject: 1, test_subject: 1, not_a_field_list: 1, held_back_ambiguous: 0, held_back_why: {}, not_sheet_bound: 1, test_submission: 1, no_valid_email: 1, already_saved: 1, to_replay: 4, people_to_replay: 3 }, 'every mail is in exactly one bucket');
+  eq(plan.map((r) => r.id), ['m2', 'm1', 'm3', 'm8'], 'replays go oldest first; a preview host alone (m8) no longer makes a person a test');
+  {
+    const run = spawnSync(process.execPath, [fileURLToPath(new URL('./backfill_lead_contacts.mjs', import.meta.url)), '--replay-preview', '--since', '2026-12-29T06:00Z'], { env: {}, encoding: 'utf8' });
+    eq([run.status, /BAD_WINDOW/.test(run.stderr)], [2, true], '--replay-preview without both ends of a window stops before reading anything');
+  }
+  {
+    // --replay-preview: a TEST: mail is replayed only when a branch preview sent it and its own fields carry no marker.
+    const BRANCH = 'https://work-abc12345.west-peek-community.pages.dev/api/lead';
+    const held = (id, over, url) => ({ id, subject: 'TEST: New join request', text: mailText(founder(over), { url }) });
+    const previewMails = [
+      held('p1', { email: 'real@visitor.example.co' }, BRANCH),
+      held('p2', { email: 'b@visitor.example.co', name: 'TEST person' }, BRANCH),
+      held('p3', { email: 'c@visitor.example.co' }, 'https://westpeek.ventures/api/lead'),
+      held('p4', { email: 'd@example.com' }, BRANCH)
+    ];
+    const off = planBackfill(previewMails, new Set());
+    eq([off.counts.test_subject, off.replay.length], [4, 0], 'without the flag every TEST: mail is left alone');
+    const on = planBackfill(previewMails, new Set(), undefined, { replayPreview: true });
+    eq(on.replay.map((r) => r.id), ['p1'], 'with the flag only the real person on a branch preview is replayed');
+    const known = planBackfill(previewMails.slice(0, 1), new Set(['real@visitor.example.co']), undefined, { replayPreview: true });
+    eq([known.replay.map((r) => r.id), known.counts.already_saved], [['p1'], 0], 'a preview sign-up that never reached the door is replayed even when the person is already a contact');
+    const sent = planBackfill([{ ...previewMails[0], id: 'p5', subject: 'New join request' }], new Set(['real@visitor.example.co']), undefined, { replayPreview: true });
+    eq([sent.replay.length, sent.counts.already_saved], [0, 1], 'a mail that was never marked TEST keeps the already-a-contact rule');
+    eq([on.counts.test_subject, on.counts.to_replay], [3, 1], 'marked, reserved and real-domain TEST: mails stay counted as test');
+  }
   eq(doorMailCount(counts), 8, 'mails that went through the door: all but the probe, the non-field-list and the off-sheet (productions) one; TEST ones did');
-  eq(plan.map((r) => r.payload.submission_id), ['sub_backfill_m2', 'sub_backfill_m1', 'sub_backfill_m3'], 'each replay has a fixed id from its email, so a rerun is a duplicate');
+  eq(plan.map((r) => r.payload.submission_id), ['sub_backfill_m2', 'sub_backfill_m1', 'sub_backfill_m3', 'sub_backfill_m8'], 'each replay has a fixed id from its email, so a rerun is a duplicate');
   eq(plan[0].payload.host, 'westpeek.ventures', 'the host is the real site');
   eq(plan[0].payload.form, 'founder_apply', 'the form is the lead type');
-  eq(stillMissing(plan, new Set(['early@startup.example.co'])), 1, 'a person not in contacts after the replay is counted');
-  eq(stillMissing(plan, new Set(['early@startup.example.co', 'late@startup.example.co'])), 0, 'and none when all are there');
+  eq(stillMissing(plan, new Set(['early@startup.example.co', 'pv@x.example.co'])), 1, 'a person not in contacts after the replay is counted');
+  eq(stillMissing(plan, new Set(['early@startup.example.co', 'late@startup.example.co', 'pv@x.example.co'])), 0, 'and none when all are there');
 }
 
 // 3. Replay: only an ok answer counts as saved.

@@ -586,13 +586,16 @@ test('a retry answers with the saved goal\'s own wall_status, not this try\'s', 
   assert.equal((await post(world({ read: 'none', savedAs: 'shown' }))).body.wall_status, 'shown');
 });
 
-test('TEST entries and preview entries are marked test', async () => {
+test('TEST entries are marked test; a preview host alone makes nobody a TEST', async () => {
   const named = world();
   await post(named, { name: 'TEST Guest' });
   assert.equal(named.posts[0].test, true);
   const preview = world();
   await post(preview, {}, { host: PREVIEW });
-  assert.equal(preview.posts[0].test, true);
+  assert.equal(preview.posts[0].test, false);
+  const previewNamed = world();
+  await post(previewNamed, { name: 'TEST Guest' }, { host: PREVIEW });
+  assert.equal(previewNamed.posts[0].test, true);
 });
 
 test('/api/lead never writes a goal-wall guest to the contacts tab', async () => {
