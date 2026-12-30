@@ -1,0 +1,6 @@
+name="screen-replay-local-only"
+main="worker.js"
+compatibility_date="2026-10-01"
+
+[ai]
+binding="AI"
