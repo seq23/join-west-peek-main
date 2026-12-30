@@ -405,7 +405,7 @@ const NOT_LINKS = [
   "Intro to someone at St.Louis Children's", 'A Node.js mentor', 'Vue.js and D3.js help', 'I need a designer.Thanks',
   'Money first.I can trade', 'No budget.It is urgent', 'Call me.In May', 'Meet by 5p.m. e.g. Tuesday', 'A U.S.A. tour, Ph.D. or I.T. intro', 'A Dr.Smith type in Mt.Vernon', 'Raise $2.5M'
 ];
-const LINKS = ['See example.com', 'Find me at joes-plumbing.co', 'My work is on jane.design', 'bit.ly/abc', 'WWW.ADA.ORG', 'EXAMPLE.COM', 'Example.Com', 'https://ada.example'];
+const LINKS = ['See example.com', 'Find me at joes-plumbing.co', 'My work is on jane.design', 'bit.ly/abc', 'WWW.ADA.ORG', 'EXAMPLE.COM', 'Example.Com', 'https://ada.example', 'see example.com.It is great'];
 
 test('words with a period in them are accepted and shown on the wall, not read as web addresses', async () => {
   for (const words of NOT_LINKS) {
