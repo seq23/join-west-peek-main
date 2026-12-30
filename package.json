@@ -45,6 +45,10 @@
   "engines": {
     "node": ">=22.19"
   },
+  "dependencies": {
+    "linkify-it": "6.1.3",
+    "tlds": "1.261.0"
+  },
   "devDependencies": {
     "@playwright/test": "1.62.1",
     "search-loop": "github:seq23/search-loop#v1.23.0",
