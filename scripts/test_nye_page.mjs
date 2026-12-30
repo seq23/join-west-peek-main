@@ -417,12 +417,13 @@ test('every failed offer says the one line and nothing else', async () => {
 const events = (page) => page.evaluate(() => (window.dataLayer || []).map((a) => Array.from(a))
   .filter((a) => a[0] === 'event' && !a[1].startsWith('cta_')).map((a) => a.slice(1)));
 const sent = (...names) => names.map((name) => [name, { page_path: '/nye' }]);
-async function addGoal(page) {
+async function addGoal(page, beforeSend) {
   await page.getByLabel('Name', { exact: true }).fill('TEST Person');
   await page.getByLabel('Email', { exact: true }).first().fill('test@example.test');
   await page.getByLabel('City', { exact: true }).fill('Atlanta');
   await page.getByLabel('What do you want to accomplish in 2027?', { exact: true }).fill('TEST goal');
   await page.getByLabel('What specifically do you need help with most to accomplish that goal?', { exact: true }).fill('TEST need');
+  if (beforeSend) await beforeSend();
   await page.getByRole('button', { name: 'Add your goal to the wall' }).click();
 }
 const saved = () => ({ status: 200, body: { ok: true, ref: 'sub_0123456789ab', wall_status: 'shown' } });
@@ -505,6 +506,30 @@ test('with the Analytics script blocked, a goal still saves and the card still s
   assert.deepEqual(await events(w.page), []);
   assert.deepEqual(w.errors, []);
   await w.context.close();
+});
+
+test('a goal refused at the bottom of a phone screen brings the reason into view, at 390 and 320 px', async () => {
+  // Each refusal also says what to change when a two-sentence line or "St.Cloud" was read as a web address.
+  const refusals = [
+    { error: 'contact_in_goal', field: 'goal', says: 'add a space after the period' },
+    { error: 'invalid_city', field: 'city', says: 'like St. Cloud' }
+  ];
+  for (const width of [390, 320]) {
+    for (const { error, field, says } of refusals) {
+      const v = await visit({ width, answer: () => ({ status: 422, body: { ok: false, error, field } }) });
+      const button = v.page.getByRole('button', { name: 'Add your goal to the wall' });
+      await addGoal(v.page, () => button.evaluate((el) => el.scrollIntoView({ block: 'end', behavior: 'instant' })));
+      const reason = v.page.locator('[data-form-status]').first();
+      await reason.getByText(says).waitFor({ timeout: 5000 });
+      await v.page.waitForFunction(() => {
+        const box = document.querySelector('[data-form-status]').getBoundingClientRect();
+        return box.top >= 0 && box.bottom <= window.innerHeight + 2; // scroll positions are whole pixels
+      }, null, { timeout: 3000 }).catch(() => assert.fail(`the ${field} reason is off the screen at ${width}`));
+      await shot(v.page, `refused-${field}-${width}`);
+      assert.deepEqual(v.errors, []);
+      await v.context.close();
+    }
+  }
 });
 
 let failed = 0;
