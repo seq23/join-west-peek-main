@@ -22,6 +22,10 @@ import { serializeCell } from '../functions/_lib/pd/sheetCell.mjs';
 const failures = [];
 let cases = 0;
 function check(name, cond, detail = '') { cases += 1; if (!cond) failures.push(`${name}${detail ? ` - ${detail}` : ''}`); }
+// Stored encrypted: the v1.<iv>.<ciphertext> envelope, and none of `plain` in the decoded bytes. Never
+// search the base64 text itself: a short figure such as 150 turns up in random ciphertext by chance.
+const sealed = (value, plain) => /^v1\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(value || '')
+  && !value.split('.').slice(1).some((part) => plain.test(Buffer.from(part, 'base64url').toString('latin1')));
 /** The Pipeline board as {columnId: [card names]} (board.mjs; Scooter, 23 Nov 2026). */
 function boardOf(text) {
   const out = {};
@@ -1052,7 +1056,7 @@ const realFetch = globalThis.fetch;
     const catForm = { n: '3', id_0: 'L11', line_0: 'Discovery workshop', service_0: 'brand', unit_0: 'session', cost_0: '700', id_1: 'L12', line_1: 'Narrative and messaging', service_1: 'brand', unit_1: 'deliverable', cost_1: '', id_2: 'L20', line_2: 'Account lead time', service_2: 'team', unit_2: 'hour', cost_2: '90', back: '/dashboard/catalog' };
     const cs = await call(env, '/dashboard/catalog', { method: 'POST', cookie: s.cookie, form: catForm });
     const catRow = await env.PRODUCTIONS_DB.prepare('SELECT data_enc FROM catalog').first();
-    check('catalog: saved, read back, and stored encrypted (no rate in plain)', /m=catalog_saved/.test(cs.location || '') && catRow && /^v1\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(catRow.data_enc) && !/"cost":700|Discovery workshop/.test(catRow.data_enc));
+    check('catalog: saved, read back, and stored encrypted (no rate in plain)', /m=catalog_saved/.test(cs.location || '') && catRow && sealed(catRow.data_enc, /"cost":700|Discovery workshop/));
     // A rate-card line keeps its tier and quantity through the page's own fields (review, 16 Nov 2026).
     {
       const { readCatalog } = await import('../functions/_lib/pd/deal.mjs');
@@ -1098,7 +1102,7 @@ const realFetch = globalThis.fetch;
     const dirRow = await env.PRODUCTIONS_DB.prepare('SELECT data_enc FROM team_directory WHERE sample = 0').first();
     const tdv = await call(env, '/dashboard/team', { cookie: second.cookie });
     const goneId = (tdv.text.match(/name="pid_3" value="([^"]+)"/) || [])[1];
-    check('team directory: saved, read back on a second device, encrypted (no name or rate in plain), a blank rate stays blank', /m=team_dir_saved/.test(td.location || '') && dirRow && !/Person A|150/.test(dirRow.data_enc) && /value="Person A"/.test(tdv.text) && /value="Person T"/.test(tdv.text) && /name="prate_2" inputmode="decimal" value=""/.test(tdv.text) && /<option value="owner" selected>Owner/.test(tdv.text));
+    check('team directory: saved, read back on a second device, encrypted (no name or rate in plain), a blank rate stays blank', /m=team_dir_saved/.test(td.location || '') && dirRow && sealed(dirRow.data_enc, /Person A|:"?150\b/) && /value="Person A"/.test(tdv.text) && /value="Person T"/.test(tdv.text) && /name="prate_2" inputmode="decimal" value=""/.test(tdv.text) && /<option value="owner" selected>Owner/.test(tdv.text));
     const keep = [...tdv.text.matchAll(/name="pid_(\d)" value="([^"]+)"/g)].map((x) => x[2]);
     await call(env, '/dashboard/team', { method: 'POST', cookie: s.cookie, form: { n: '4', pid_0: keep[0], pname_0: 'Person A', ptype_0: 'owner', prate_0: '150', pper_0: 'hour', pid_1: keep[1], pname_1: 'Person C', ptype_1: 'contractor', prate_1: '2000', pper_1: 'job', pid_2: keep[2], pname_2: 'Person T', ptype_2: 'team', prate_2: '', pper_2: 'month', pid_3: goneId, pname_3: '', back: '/dashboard/team' } });
     const tdv2 = await call(env, '/dashboard/team', { cookie: s.cookie });
@@ -1174,7 +1178,8 @@ const realFetch = globalThis.fetch;
     check('quote: nothing ever derives a client price from a cost', qm0.price === null && qm0.margin === null);
     const m = quoteMath({ services: [{ name: 'x', cost: 5000, price: 6000, month: 1 }], term: 3, plan: 'monthly' });
     check('quote: a month where costs go out before payment arrive is named', m.shortMonths.includes(1) && m.timeline[2].position === 1000);
-    check('quote: every quote is stored encrypted', !(await env.PRODUCTIONS_DB.prepare('SELECT data_enc FROM quote').all()).results.some((r) => /7500|Person|Brand lead|funders/.test(r.data_enc)));
+    const quoteRows = (await env.PRODUCTIONS_DB.prepare('SELECT data_enc FROM quote').all()).results;
+    check('quote: every quote is stored encrypted', quoteRows.length > 0 && quoteRows.every((r) => sealed(r.data_enc, /Person |Brand lead|funders|:"?7500\b/)));
 
     // Quote to proposal: the draft carries price, scope and term; never the floor, a rate or the margin.
     await call(env, '/dashboard/proposal', { method: 'POST', cookie: s.cookie, form: { key: 'org-k', do: 'draft', back: '/dashboard/flow/org-k/proposal' } });
@@ -1443,7 +1448,8 @@ const realFetch = globalThis.fetch;
   const set1 = await call(env, '/dashboard/quote-settings', { cookie: two.cookie });
   check('settings: saved, read back, and there on a second device; the hourly cost is calculated', /m=pricing_saved/.test(setR.location || '') && /name="ownerPay" inputmode="decimal" value="100000"/.test(set1.text) && /Your hourly cost: <strong>[$]100\.00/.test(set1.text) && /Saved and checked/.test(set1.text));
   check('settings: contingency on your own hours is asked, not assumed: a choice that starts "Not chosen yet"', /<select id="qs-contingencyOwner" name="contingencyOwner"><option value="" selected>Not chosen yet/.test(set0.text));
-  check('settings: stored encrypted, no figure in plain', !(await env.PRODUCTIONS_DB.prepare('SELECT data_enc FROM pricing').all()).results.some((r) => /100000|ownerPay/.test(r.data_enc)));
+  const pricingRows = (await env.PRODUCTIONS_DB.prepare('SELECT data_enc FROM pricing').all()).results;
+  check('settings: stored encrypted, no figure in plain', pricingRows.length > 0 && pricingRows.every((r) => sealed(r.data_enc, /:"?100000\b|ownerPay/)));
 
   const r0 = await call(env, '/dashboard/rates', { cookie: s.cookie });
   check('rates: an empty list says what to do first, and the owner row is calculated', /No one is on the rate list yet/.test(r0.text) && /Owner \(your time\)/.test(r0.text) && /[$]100\.00<\/span>|[$]100\.00 an hour/.test(r0.text));
@@ -1539,7 +1545,8 @@ const realFetch = globalThis.fetch;
   const q2g = await Q(2);
   const q5g = await Q(5);
   check('quote: an edit after sending makes version 2 as a draft, priced live; version 1 stays sent', hist[0].version === 2 && hist[0].status === 'draft' && hist.some((h) => h.version === 1 && h.status === 'sent') && /[$]360\.00 <span class="d-sub">\(4 × [$]90\.00\)/.test(q2g.text) && /Versions · 2/.test(q5g.text));
-  check('quote: stored encrypted, every version', !(await env.PRODUCTIONS_DB.prepare('SELECT data_enc FROM estimate').all()).results.some((r) => /Custom film|Vendor V|3000/.test(r.data_enc)));
+  const estimateRows = (await env.PRODUCTIONS_DB.prepare('SELECT data_enc FROM estimate').all()).results;
+  check('quote: stored encrypted, every version', estimateRows.length > 0 && estimateRows.every((r) => sealed(r.data_enc, /Custom film|Vendor V|:"?3000\b/)));
 
   // The client view: the one hard rule, on step 5 and on its own page.
   const internal = /Vendor V|Team T|Custom film|[$]400|[$]90|[$]60|[$]200\.00|Starting number|profit|margin|missing|estimate|Guess|Version/i;
