@@ -25,6 +25,7 @@ import {
 } from './lead.js';
 import { fetchGoals, goalSubmissionId, postGoal, submissionId } from '../_lib/network-os.mjs';
 import { sharedRead } from '../_lib/shared-read.mjs';
+import { hasWebAddress } from '../_lib/web-address.mjs';
 
 export const FORM_NAME = 'nye_goal_2027';
 // The same limits the Network OS door holds (functions/api/intake/goals-2027.ts there).
@@ -49,7 +50,6 @@ const roleOf = (label) => Object.keys(DESCRIPTORS).find((k) => k !== 'community 
 // The wall shows goal, need, role and city, so those typed fields refuse contact details (Scooter's demo).
 const CITY_ALLOWED = /^[\p{L}\p{M}\s.,’'()-]+$/u;
 const CONTACT_IN_GOAL = /@|(?:\+?\d[\s().-]*){7,}|https?:\/\//i;
-const BARE_WEB_ADDRESS = /\b(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+(?:xn--[a-z0-9-]+|[a-z]{2,})\b/i;
 const MAX_BODY_BYTES = 16 * 1024;
 
 function json(body, status) {
@@ -116,7 +116,10 @@ export async function onRequestGet({ request, env, waitUntil }) {
   if (!wall) return json({ ok: false, error: 'wall_unread', ...bot }, 503);
   const { count, features } = wall;
   // Screen at the response boundary so copies already at the edge get the same protection.
-  const publicGoals = wall.goals.map((goal) => BARE_WEB_ADDRESS.test(goal.need) ? { ...goal, need: '' } : goal);
+  // A stored goal or label with a web address has nothing safe left to show; a need alone is just blanked.
+  const publicGoals = wall.goals
+    .filter((goal) => !hasWebAddress(goal.goal) && !hasWebAddress(goal.label))
+    .map((goal) => hasWebAddress(goal.need) ? { ...goal, need: '' } : goal);
   const goals = preview && !features.includes('offers') ? [SAMPLE_CARD, ...publicGoals] : publicGoals;
   return json({ ok: true, count, goals, features, preview, ...bot }, 200);
 }
@@ -154,8 +157,11 @@ export function readEntry(fields) {
     if (!entry[key]) return { error: 'missing_field', field: key };
   }
   if (!looksLikeEmail(entry.email)) return { error: 'invalid_email', field: 'email' };
-  if (!CITY_ALLOWED.test(entry.city)) return { error: 'invalid_city', field: 'city' };
-  for (const key of ['goal', 'need']) if (CONTACT_IN_GOAL.test(entry[key])) return { error: 'contact_in_goal', field: key };
+  // Refused here, with a message, so nobody's words are saved and then left off the wall without a word.
+  if (!CITY_ALLOWED.test(entry.city) || hasWebAddress(entry.city)) return { error: 'invalid_city', field: 'city' };
+  for (const key of ['goal', 'need']) {
+    if (CONTACT_IN_GOAL.test(entry[key]) || hasWebAddress(entry[key])) return { error: 'contact_in_goal', field: key };
+  }
   entry.describe = entry.describe.toLowerCase();
   if (!DESCRIBES.includes(entry.describe)) return { error: 'invalid', field: 'describe' };
   // The page's hidden field: its sender saw "the help you need show on the public wall".

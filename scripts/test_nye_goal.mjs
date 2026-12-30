@@ -387,7 +387,7 @@ test('a stored need holding an email, phone number or web address never reaches 
 });
 
 test('bare web addresses stay off both fresh and cached walls', () => atTheEdge(async () => {
-  const needs = ['See example.test', 'Try (www.example.co.uk/path).', 'Use version 2.1', 'Find a designer.'];
+  const needs = ['See example.com', 'Try (www.example.co.uk/path).', 'Use version 2.1', 'Find a designer.'];
   const w = world({ wall: {
     ok: true, count: needs.length,
     goals: needs.map((need, i) => ({ goal_id: `g${i}`, goal: 'Ship it', label: 'A creative in Atlanta', need }))
@@ -399,6 +399,52 @@ test('bare web addresses stay off both fresh and cached walls', () => atTheEdge(
   }
   assert.equal(w.gets.length, 1);
 }));
+
+// Ordinary words with a period inside them, or two sentences typed without a space.
+const NOT_LINKS = [
+  "Intro to someone at St.Louis Children's", 'A Node.js mentor', 'Vue.js and D3.js help', 'I need a designer.Thanks',
+  'Money first.I can trade', 'No budget.It is urgent', 'Call me.In May', 'Meet by 5p.m. e.g. Tuesday', 'A U.S.A. tour, Ph.D. or I.T. intro', 'A Dr.Smith type in Mt.Vernon', 'Raise $2.5M'
+];
+const LINKS = ['See example.com', 'Find me at joes-plumbing.co', 'My work is on jane.design', 'bit.ly/abc', 'WWW.ADA.ORG', 'EXAMPLE.COM', 'Example.Com', 'https://ada.example', 'see example.com.It is great'];
+
+test('words with a period in them are accepted and shown on the wall, not read as web addresses', async () => {
+  for (const words of NOT_LINKS) {
+    for (const field of ['goal', 'need']) {
+      const w = world();
+      assert.equal((await post(w, { [field]: words })).status, 200, `${field}: ${words}`);
+      assert.equal(w.posts[0][field], words);
+    }
+  }
+  const stored = NOT_LINKS.map((words, i) => ({ goal_id: `g${i}`, goal: words, label: 'A creative in St. Louis', need: words }));
+  const { goals } = (await get(world({ wall: { ok: true, count: stored.length, goals: stored } }))).body;
+  assert.deepEqual(goals.map((g) => [g.goal, g.need]), NOT_LINKS.map((words) => [words, words]));
+});
+
+test('a web address in the goal, need or city is refused when the member submits, and nothing is saved', async () => {
+  const w = world();
+  for (const words of LINKS) {
+    for (const field of ['goal', 'need']) {
+      const r = await post(w, { [field]: words });
+      assert.deepEqual([r.status, r.body.error, r.body.field], [422, 'contact_in_goal', field], `${field}: ${words}`);
+    }
+  }
+  for (const city of ['ada.com', 'Atlanta www.ada.org', 'joes-plumbing.co']) {
+    const r = await post(w, { city });
+    assert.deepEqual([r.status, r.body.error, r.body.field], [422, 'invalid_city', 'city'], city);
+  }
+  assert.equal(w.posts.length, 0);
+});
+
+test('a stored goal or label holding a web address is left off the wall', async () => {
+  const card = { label: 'A creative in Atlanta', need: 'A lawyer' };
+  const w = world({ wall: { ok: true, count: 3, goals: [
+    { ...card, goal_id: 'link-goal', goal: 'Grow joes-plumbing.co' },
+    { ...card, goal_id: 'link-city', goal: 'Ship it', label: 'A creative in ada.com' },
+    { ...card, goal_id: 'clean', goal: 'Ship it' }
+  ] } });
+  const { goals, count } = (await get(w)).body;
+  assert.deepEqual([goals.map((g) => g.goal_id), count], [['clean'], 3]);
+});
 
 test('Network OS is told the sender saw that the need is public only when the page sent that field', async () => {
   const w = world();
