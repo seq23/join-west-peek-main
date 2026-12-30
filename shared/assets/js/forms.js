@@ -370,10 +370,10 @@
     if (code === 'deck_file_too_large') return 'That file is over 10 MB, so nothing was sent. Attach a smaller PDF, or leave it off.';
     if (code === 'invalid_email') return 'That email address does not look right, so nothing was sent.';
     // The 2027 goal wall (joinwestpeek.com/nye): the wall shows goal and city, so neither takes contact details.
-    if (code === 'invalid_city') return 'Enter just your city name, with no web address or contact details, so nothing was sent yet.';
+    if (code === 'invalid_city') return 'Nothing was sent yet. Enter just your city name, with no web address or contact details. If it has a period in it, add a space after the period, like St. Cloud.';
     if (code === 'contact_in_goal') {
-      var rule = ' without a web address, email or phone number, so nothing was sent yet. If that was two sentences, add a space after the period.';
-      return (body.field === 'need' ? 'Say what you need' : 'Try a short goal') + rule;
+      var rule = ' without a web address, email or phone number. If that was two sentences, add a space after the period.';
+      return 'Nothing was sent yet. ' + (body.field === 'need' ? 'Say what you need' : 'Write your goal') + rule;
     }
     // One answer for both daily caps (one connection's, and the sites' shared total), so it blames neither.
     if (code === 'rate_limited') return 'We have reached today’s limit for messages, so nothing was sent.';

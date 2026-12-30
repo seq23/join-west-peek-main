@@ -496,6 +496,8 @@
 
   document.addEventListener('westpeek:form-error', function (event) {
     var detail = event.detail || {};
+    // The goal form is long: at 390 px its refusal can land just under the screen.
+    if (detail.lead_type === 'nye_goal_2027' && form) form.querySelector('[data-form-status]').scrollIntoView({ block: 'nearest' });
     if (detail.lead_type !== 'nye_help_offer') return;
     sending = null;
     showGrid();
