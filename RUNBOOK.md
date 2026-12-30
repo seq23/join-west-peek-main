@@ -723,7 +723,8 @@ without failures"; 79 leads reached the inbox but not contacts from 10 Nov to 9 
 - **Where it runs:** the `west-peek-forms-mailer` Worker's own Cloudflare cron, `25 * * * *` UTC (every
   hour, Mac asleep or not). `55 * * * *` (and the 8 AM probe) runs `watchAlive`.
 - **What it reads:** the lead ledger in KV `ALARMS` (`watch:lead:*`, one per real submission on
-  westpeek.ventures and joinwestpeek.com, written by `/report`, kept 3 days: site, form, outcome codes,
+  westpeek.ventures and joinwestpeek.com, written by `/report`, plus one per answered signed probe,
+  written by `/probe-seen`; kept 3 days: site, form, outcome codes,
   a SHA-256 hash of the email, never the address); Cloudflare analytics for POST `/api/lead` by status;
   Network OS `POST /api/intake/site-form-check` (hashes in, hashes found out).
 - **What it emails** to her alert inbox (Worker secret `WATCH_ALERT_TO`): sheet_failed, handler_crashed,
