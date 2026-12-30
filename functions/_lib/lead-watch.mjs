@@ -19,7 +19,7 @@
 //   - an accepted lead has no contacts row 30 minutes or more after it was sent (a TEST lead is
 //     counted, never alerted: TEST rows are cleared by hand);
 //   - a lead was LOST TO THE WATCH: in a whole hour, Cloudflare counted more 200 answers to POST
-//     /api/lead on a site than the ledger holds accepted leads plus the Worker's own probes. Its
+//     /api/lead on a site than the ledger holds accepted leads plus answered signed probes. Its
 //     outcome never reached /report, so the contacts check above cannot see it. Only a real accepted
 //     lead (or a kept form answer whose email failed) and a signed probe answer 200 (a dropped
 //     cross-origin post answers 202); lead.js reports the status it answered, so the counts match
@@ -79,11 +79,25 @@ const hourKey = (ms) => new Date(ms).toISOString().slice(0, 13);
 const centralDay = (ms) => new Date(ms).toLocaleDateString('en-CA', { timeZone: 'America/Chicago' });
 const central = (ms, opts = {}) => new Date(ms).toLocaleString('en-US', { timeZone: 'America/Chicago', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', ...opts });
 
-/** A signed probe that answered 200, kept in the ledger so the lost-lead compare can count it. */
-export async function recordProbe(kv, host, status, now = Date.now()) {
-  const h = watchedHost(host);
-  if (!h || status !== 200) return 'not_watched';
-  await kv.put(`watch:lead:${String(now).padStart(13, '0')}:${crypto.randomUUID().slice(0, 8)}`, '', { metadata: { at: now, host: h, probe: true }, expirationTtl: LEDGER_TTL_S });
+/**
+ * The time a row is filed under: when the request reached the site (Cloudflare counts it there), when
+ * lead.js says so and it is believable (up to 15 minutes before this report); else the report's own time.
+ */
+function filedAt(startedAt, now) {
+  const started = Number(startedAt);
+  return Number.isFinite(started) && started <= now && now - started <= 15 * 60000 ? started : now;
+}
+
+/**
+ * A signed probe that /api/lead answered 200, kept in the ledger so the lost-lead compare can count it.
+ * The ANSWERING site reports it (/probe-seen), so a probe sent by hand or after a deploy counts too:
+ * when only the Worker's own probes were recorded, every other one read as a lost lead (Dec 2026).
+ */
+export async function recordProbe(kv, probe, now = Date.now()) {
+  const h = watchedHost(probe && probe.host);
+  if (!h) return 'not_watched';
+  const at = filedAt(probe.started_at, now);
+  await kv.put(`watch:lead:${String(at).padStart(13, '0')}:${crypto.randomUUID().slice(0, 8)}`, '', { metadata: { at, host: h, probe: true }, expirationTtl: LEDGER_TTL_S });
   return 'recorded';
 }
 
@@ -108,10 +122,7 @@ export async function recordLead(kv, outcome, now = Date.now()) {
     // A contacts row is expected when the lead was accepted and its site writes the contacts tab.
     ...(delivered && SHEET_EXPECTED.has(sheet) && hash ? { h: hash } : {})
   };
-  // The hour the request reached the site (Cloudflare counts it there), when lead.js says so and it is
-  // believable (up to 15 minutes before this report); else the report's own time.
-  const started = Number(outcome.started_at);
-  if (Number.isFinite(started) && started <= now && now - started <= 15 * 60000) meta.at = started;
+  meta.at = filedAt(outcome.started_at, now);
   const id = `${String(meta.at).padStart(13, '0')}:${crypto.randomUUID().slice(0, 8)}`;
   await kv.put(`watch:lead:${id}`, '', { metadata: meta, expirationTtl: LEDGER_TTL_S });
   return 'recorded';

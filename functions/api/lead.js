@@ -889,6 +889,7 @@ async function handlePost({ request, env, waitUntil }) {
     const cfOk = delivery.channels.cloudflare === 'ok' || delivery.channels.cloudflare === 'unverified';
     const ok = cfOk && delivery.channels.resend === 'ok';
     console.log('lead probe', JSON.stringify({ host, channels: delivery.channels, detail: delivery.detail }));
+    if (ok) later(reportProbe(env, { host, started_at: startedAt }));
     return json({ ok, probe: true, channels: delivery.channels, ...(delivery.unverified ? { unverified: delivery.unverified } : {}), ...(ok ? {} : { error: 'probe_failed', detail: delivery.detail }) }, ok ? 200 : 502);
   }
 
@@ -1087,6 +1088,21 @@ async function callMailer(env, path, payload) {
     headers: { 'content-type': 'application/json', 'x-forms-mailer-secret': clean(env.FORMS_MAILER_SECRET) },
     body: JSON.stringify(payload)
   });
+}
+
+/**
+ * Tell the hourly watch about a signed probe this site answered 200, whoever sent it: the watch counts
+ * every 200 on /api/lead against its ledger. A ledger write only, never an alarm; if it fails, the watch
+ * flags that hour, which is the safe direction.
+ */
+async function reportProbe(env, seen) {
+  if (!mailerReady(env)) return console.error('OUTPUT probe ledger NAMED_STOP=MAILER_NOT_BOUND');
+  try {
+    const res = await callMailer(env, '/probe-seen', seen);
+    if (!res.ok) console.error(`OUTPUT probe ledger NAMED_STOP=LEDGER_NOT_WRITTEN status=${res.status}`);
+  } catch (err) {
+    console.error(`OUTPUT probe ledger NAMED_STOP=LEDGER_NOT_WRITTEN ${String(err).slice(0, 160)}`);
+  }
 }
 
 /** A preview's real productions inquiry, kept in the LIVE dashboard database by the mailer Worker. */
