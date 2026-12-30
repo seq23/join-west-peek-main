@@ -49,6 +49,7 @@ const roleOf = (label) => Object.keys(DESCRIPTORS).find((k) => k !== 'community 
 // The wall shows goal, need, role and city, so those typed fields refuse contact details (Scooter's demo).
 const CITY_ALLOWED = /^[\p{L}\p{M}\s.,’'()-]+$/u;
 const CONTACT_IN_GOAL = /@|(?:\+?\d[\s().-]*){7,}|https?:\/\//i;
+const BARE_WEB_ADDRESS = /\b(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+(?:xn--[a-z0-9-]+|[a-z]{2,})\b/i;
 const MAX_BODY_BYTES = 16 * 1024;
 
 function json(body, status) {
@@ -114,7 +115,9 @@ export async function onRequestGet({ request, env, waitUntil }) {
       : await liveWall(env, host, waitUntil);
   if (!wall) return json({ ok: false, error: 'wall_unread', ...bot }, 503);
   const { count, features } = wall;
-  const goals = preview && !features.includes('offers') ? [SAMPLE_CARD, ...wall.goals] : wall.goals;
+  // Screen at the response boundary so copies already at the edge get the same protection.
+  const publicGoals = wall.goals.map((goal) => BARE_WEB_ADDRESS.test(goal.need) ? { ...goal, need: '' } : goal);
+  const goals = preview && !features.includes('offers') ? [SAMPLE_CARD, ...publicGoals] : publicGoals;
   return json({ ok: true, count, goals, features, preview, ...bot }, 200);
 }
 
