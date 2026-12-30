@@ -386,6 +386,20 @@ test('a stored need holding an email, phone number or web address never reaches 
   assert.deepEqual(goals.map((g) => g.need), ['', '', '', 'A lawyer']);
 });
 
+test('bare web addresses stay off both fresh and cached walls', () => atTheEdge(async () => {
+  const needs = ['See example.test', 'Try (www.example.co.uk/path).', 'Use version 2.1', 'Find a designer.'];
+  const w = world({ wall: {
+    ok: true, count: needs.length,
+    goals: needs.map((need, i) => ({ goal_id: `g${i}`, goal: 'Ship it', label: 'A creative in Atlanta', need }))
+  } });
+  for (const response of [await get(w), await get(w)]) {
+    assert.equal(response.status, 200);
+    assert.deepEqual(response.body.goals.map((g) => g.need), ['', '', 'Use version 2.1', 'Find a designer.']);
+    assert.ok(response.body.goals.every((g) => g.goal === 'Ship it'));
+  }
+  assert.equal(w.gets.length, 1);
+}));
+
 test('Network OS is told the sender saw that the need is public only when the page sent that field', async () => {
   const w = world();
   await post(w, { need_public: 'yes' });
