@@ -280,7 +280,6 @@ export async function runProbe(env, fetchImpl = fetch, sites = PROBE_SITES) {
   const results = [];
   for (const host of sites) {
     let r = { host, ok: false };
-    const sentAt = Date.now();
     try {
       const res = await fetchImpl(`https://${host}/api/lead`, {
         method: 'POST',
@@ -289,8 +288,6 @@ export async function runProbe(env, fetchImpl = fetch, sites = PROBE_SITES) {
       });
       const body = await res.json().catch(() => null);
       const cf = body?.channels?.cloudflare;
-      // The hourly watch counts every 200 on /api/lead against its ledger; this one is ours.
-      if (env.ALARMS) await recordProbe(env.ALARMS, host, res.status, sentAt).catch((e) => console.error(`OUTPUT probe ledger NAMED_STOP=LEDGER_NOT_WRITTEN ${String(e && e.message ? e.message : e).slice(0, 160)}`));
       r = { host, status: res.status, ok: Boolean(res.ok && body && body.ok && body.probe && (cf === 'ok' || cf === 'unverified') && body.channels?.resend === 'ok'), channels: body?.channels, error: body?.error, ...(body?.unverified ? { unverified: body.unverified } : {}) };
     } catch (err) {
       r = { host, ok: false, error: String(err && err.message ? err.message : err).slice(0, 200) };
@@ -385,6 +382,17 @@ const worker = {
     }
     if (path === '/screen') return Response.json(await screenEntry(env, body || {}));
     if (path === '/report') return Response.json(await handleReport(env, body || {}));
+    // A signed probe a site answered 200, for the watch's lost-lead compare. Ledger only: a probe never
+    // goes through /report, so it can neither open nor close an incident.
+    if (path === '/probe-seen') {
+      try {
+        if (!env.ALARMS) throw new Error('no ALARMS binding');
+        return Response.json({ ok: true, ledger: await recordProbe(env.ALARMS, body || {}) });
+      } catch (e) {
+        console.error(`OUTPUT probe ledger NAMED_STOP=LEDGER_NOT_WRITTEN ${String(e && e.message ? e.message : e).slice(0, 160)}`);
+        return Response.json({ ok: false, error: 'ledger_not_written' }, { status: 503 });
+      }
+    }
     if (path === '/test-alarm') {
       const outcome = { host: 'westpeek.ventures', form: 'test', delivered: true, delivered_by: 'cloudflare' };
       const mail = alarmEmail({ code: 'resend_failed', record: { first_seen: new Date().toISOString(), count: 1, delivered: 1, lost: 0, last_detail: 'TEST alarm, sent by hand' }, outcome }, { test: true });

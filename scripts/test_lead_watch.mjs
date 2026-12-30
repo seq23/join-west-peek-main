@@ -9,6 +9,8 @@ import {
 } from '../functions/_lib/lead-watch.mjs';
 import { runProbe } from '../workers/forms-mailer/src/index.js';
 import { readFileSync, readdirSync } from 'node:fs';
+import { onRequestPost } from '../functions/api/lead.js';
+import { signProbe } from '../functions/_lib/lead-delivery.mjs';
 
 let cases = 0;
 const failures = [];
@@ -351,7 +353,7 @@ for (const [why, opts, extra, reason] of [['down', { cfDown: true }, {}, 'CF_UNR
 
   const kvP = fakeKV();
   await lead(kvP, { at: h14 + 10 * 60000, email: 'kept@example.com' });
-  check('recordProbe: a 200 probe on a watched site is recorded; a 502 or a preview host is not', await recordProbe(kvP, 'westpeek.ventures', 200, h14 + 60000) === 'recorded' && await recordProbe(kvP, 'westpeek.ventures', 502, h14) === 'not_watched' && await recordProbe(kvP, 'x.west-peek-ventures.pages.dev', 200, h14) === 'not_watched');
+  check('recordProbe: a probe on a watched site is recorded; a preview host or no host is not', await recordProbe(kvP, { host: 'westpeek.ventures' }, h14 + 60000) === 'recorded' && await recordProbe(kvP, { host: 'x.west-peek-ventures.pages.dev' }, h14) === 'not_watched' && await recordProbe(kvP, {}, h14) === 'not_watched');
   const rp = await run(kvP, fakeNet({ cf: [wpv(200, 2)], contacts: kept }), mailer(), T0);
   check('lost: a 200 that is our own probe is accounted, no alert; probes are not counted as leads', rp.census.lost === 0 && rp.alerts === 0 && rp.census.ledger === 1 && rp.census.probes === 1, JSON.stringify(rp.census));
   const exact = await run(fakeKV(), fakeNet({ cf: [wpv(202, 5)] }), mailer(), T0);
@@ -409,13 +411,66 @@ for (const [why, opts, extra, reason] of [['down', { cfDown: true }, {}, 'CF_UNR
   const fu = await runLeadWatch(env(kvU), { nowMs: T0, fetchFn: fakeNet({ cf: cfF }).fetchFn, send: mailer().send, log: quiet });
   check('lost: an unreadable start counts nothing lost ("not counted", never 0)', fu.census.lost === null, JSON.stringify(fu.census));
 
-  // The Worker's probe records itself, at the time it sent.
-  const kvW = fakeKV();
-  const probeFetch = async () => Response.json({ ok: true, probe: true, channels: { cloudflare: 'ok', resend: 'ok' } });
-  const oldLog = console.log; const oldErr = console.error; console.log = quiet; console.error = quiet;
-  try { await runProbe({ ALARMS: kvW, FORMS_PROBE_SECRET: 'probe-secret' }, probeFetch, ['westpeek.ventures']); } finally { console.log = oldLog; console.error = oldErr; }
-  const probes = [...kvW.m.entries()].filter(([k, v]) => k.startsWith('watch:lead:') && v.metadata.probe === true && v.metadata.host === 'westpeek.ventures');
-  check('runProbe: a 200 probe is written to the ledger as a probe', probes.length === 1, JSON.stringify([...kvW.m.keys()]));
+}
+
+// 15b. The real path: a signed probe is recorded because the SITE that answered it says so, whoever
+//      sent it. Before this only the Worker's own probe runner wrote the ledger, so a probe sent by
+//      hand or after a deploy was a 200 with no row and the watch called it a lost lead (27-29 Dec).
+{
+  const kvR = fakeKV();
+  const mailerEnv = { FORMS_MAILER_SECRET: 'mailer-secret', FORMS_ALARM_TO: OWNER, ALARMS: kvR, EMAIL: { send: async () => ({ messageId: 'm1' }) } };
+  let resendUp = true;
+  let mailerUp = true;
+  const siteEnv = {
+    FORMS_PROBE_SECRET: 'probe-secret', FORMS_MAILER_SECRET: 'mailer-secret', RESEND_API_KEY: 're_test', EMAIL_FROM: 'West Peek <hello@joinwestpeek.com>', LEAD_TO: OWNER,
+    FORMS_MAILER: { fetch: (u, init) => (!mailerUp && new URL(u).pathname === '/probe-seen' ? Promise.resolve(new Response('down', { status: 503 })) : worker.fetch(new Request(u, init), mailerEnv)) }
+  };
+  const sentHours = [];
+  const answer = async (url, init) => {
+    const pending = [];
+    const at = Date.now();
+    const res = await onRequestPost({ request: new Request(url, init), env: siteEnv, waitUntil: (x) => pending.push(x) });
+    await Promise.all(pending);
+    if (res.status === 200 && new URL(url).hostname === 'westpeek.ventures') sentHours.push(Math.floor(at / H) * H);
+    return res;
+  };
+  const byHand = async (host) => answer(`https://${host}/api/lead`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', origin: `https://${host}`, 'x-wp-forms-probe': await signProbe('probe-secret', host) },
+    body: JSON.stringify({ lead_type: 'probe', email: 'os@joinwestpeek.com' })
+  });
+  const probeRows = () => [...kvR.m.entries()].filter(([k, v]) => k.startsWith('watch:lead:') && v.metadata.probe === true);
+  const realFetch = globalThis.fetch; const saved = { log: console.log, err: console.error };
+  const errors = [];
+  let outside; let own; let refused; let preview; let unrecorded; let rowsOutside; let rowsOwn; let rowsAfter;
+  globalThis.fetch = async (u) => {
+    if (!String(u).startsWith('https://api.resend.com/')) throw new Error(`unexpected fetch ${u}`);
+    return resendUp ? Response.json({ id: 'r1' }) : new Response('{"name":"validation_error"}', { status: 401 });
+  };
+  console.log = quiet; console.error = (...x) => errors.push(x.join(' '));
+  try {
+    outside = await byHand('westpeek.ventures');
+    rowsOutside = probeRows().length;
+    own = await runProbe({ ALARMS: kvR, FORMS_PROBE_SECRET: 'probe-secret' }, answer, ['westpeek.ventures']);
+    rowsOwn = probeRows().length;
+    resendUp = false; refused = await byHand('westpeek.ventures'); resendUp = true;
+    preview = await byHand('x.west-peek-ventures.pages.dev');
+    rowsAfter = probeRows().length;
+    mailerUp = false; unrecorded = await byHand('westpeek.ventures'); mailerUp = true;
+  } finally { globalThis.fetch = realFetch; console.log = saved.log; console.error = saved.err; }
+  check('probe sent by hand: answered 200 and written to the ledger once, on its own site', outside.status === 200 && rowsOutside === 1 && probeRows()[0][1].metadata.host === 'westpeek.ventures', JSON.stringify([outside.status, rowsOutside, errors]));
+  check("the Worker's own probe: still exactly one row, not two", rowsOwn === 2 && JSON.stringify(own).includes('"ok":true'), JSON.stringify([rowsOwn, own, errors]));
+  check('a probe answered 502, or on a preview host, writes no row', refused.status === 502 && preview.status === 200 && rowsAfter === 2, JSON.stringify([refused.status, preview.status, rowsAfter]));
+  check('ledger write fails: the probe still answers 200 and a named stop is logged', unrecorded.status === 200 && probeRows().length === 2 && errors.some((e) => e.includes('NAMED_STOP=LEDGER_NOT_WRITTEN status=503')), JSON.stringify([unrecorded.status, errors]));
+  const counted = (hours) => [...new Set(hours)].map((hour) => ({ host: 'westpeek.ventures', hour, status: 200, count: hours.filter((x) => x === hour).length }));
+  const later = Math.max(...sentHours) + H + LOST_AFTER_MS;
+  const two = await run(kvR, fakeNet({ cf: counted(sentHours.slice(0, 2)) }), mailer(), later);
+  check('the watch: Cloudflare counts both probes and finds both, nothing lost', two.census.lost === 0 && two.census.probes === 2 && two.alerts === 0, JSON.stringify(two.census));
+  const three = await run(kvR, fakeNet({ cf: counted(sentHours) }), mailer(), later + 1);
+  check('the watch: the probe whose ledger write failed is flagged, never silently accounted', three.census.lost === 1, JSON.stringify(three.census));
+  const noAlarms = await worker.fetch(new Request('https://mailer/probe-seen', { method: 'POST', headers: { 'x-forms-mailer-secret': 'mailer-secret' }, body: JSON.stringify({ host: 'westpeek.ventures' }) }), { FORMS_MAILER_SECRET: 'mailer-secret' });
+  const noSecret = await worker.fetch(new Request('https://mailer/probe-seen', { method: 'POST', body: JSON.stringify({ host: 'westpeek.ventures' }) }), mailerEnv);
+  check('/probe-seen: no ledger is 503, no secret is 401 and writes nothing', noAlarms.status === 503 && noSecret.status === 401 && probeRows().length === 2, JSON.stringify([noAlarms.status, noSecret.status]));
 }
 
 // 16. Cloudflare: every status from 500 up is an error (504, 520), the current partial hour included,

@@ -723,15 +723,17 @@ without failures"; 79 leads reached the inbox but not contacts from 10 Nov to 9 
 - **Where it runs:** the `west-peek-forms-mailer` Worker's own Cloudflare cron, `25 * * * *` UTC (every
   hour, Mac asleep or not). `55 * * * *` (and the 8 AM probe) runs `watchAlive`.
 - **What it reads:** the lead ledger in KV `ALARMS` (`watch:lead:*`, one per real submission on
-  westpeek.ventures and joinwestpeek.com, written by `/report`, kept 3 days: site, form, outcome codes,
+  westpeek.ventures and joinwestpeek.com, written by `/report`, plus one per answered signed probe,
+  written by `/probe-seen` (that row holds only the time and site); kept 3 days: site, form, outcome codes,
   a SHA-256 hash of the email, never the address); Cloudflare analytics for POST `/api/lead` by status;
   Network OS `POST /api/intake/site-form-check` (hashes in, hashes found out).
 - **What it emails** to her alert inbox (Worker secret `WATCH_ALERT_TO`): sheet_failed, handler_crashed,
   any 5xx on POST `/api/lead`, and an accepted lead with no contacts row 30 minutes or more after it was
   sent (TEST leads counted, never alerted), and a lead **lost to the watch**: in a whole hour ended 10
   minutes ago, Cloudflare counted more 200 answers on a site than the ledger holds accepted leads plus
-  the Worker's own probes (only those two answer 200; a dropped cross-origin post answers 202), so its
-  outcome never reached `/report`. Sampled Cloudflare counts (`CF_SAMPLED`) skip that compare for the
+  answered signed probes (only those two answer 200; a dropped cross-origin post answers 202), so its
+  outcome never reached `/report` or `/probe-seen`. The site that answers a signed probe reports it
+  (`/probe-seen`), whoever sent it: the Worker's daily probe, a post-deploy proof or one by hand. Sampled Cloudflare counts (`CF_SAMPLED`) skip that compare for the
   site and say so; any 5xx seen is still alerted. A lead is TEST only at a reserved
   domain (`.test`, `example.com/.org/.net`), with the word `TEST` in capitals in its name or
   organization, or from a local run: never a real name or address that merely contains "test", and
@@ -739,7 +741,8 @@ without failures"; 79 leads reached the inbox but not contacts from 10 Nov to 9 
   daily. "Could not check" (named stops) once per Central day per reason; "has not run in 2 hours" once
   per Central day. Counts, times, site, form and ledger ids only.
 - **A lost lead:** open the forms inbox for that hour; each lead there must be in Network OS contacts.
-- **Deploy order:** Pages (lead.js) first, then `npm run mailer:deploy`. Never roll Pages back to a build
+- **Deploy order:** Pages (lead.js) first, then `npm run mailer:deploy`, and send no signed probe in
+  between (the old mailer has no `/probe-seen`, so that probe would read as a lost lead). Never roll Pages back to a build
   from before PR #61 (dropped posts would answer 200 again and every bot hit would alert as lost); if
   you must, redeploy the Worker from the same commit too.
 - **A missing lead:** the forms inbox has the lead email; add the person, or run the backfill
