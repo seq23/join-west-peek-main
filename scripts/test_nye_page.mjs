@@ -446,6 +446,14 @@ test('a new goal, what would help and tell us more each send one event, name and
   await v.context.close();
 });
 
+test('a name typed with a comma is greeted without it', async () => {
+  const v = await visit({ answer: saved });
+  await addGoal(v.page, () => v.page.getByLabel('Name', { exact: true }).fill('Test, Person'));
+  await v.page.locator('[data-card-title]').filter({ hasText: /\S/ }).waitFor();
+  assert.equal(await v.page.locator('[data-card-title]').textContent(), 'You\u2019re on the wall, Test.');
+  await v.context.close();
+});
+
 test('skipping both follow-ups sends no event for them', async () => {
   const v = await visit({ answer: saved });
   await addGoal(v.page);

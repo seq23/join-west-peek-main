@@ -403,11 +403,12 @@ test('bare web addresses stay off both fresh and cached walls', () => atTheEdge(
 // Ordinary words with a period inside them, or two sentences typed without a space.
 const NOT_LINKS = [
   "Intro to someone at St.Louis Children's", 'A Node.js mentor', 'Vue.js and D3.js help', 'I need a designer.Thanks',
-  'Money first.I can trade', 'No budget.It is urgent', 'Call me.In May', 'Meet by 5p.m. e.g. Tuesday', 'A U.S.A. tour, Ph.D. or I.T. intro', 'A Dr.Smith type in Mt.Vernon', 'Raise $2.5M'
+  'Money first.I can trade', 'No budget.It is urgent', 'Call me.In May', 'Meet by 5p.m. e.g. Tuesday', 'A U.S.A. tour, Ph.D. or I.T. intro', 'A Dr.Smith type in Mt.Vernon', 'Raise $2.5M', 'We met . it was great', 'Say hi to the founders . me too'
 ];
 const LINKS = ['See example.com', 'Find me at joes-plumbing.co', 'My work is on jane.design', 'bit.ly/abc', 'WWW.ADA.ORG', 'EXAMPLE.COM', 'Example.Com', 'https://ada.example', 'see example.com.It is great',
   // A real web ending typed with capitals is an address, not the start of a next sentence.
-  'JaneDoe.Org', 'JoesPlumbing.Co', 'Sam.Ai', 'OpenBakery.Shop', 'jane.Art', 'see JaneDoe.Org.It is great'
+  'JaneDoe.Org', 'JoesPlumbing.Co', 'Sam.Ai', 'OpenBakery.Shop', 'jane.Art', 'see JaneDoe.Org.It is great',
+  'WestPeek.Ventures', 'JaneDoe.Photography', 'JaneDoe.Agency', 'Find JaneDoe . Org today', 'jane . com'
 ];
 
 test('words with a period in them are accepted and shown on the wall, not read as web addresses', async () => {

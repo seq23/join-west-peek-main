@@ -472,7 +472,7 @@
     var who = DESCRIPTORS[oneLine(data.get('describe')).toLowerCase()] || 'A community member';
     var own = { goal: oneLine(data.get('goal')), label: who + ' in ' + oneLine(data.get('city')) };
     mine.unshift(own);
-    me = { ref: ref, email: oneLine(data.get('email')), first: oneLine(data.get('name')).split(' ')[0], goal: own.goal, label: own.label, open: data.get('offer_opt_in') === 'yes', offered: [] };
+    me = { ref: ref, email: oneLine(data.get('email')), first: oneLine(data.get('name')).split(' ')[0].replace(/[,.;:]+$/, ''), goal: own.goal, label: own.label, open: data.get('offer_opt_in') === 'yes', offered: [] };
     // Without the saved goal's reference there is nothing to attach answers or offers to.
     if (ref) remember();
     var waiting = event.detail.wall_status === 'held';
