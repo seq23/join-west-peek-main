@@ -181,7 +181,7 @@
     var el = status(form);
     if (!el) return;
     clear(el);
-    el.setAttribute('data-state', 'error');
+    el.setAttribute('data-state', words ? 'error' : '');
     el.appendChild(document.createTextNode(words));
   }
 
