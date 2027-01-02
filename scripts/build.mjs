@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { SERVICES } from "../functions/_lib/services.mjs";
 import { routesFor } from "./lib/routes.mjs";
+import { stampAssets } from "./lib/asset-versions.mjs";
 
 const target = process.argv[2];
 if (!target) {
@@ -585,6 +586,12 @@ if (target === "productions") (function guardProductionsShare() {
   if (problems.length) fail(`share: productions build refused:\n  ${problems.join("\n  ")}`);
   console.log(`share: ${pages.length} page(s) carry the WP mark icon; link preview is the WP card`);
 })();
+
+// Last, once every page is written: our own scripts and stylesheets are asked for by their content,
+// so a fix reaches a returning visitor with the new page (scripts/lib/asset-versions.mjs).
+const assets = stampAssets(out);
+if (assets.missing.length || !assets.stamped) fail(`assets: ${target} pages ask for files the build does not have:\n  ${assets.missing.join("\n  ")}`);
+console.log(`assets: ${assets.stamped} reference(s) carry their file's content hash`);
 
 console.log(`Built ${target}: ${src} -> ${out}`);
 

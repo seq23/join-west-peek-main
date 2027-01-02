@@ -63,6 +63,11 @@ jobs:
       - name: Build all three sites
         run: npm run build
 
+      # Every built page asks for our scripts and stylesheets by their content hash, so a
+      # returning visitor never keeps the old script under the new page.
+      - name: Asset addresses carry their content
+        run: npm run test:asset-versions
+
       - name: Update window, 404 names, JSON-LD names, join privacy line, 16px form text (built output)
         run: node scripts/test_update_window.mjs
 

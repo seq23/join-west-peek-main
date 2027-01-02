@@ -354,7 +354,7 @@ function checkForm(file, html, formHtml, formIndex, hp) {
 function checkSharedHandlerLoaded(file, html, usesSharedHandler) {
   if (!usesSharedHandler) return;
   pass();
-  const loads = /<script\b[^>]*\bsrc\s*=\s*["'](?:\/|\.\.?\/)?(?:[^"']*\/)?assets\/js\/forms\.js["']/i.test(html);
+  const loads = /<script\b[^>]*\bsrc\s*=\s*["'](?:\/|\.\.?\/)?(?:[^"']*\/)?assets\/js\/forms\.js(?:\?v=[0-9a-f]+)?["']/i.test(html);
   if (!loads) {
     fail(
       'FORM-12',
@@ -773,6 +773,8 @@ async function checkDeckFile() {
     const t = await open();
     await t.pick(made(t));
     check(words.test(t.text()) && notSent.test(t.text()) && t.file.files.length === 0 && t.posts.length === 0 && t.scrolls() > 0, `${what} is refused when picked, on screen; saw "${t.text()}"`);
+    // The address is written after the words are scrolled to, so the line is scrolled to again with it.
+    if (what === 'a file over the limit') check(words.test(t.shown().at(-1) || ''), `the address is scrolled into view with the refusal; last shown "${t.shown().at(-1)}"`);
     await t.pick(t.pdf(limit));
     check(t.text() === '' && t.file.files.length === 1, `after ${what}, a good file at the limit is taken and the old line goes; saw "${t.text()}"`);
   }

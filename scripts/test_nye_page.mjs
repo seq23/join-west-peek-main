@@ -507,7 +507,7 @@ test('a name, email or goal in the page address never reaches Analytics', async 
 });
 
 test('with the Analytics script blocked, a goal still saves and the card still shows', async () => {
-  const w = await visit({ answer: saved, block: '**/assets/js/wp-analytics.js' });
+  const w = await visit({ answer: saved, block: /\/assets\/js\/wp-analytics\.js(\?|$)/ });
   await addGoal(w.page);
   await w.page.locator('[data-step="card"]').waitFor();
   assert.equal(await w.page.evaluate(() => !!window.WestPeekAnalytics), false, 'the script was not blocked');
