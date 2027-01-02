@@ -162,6 +162,7 @@ const server = createServer(async (req, res) => {
         // Every note here is to one of our own TEST addresses, so its subject says TEST.
         notes: state.notes.filter((m) => [].concat(m.to).join(',').toLowerCase() === email && m.subject === `TEST: ${NOTE_SUBJECT}`).length,
         sheet: state.sheet.filter((r) => String(r.email || '').toLowerCase() === email).length,
+        decks: state.emails.filter((r) => has(r) && r.includes('TEST-deck.pdf')).length,
         // An alarm never carries the person's address, so every alarm since the last reset counts.
         alarms: state.alarms.map((r) => (r.match(/sheet_failed|sheet_not_configured|handler_crashed|[a-z_]+_failed/) || ['alarm'])[0])
       };

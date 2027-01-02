@@ -471,6 +471,7 @@ gtag("js",new Date());gtag("set",{page_location:l.origin+l.pathname+(q?"?"+q:"")
   .form-status[data-state="ok"] { color: #7fd8a4; }
   .form-status[data-state="error"] { color: var(--accent-light); }
   .form-status a { color: inherit; text-decoration: underline; }
+  .form-status { scroll-margin: 96px 0 24px; } /* clear of the fixed nav */
 
   /* NEWSLETTER */
   .newsletter {
@@ -542,6 +543,8 @@ gtag("js",new Date());gtag("set",{page_location:l.origin+l.pathname+(q?"?"+q:"")
     .form-row { grid-template-columns: 1fr; }
     .apply-form { padding: 1.5rem; }
   }
+  /* Two sector columns are wider than a 320 px phone. */
+  @media (max-width: 420px) { .sector-grid { grid-template-columns: minmax(0, 1fr); } }
 </style>
 <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=DM+Sans:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="assets/ventures.css">
@@ -645,7 +648,7 @@ gtag("js",new Date());gtag("set",{page_location:l.origin+l.pathname+(q?"?"+q:"")
     <p><a href="/">Return to West Peek Ventures</a></p>
   </main>
 <footer class="wp-footer">
-  <span>© 2026 West Peek Ventures. All rights reserved.</span>
+  <span>© 2027 West Peek Ventures. All rights reserved.</span>
   <span><a href="disclosures/">Disclosures</a> · <a href="/privacy">Privacy</a> · <a href="https://www.instagram.com/westpeek" target="_blank" rel="noopener noreferrer">Instagram</a></span>
 </footer>
 </body>

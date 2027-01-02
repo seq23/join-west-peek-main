@@ -554,6 +554,7 @@
   .form-status[data-state="ok"] { color: #7fd8a4; }
   .form-status[data-state="error"] { color: var(--accent-light); }
   .form-status a { color: inherit; text-decoration: underline; }
+  .form-status { scroll-margin: 96px 0 24px; } /* clear of the fixed nav */
 
   /* NEWSLETTER */
   .newsletter {
@@ -625,6 +626,8 @@
     .form-row { grid-template-columns: 1fr; }
     .apply-form { padding: 1.5rem; }
   }
+  /* Two sector columns are wider than a 320 px phone. */
+  @media (max-width: 420px) { .sector-grid { grid-template-columns: minmax(0, 1fr); } }
 </style>
 </head>
 <body>
@@ -831,8 +834,8 @@
       action, no method, and not one `name` attribute, and its only handler
       turned the button green on click. Nothing was ever transmitted.
 
-      There is no file input any more, deliberately. See the "Pitch Deck Link"
-      field below.
+      A deck goes as a link, or as a PDF up to 10 MB (shared/assets/js/forms.js
+      and functions/api/lead.js hold the rules).
     -->
     <form class="apply-form" id="applyForm"
           data-westpeek-form data-bot-check="turnstile" action="/api/lead" method="POST"
@@ -924,7 +927,7 @@
 </section>
 
 <footer class="wp-footer">
-  <span>© 2026 West Peek Ventures. All rights reserved.</span>
+  <span>© 2027 West Peek Ventures. All rights reserved.</span>
   <span><a href="disclosures/">Disclosures</a> · <a href="/privacy">Privacy</a> · <a href="https://www.instagram.com/westpeek" target="_blank" rel="noopener noreferrer">Instagram</a></span>
 </footer>
 

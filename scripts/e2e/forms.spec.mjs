@@ -314,3 +314,44 @@ test('bot check asks for a tick: the person is told so, never shown sent, nothin
   await expect(status(form)).toContainText(/tick/i);
   expect(posts).toHaveLength(0);
 });
+
+// A founder's deck, through the real handler and mailer. Local only: a live TEST with a file is sent by hand after review.
+const testDeck = { name: 'TEST-deck.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.4\n% TEST deck from the forms e2e matrix\n') };
+
+test('pitch deck attached: the file arrives with the lead email', async ({ page, request }, testInfo) => {
+  test.skip(LIVE, 'live: the TEST deck is submitted by hand');
+  const who = identity(testInfo, 'deck');
+  await open(page, 'pitch');
+  const form = await fill(page, 'pitch', who);
+  await form.locator('input[type="file"]').setInputFiles(testDeck);
+  await press(page, form);
+  await settled(form, testInfo);
+  await expect(page.getByText(/did not come through/i)).toHaveCount(0);
+  expect(await records(request, who.email)).toMatchObject({ leads: 1, decks: 1, notes: 1, sheet: 1 });
+});
+
+test('pitch deck with the bot check blocked: nothing goes until the sender is told', async ({ page, request }, testInfo) => {
+  test.skip(LIVE, 'live: the check cannot be broken on the live page for a real send');
+  const who = identity(testInfo, 'deckblocked');
+  await page.route('https://challenges.cloudflare.com/**', (route) => route.abort());
+  await open(page, 'pitch');
+  const form = await fill(page, 'pitch', who);
+  await form.locator('input[type="file"]').setInputFiles(testDeck);
+  await press(page, form);
+  await expect(status(form)).toContainText('Nothing was sent yet');
+  await expect(status(form)).toBeInViewport();
+  expect(await records(request, who.email)).toMatchObject({ leads: 0, sheet: 0 });
+  await press(page, form);
+  await settled(form, testInfo);
+  await expect(page.locator('[data-deck-note]:visible').first()).toContainText('did not come through');
+  expect(await records(request, who.email)).toMatchObject({ leads: 1, decks: 0, sheet: 1 });
+});
+
+for (const path of ['/', '/pitch']) {
+  test(`${path} at 320 px: no sideways scroll`, async ({ page }) => {
+    await page.setViewportSize({ width: 320, height: 640 });
+    await page.goto(path);
+    const size = await page.evaluate(() => ({ content: document.documentElement.scrollWidth, screen: document.documentElement.clientWidth }));
+    expect(size.content).toBeLessThanOrEqual(size.screen);
+  });
+}
