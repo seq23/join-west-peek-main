@@ -1,7 +1,7 @@
 /**
  * test:asset-versions: every built page asks for our scripts and stylesheets by their content.
  * Run after `npm run build`: it checks dist/, then builds a copy of the repo, changes one byte of
- * forms.js and builds it again.
+ * forms.js and builds it again. Then it spoils the copy in each way the check must refuse.
  */
 import fs from "node:fs";
 import os from "node:os";
@@ -60,6 +60,27 @@ try {
   refused(good.replace(/(forms\.js)\?v=[0-9a-f]+/, "$1"), "a page without a hash");
   refused(good.replace(/(forms\.js\?v=)[0-9a-f]+/, "$10000000000"), "a page with an old hash");
   refused(good.replace(/<\/head>/i, '<script src="/assets/js/gone.js"></script></head>'), "a page asking for a file that is not built");
+  fs.writeFileSync(page, good);
+
+  // One of our scripts or stylesheets loading another of ours, and a picture or font replaced under the same name.
+  const community = path.join(copy, "dist", "community");
+  const spoiled = (file, add, want) => {
+    const abs = path.join(community, file);
+    const was = fs.existsSync(abs) ? fs.readFileSync(abs) : null;
+    fs.writeFileSync(abs, Buffer.concat([was ?? Buffer.alloc(0), Buffer.from(add)]));
+    const { problems } = assetProblems(community);
+    check(problems.some((p) => p.startsWith(want)), `${file} plus ${JSON.stringify(add)} was not refused: ${problems.join("; ") || "no problem seen"}`);
+    if (was) fs.writeFileSync(abs, was); else fs.rmSync(abs);
+  };
+  spoiled("assets/community.css", "\n@import 'base.css';\n", "assets/community.css: base.css ");
+  spoiled("assets/community.css", "\n@import url(/assets/base.css);\n", "assets/community.css: /assets/base.css ");
+  spoiled("assets/js/loader.js", "import x from './forms.js';\n", "assets/js/loader.js: ./forms.js ");
+  spoiled("assets/js/loader.js", "import('./forms.js');\n", "assets/js/loader.js: ./forms.js ");
+  spoiled("assets/js/loader.js", "s.src = '/assets/js/forms.js';\n", "assets/js/loader.js: /assets/js/forms.js ");
+  spoiled("assets/fonts/Maax-Bold.woff2", "x", "assets/community.css: fonts/Maax-Bold.woff2?v=");
+  spoiled("assets/img/productions-community-hero.jpg", "x", "assets/base.css: img/productions-community-hero.jpg?v=");
+  spoiled("assets/community.css", "\\nb{background:url('img/gone.png')}\\n", "assets/community.css: img/gone.png has no file");
+  check(assetProblems(community).problems.length === 0, "the copy is clean again after the spoiled cases");
 } finally {
   fs.rmSync(copy, { recursive: true, force: true });
 }
