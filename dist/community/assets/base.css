@@ -133,7 +133,7 @@ footer a{color:var(--link)}
 .agency-page{--agency-orange:#ff8500;--agency-panel:#121416;--agency-panel-2:#16191b;--agency-line:#27292b;--agency-copy:#d8d9da;--max:1240px}
 .agency-page main{max-width:var(--max);margin:0 auto;padding:0 24px 72px}
 .agency-hero{min-height:610px;position:relative;overflow:hidden;border:1px solid var(--agency-line);border-radius:18px;margin-top:42px;background:#090a0b}
-.agency-hero-image{position:absolute;inset:0;background-image:url('img/productions-community-hero.jpg');background-size:cover;background-position:58% center}
+.agency-hero-image{position:absolute;inset:0;background-image:url('img/productions-community-hero.jpg?v=23e5c75a8c');background-size:cover;background-position:58% center}
 .agency-hero-overlay{position:absolute;inset:0;background:linear-gradient(90deg,rgba(7,8,9,.98) 0%,rgba(7,8,9,.94) 33%,rgba(7,8,9,.52) 57%,rgba(7,8,9,.10) 100%)}
 .agency-hero-content{position:relative;z-index:2;max-width:670px;padding:58px 52px 64px}
 .agency-eyebrow{color:var(--agency-orange);font-size:12px;font-weight:800;letter-spacing:.14em;text-transform:uppercase;margin-bottom:16px}

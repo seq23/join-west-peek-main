@@ -6,9 +6,9 @@
  * No script type, no italics as decoration. Motion is transform/opacity only
  * and stops under prefers-reduced-motion.
  */
-@font-face { font-family: 'Maax'; src: url('fonts/Maax-Regular.woff2') format('woff2'); font-weight: 400; font-style: normal; font-display: swap; }
-@font-face { font-family: 'Maax'; src: url('fonts/Maax-Medium.woff2') format('woff2'); font-weight: 500; font-style: normal; font-display: swap; }
-@font-face { font-family: 'Maax'; src: url('fonts/Maax-Bold.woff2') format('woff2'); font-weight: 700; font-style: normal; font-display: swap; }
+@font-face { font-family: 'Maax'; src: url('fonts/Maax-Regular.woff2?v=e2acc8814c') format('woff2'); font-weight: 400; font-style: normal; font-display: swap; }
+@font-face { font-family: 'Maax'; src: url('fonts/Maax-Medium.woff2?v=a4a0d1f661') format('woff2'); font-weight: 500; font-style: normal; font-display: swap; }
+@font-face { font-family: 'Maax'; src: url('fonts/Maax-Bold.woff2?v=9a05aa92b8') format('woff2'); font-weight: 700; font-style: normal; font-display: swap; }
 
 :root {
   --ink: #0b0b0c;
