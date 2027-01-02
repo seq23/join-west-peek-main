@@ -22,6 +22,28 @@ for (const site of SITES) {
   check(checked > 0 && problems.length === 0, `dist/${site}: ${checked} reference(s); ${problems.join("; ")}`);
 }
 
+// A preloaded font is the stylesheet's own address, hash and all, or the browser fetches it twice.
+// Read from dist here, not through the lib that writes the hashes.
+let preloads = 0;
+for (const site of SITES) {
+  const dir = path.join("dist", site);
+  const address = (from, url) => new URL(url, `http://site/${path.relative(dir, from)}`).href;
+  const named = new Set();
+  for (const file of fs.readdirSync(dir, { recursive: true }).filter((f) => f.endsWith(".css"))) {
+    const sheet = path.join(dir, file);
+    for (const [, url] of fs.readFileSync(sheet, "utf8").matchAll(/url\(\s*["']?([^"')\s]+)/g)) named.add(address(sheet, url));
+  }
+  for (const page of htmlPages(dir)) {
+    for (const [tag] of fs.readFileSync(page, "utf8").matchAll(/<link\b[^>]*>/g)) {
+      if (!/\brel=["']?preload\b/.test(tag) || !/\bas=["']?font\b/.test(tag)) continue;
+      const href = tag.match(/\bhref=["']?([^"'\s>]+)/)?.[1] ?? "";
+      preloads += 1;
+      check(/\?v=[0-9a-f]{10}$/.test(href) && named.has(address(page, href)), `${page}: preloads ${href}, which has no hash or is not the address a stylesheet names`);
+    }
+  }
+}
+check(preloads > 0, "no font preload was seen in dist");
+
 const copy = fs.mkdtempSync(path.join(os.tmpdir(), "asset-versions-"));
 try {
   for (const d of ["sites", "shared", "scripts", "functions"]) fs.cpSync(d, path.join(copy, d), { recursive: true });
