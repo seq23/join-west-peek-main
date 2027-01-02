@@ -359,7 +359,8 @@
   var SEND_WAIT_WITH_FILE_MS = 240000;
   // The server's own limit (functions/api/lead.js MAX_FILE_BYTES), said before the upload, not after it.
   var MAX_FILE_BYTES = 10 * 1024 * 1024;
-  var TOO_LARGE = 'That file is over 10 MB, so we took it off and nothing was sent. Paste a link to your deck instead.';
+  // Ends mid-sentence: takeOff() writes the address after it, for a founder who has only the PDF.
+  var TOO_LARGE = 'That file is over 10 MB, so we took it off and nothing was sent. Paste a link to your deck instead, or email the PDF to ';
   var EMPTY_FILE = 'That file is empty, so we took it off and nothing was sent. Save your deck again and attach the new copy.';
   var NOT_PDF = 'That file is not a PDF, so we took it off and nothing was sent. Save your deck as a PDF and attach that.';
   var UNREADABLE = 'We could not open that file, so we took it off and nothing was sent. Save it to this device, then attach it.';
@@ -525,6 +526,11 @@
       fileInput.value = '';
       tookOff = true;
       say(form, words);
+      var el = status(form);
+      if (words !== TOO_LARGE || !el) return;
+      el.appendChild(mailLink(form));
+      el.appendChild(document.createTextNode('.'));
+      show(form, el);
     }
     if (fileInput && typeof fileInput.addEventListener === 'function') {
       fileInput.addEventListener('change', function () {

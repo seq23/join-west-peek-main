@@ -765,7 +765,7 @@ async function checkDeckFile() {
 
   // Refused the moment they are picked, each saying nothing was sent.
   for (const [what, made, words] of [
-    ['a file over the limit', (t) => t.pdf(limit + 1), /over 10 MB/],
+    ['a file over the limit', (t) => t.pdf(limit + 1), /over 10 MB.*email the PDF to info@westpeek\.ventures\./],
     ['an empty file', (t) => t.pdf(0), /empty/],
     ['a file that is not a PDF', (t) => t.pdf(1024, 'PK\u0003\u0004x'), /not a PDF/],
     ['a file the phone cannot open', (t) => t.pdf(1024, null), /could not open/]
