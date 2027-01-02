@@ -735,7 +735,8 @@ async function checkDeckFile() {
     }, { head, turnstile, clock, XHR });
     const form = makeFormStub('Thanks, it reached us.');
     form.attrs['data-bot-check'] = 'turnstile';
-    form.status.scrollIntoView = () => { scrolls += 1; };
+    const shown = [];
+    form.status.scrollIntoView = () => { scrolls += 1; shown.push(form.status.text()); };
     const file = makeUrlInputStub();
     file.name = 'deck_file';
     file.files = [];
@@ -751,6 +752,7 @@ async function checkDeckFile() {
       form, file, posts, sends, clock, settle, pdf,
       text: () => form.status.text(),
       scrolls: () => scrolls,
+      shown: () => shown,
       pick: async (f) => { file.files = [f]; file.fire('change'); await settle(); },
       press: async () => { form.submit(); await settle(); },
       wait: async (ms) => { clock.advance(ms); await settle(); }
@@ -792,6 +794,7 @@ async function checkDeckFile() {
   await good.press();
   check(good.posts.length === 1 && Boolean(good.posts[0].deck_file) && good.posts[0]['cf-turnstile-response'] === 'tok' && good.file.disabled === true, `one send, with the deck and the token, and the file box locked; posts ${good.posts.length}`);
   check(/Sending your deck\..*keep this page open/.test(good.text()), `a deck on its way is said; saw "${good.text()}"`);
+  check(/On a slow connection/.test(good.shown().at(-1) || ''), `the longer waiting line is scrolled into view once it is written; last shown "${good.shown().at(-1)}"`);
   good.sends[0].upload.fire('progress', { lengthComputable: true, loaded: 35, total: 100 });
   check(/30% uploaded/.test(good.text()), `the upload shows how far it is; saw "${good.text()}"`);
   good.sends[0].upload.fire('load');

@@ -594,6 +594,7 @@
         } else if (file) {
           data.set(fileInput.name, file); // a locked input is left out of FormData
           setPending(form, 'Sending your deck. On a slow connection this can take a few minutes, so keep this page open.');
+          show(form, status(form)); // it runs to more lines than the one just scrolled to
         }
         if (token) data.set('cf-turnstile-response', token);
         var url = form.getAttribute('action') || DEFAULT_ACTION;
