@@ -176,6 +176,15 @@
     } catch (e) { /* the status line has already said it */ }
   }
 
+  /** Something for the person to fix before anything is sent: no "please try again", no address. */
+  function say(form, words) {
+    var el = status(form);
+    if (!el) return;
+    clear(el);
+    el.setAttribute('data-state', 'error');
+    el.appendChild(document.createTextNode(words));
+  }
+
   function setError(form, lead, code) {
     var el = status(form);
     if (!el) return;
@@ -272,7 +281,7 @@
   }
 
   function wireBotCheck(form) {
-    var state = { widget: null, api: null, waiting: null, interactive: null, ready: null };
+    var state = { widget: null, api: null, waiting: null, interactive: null, ready: null, asked: false };
     if (form.getAttribute('data-bot-check') !== 'turnstile' || typeof fetch !== 'function') return state;
     var action = form.getAttribute('action') || DEFAULT_ACTION;
     // Settles (never rejects) once the widget is drawn or known to be absent; a submit pressed
@@ -281,6 +290,7 @@
       .then(function (r) { return r.json(); })
       .then(function (body) {
         if (!body || !body.turnstile_site_key) return null;
+        state.asked = true;
         return loadTurnstile().then(function (api) {
           var holder = document.createElement('div');
           holder.setAttribute('data-turnstile-holder', '');
@@ -316,6 +326,13 @@
    */
   var TOKEN_WAIT_MS = 15000;
   var SEND_WAIT_MS = 45000;
+  // A 10 MB deck on a slow phone takes minutes to upload, and giving up at 45 seconds told founders
+  // we could not confirm a deck that was still on its way.
+  var SEND_WAIT_WITH_FILE_MS = 240000;
+  // The server's own limit (functions/api/lead.js MAX_FILE_BYTES), said before the upload, not after it.
+  var MAX_FILE_BYTES = 10 * 1024 * 1024;
+  var TOO_LARGE = 'That file is over 10 MB, so we took it off. Paste a link to your deck instead, or attach a smaller PDF.';
+  var NO_CHECK = 'Your browser blocked our human check, so we cannot take the PDF. Paste a link to your deck instead, or press the button again to send without it.';
   var CHALLENGE_WAIT_MS = 120000;
   function tokenFor(botCheck) {
     if (botCheck.api && botCheck.widget !== null) return askWidget(botCheck);
@@ -416,10 +433,33 @@
     form.westpeekBotToken = function () { return tokenFor(botCheck); };
     var button = form.querySelector('button[type="submit"], input[type="submit"]');
     var busy = false;
+    var fileInput = form.querySelector('input[type="file"]');
+    var withoutFile = false;
+    var toldBig = false;
+    function attached() {
+      return (fileInput && fileInput.files && fileInput.files[0]) || null;
+    }
+    // Too big is said the moment it is picked. The file comes off, so the form never uploads it to be refused.
+    function refuseBig() {
+      var file = attached();
+      if (!file || file.size <= MAX_FILE_BYTES) return false;
+      fileInput.value = '';
+      say(form, TOO_LARGE);
+      toldBig = true;
+      return true;
+    }
+    if (fileInput && typeof fileInput.addEventListener === 'function') {
+      fileInput.addEventListener('change', function () {
+        withoutFile = false;
+        if (busy || refuseBig()) return;
+        if (toldBig && attached()) { say(form, ''); toldBig = false; }
+      });
+    }
 
     form.addEventListener('submit', function (event) {
       event.preventDefault();
       if (busy) return;
+      if (refuseBig()) return;
       busy = true;
 
       var restore = button ? button.textContent : '';
@@ -442,9 +482,16 @@
       // forever.
       function send(token) {
         var data = new FormData(form);
+        var file = attached();
+        if (file && !token && botCheck.asked && !withoutFile) {
+          // Said before it goes: unchecked, the server would take the words and drop the deck.
+          withoutFile = true;
+          throw new Error('no check');
+        }
+        if (file && withoutFile) { data.delete(fileInput.name); file = null; }
         if (token) data.set('cf-turnstile-response', token);
         var controller = typeof AbortController === 'function' ? new AbortController() : null;
-        var timer = controller ? setTimeout(function () { controller.abort(); }, SEND_WAIT_MS) : null;
+        var timer = controller ? setTimeout(function () { controller.abort(); }, file ? SEND_WAIT_WITH_FILE_MS : SEND_WAIT_MS) : null;
         var options = { method: 'POST', body: data, headers: { Accept: 'application/json' } };
         if (controller) options.signal = controller.signal;
         return fetch(form.getAttribute('action') || DEFAULT_ACTION, options).then(
@@ -480,13 +527,15 @@
                 setSuccess(form, body.deck === 'not_attached');
                 announceSuccess(form, body);
                 form.reset();
+                withoutFile = false;
               } else {
                 setError(form, errorLead(body), body && body.error);
               }
             });
         })
         .catch(function (err) {
-          if (err && err.message === 'timeout') setError(form, 'We did not hear back in time, so we cannot confirm it was sent.');
+          if (err && err.message === 'no check') say(form, NO_CHECK);
+          else if (err && err.message === 'timeout') setError(form, 'We did not hear back in time, so we cannot confirm it was sent.');
           else setError(form, 'We could not reach the server.');
         })
         .then(release, release);

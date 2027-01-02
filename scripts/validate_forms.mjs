@@ -456,7 +456,10 @@ function loadSharedHandler(fetchStub, extras = {}) {
   class FormDataStub {
     constructor(form) {
       this.form = form;
-      this.fields = {};
+      this.fields = form && form.fileInput && form.fileInput.files[0] ? { deck_file: form.fileInput.files[0] } : {};
+    }
+    delete(k) {
+      delete this.fields[k];
     }
     set(k, v) {
       this.fields[k] = v;
@@ -688,6 +691,75 @@ async function checkBotCheckClient() {
     if (scenario === 'deck_not_attached' ? noted : !noted) pass();
     else fail('FORM-7', where, `[turnstile ${scenario}] deck note shown=${noted} in "${text}"`);
   }
+}
+
+/**
+ * FORM-15 (2 Jan 2027): a founder with a deck. A file over the server's limit is refused when it is picked, not after
+ * the phone has uploaded it; a deck still uploading after 45 seconds is given time; and when the human check is
+ * blocked, which makes the server drop the deck, the founder is told before anything is sent.
+ */
+async function checkDeckFile() {
+  const where = rel(SHARED_HANDLER);
+  const limit = Number(/const MAX_FILE_BYTES = (\d+) \* 1024 \* 1024/.exec(fs.readFileSync(path.join(root, 'functions/api/lead.js'), 'utf8'))[1]) * 1024 * 1024;
+  const open = async (scenario) => {
+    const posts = [], clock = fakeClock(), aborted = [];
+    let api2 = null;
+    const turnstile = { render(holder, opts) { api2 = opts; return 'w1'; }, reset() {}, execute() { if (scenario !== 'blocked') setTimeout(() => api2.callback('tok'), 0); } };
+    const head = { appendChild(tag) { setTimeout(() => (scenario === 'blocked' ? tag.onerror() : tag.onload()), 0); } };
+    const api = loadSharedHandler((url, init) => {
+      if (!init || init.method !== 'POST') return Promise.resolve({ ok: true, json: () => Promise.resolve({ turnstile_site_key: 'site-key' }) });
+      posts.push(init.body);
+      if (scenario === 'slow') return new Promise((_, no) => init.signal.addEventListener('abort', () => { aborted.push(1); no(new Error('aborted')); }));
+      return Promise.resolve({ ok: true, json: () => Promise.resolve({ ok: true }) });
+    }, { head, turnstile, clock });
+    const form = makeFormStub('Thanks, it reached us.');
+    form.attrs['data-bot-check'] = 'turnstile';
+    const file = makeUrlInputStub();
+    file.name = 'deck_file';
+    file.files = [];
+    Object.defineProperty(file, 'value', { get: () => (file.files.length ? 'deck.pdf' : ''), set: (v) => { if (!v) file.files = []; } });
+    form.fileInput = file;
+    const find = form.querySelector;
+    form.querySelector = (sel) => (sel === 'input[type="file"]' ? file : find(sel));
+    api.wire(form);
+    const settle = async () => { for (let i = 0; i < 6; i += 1) await tick(); };
+    await settle();
+    return { form, file, posts, clock, aborted, settle, pick: (size) => { file.files = [{ size }]; file.fire('change'); } };
+  };
+  const check = (ok, what) => (ok ? pass() : fail('FORM-15', where, what));
+
+  const big = await open('ok');
+  big.pick(limit + 1);
+  check(/over 10 MB/.test(big.form.status.text()) && big.file.files.length === 0 && big.posts.length === 0, `a file over the limit is refused when picked; saw "${big.form.status.text()}"`);
+  big.pick(limit);
+  check(big.form.status.text() === '' && big.file.files.length === 1, 'a file at the limit is taken and the old line goes');
+  big.form.submit();
+  await big.settle();
+  check(big.posts.length === 1 && Boolean(big.posts[0].fields.deck_file), 'and it is sent');
+
+  const slow = await open('slow');
+  slow.pick(9 * 1024 * 1024);
+  slow.form.submit();
+  await slow.settle();
+  slow.clock.advance(100000);
+  await slow.settle();
+  check(slow.posts.length === 1 && slow.aborted.length === 0, 'a deck still uploading after 100 seconds is not given up on');
+  slow.clock.advance(200000);
+  await slow.settle();
+  check(slow.aborted.length === 1 && /cannot confirm/.test(slow.form.status.text()), 'but it does not hang for ever');
+
+  const blocked = await open('blocked');
+  blocked.pick(1024);
+  blocked.form.submit();
+  await blocked.settle();
+  blocked.clock.advance(20000);
+  await blocked.settle();
+  check(blocked.posts.length === 0 && /cannot take the PDF/.test(blocked.form.status.text()) && !blocked.form.button.disabled, `a blocked human check is said before the deck is dropped; posts ${blocked.posts.length}, saw "${blocked.form.status.text()}"`);
+  blocked.form.submit();
+  await blocked.settle();
+  blocked.clock.advance(20000);
+  await blocked.settle();
+  check(blocked.posts.length === 1 && !blocked.posts[0].fields.deck_file, 'pressed again, the words go without it');
 }
 
 /**
@@ -1323,6 +1395,7 @@ async function main() {
   checkBotCheck();
   await checkBotCheckClient();
   await checkSlowAndOffline();
+  await checkDeckFile();
 
   if (process.argv.includes('--json')) {
     console.log(JSON.stringify({ ok: failures.length === 0, failures, notes, checks_passed: passes }, null, 2));
