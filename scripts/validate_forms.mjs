@@ -456,7 +456,8 @@ function loadSharedHandler(fetchStub, extras = {}) {
   class FormDataStub {
     constructor(form) {
       this.form = form;
-      this.fields = form && form.fileInput && form.fileInput.files[0] ? { deck_file: form.fileInput.files[0] } : {};
+      const input = form && form.fileInput;
+      this.fields = input && !input.disabled && input.files[0] ? { deck_file: input.files[0] } : {};
     }
     delete(k) {
       delete this.fields[k];
@@ -474,10 +475,11 @@ function loadSharedHandler(fetchStub, extras = {}) {
     'setTimeout',
     'clearTimeout',
     'navigator',
+    'XMLHttpRequest',
     `${src}\nreturn globalThis.WestPeekForms;`
   );
   const clock = extras.clock || { setTimeout, clearTimeout };
-  const api = factory(documentStub, fetchStub, FormDataStub, shim, clock.setTimeout, clock.clearTimeout, extras.navigator || { onLine: true });
+  const api = factory(documentStub, fetchStub, FormDataStub, shim, clock.setTimeout, clock.clearTimeout, extras.navigator || { onLine: true }, extras.XHR);
   if (!api || typeof api.wire !== 'function') {
     fail(
       'FORM-7',
@@ -694,26 +696,46 @@ async function checkBotCheckClient() {
 }
 
 /**
- * FORM-15 (2 Jan 2027): a founder with a deck. A file over the server's limit is refused when it is picked, not after
- * the phone has uploaded it; a deck still uploading after 45 seconds is given time; and when the human check is
- * blocked, which makes the server drop the deck, the founder is told before anything is sent.
+ * FORM-15 (2 Jan 2027): a founder with a deck on a phone. A file the server would refuse (over its limit,
+ * empty, not a PDF) is refused when picked; the deck is never dropped without saying so, even when the human
+ * check is late, blocked or failed to load once; the upload shows progress and says when it broke off.
  */
 async function checkDeckFile() {
   const where = rel(SHARED_HANDLER);
   const limit = Number(/const MAX_FILE_BYTES = (\d+) \* 1024 \* 1024/.exec(fs.readFileSync(path.join(root, 'functions/api/lead.js'), 'utf8'))[1]) * 1024 * 1024;
-  const open = async (scenario) => {
-    const posts = [], clock = fakeClock(), aborted = [];
-    let api2 = null;
-    const turnstile = { render(holder, opts) { api2 = opts; return 'w1'; }, reset() {}, execute() { if (scenario !== 'blocked') setTimeout(() => api2.callback('tok'), 0); } };
-    const head = { appendChild(tag) { setTimeout(() => (scenario === 'blocked' ? tag.onerror() : tag.onload()), 0); } };
+  // scenario: ok | blocked (the check script never loads) | late (it loads after 20 s) | flaky (it fails once) | nokey
+  const open = async (scenario = 'ok') => {
+    const posts = [], sends = [], clock = fakeClock();
+    let widget = null, loads = 0, scrolls = 0;
+    const turnstile = { render(holder, opts) { widget = opts; return 'w1'; }, reset() {}, execute() { setTimeout(() => widget.callback('tok'), 0); } };
+    const head = {
+      appendChild(tag) {
+        loads += 1;
+        const fails = scenario === 'blocked' || (scenario === 'flaky' && loads === 1);
+        if (scenario === 'late') clock.setTimeout(() => tag.onload(), 20000);
+        else setTimeout(() => (fails ? tag.onerror() : tag.onload()), 0);
+      }
+    };
+    const events = () => {
+      const on = {};
+      return { addEventListener: (type, fn) => { on[type] = fn; }, fire: (type, event) => { if (on[type]) on[type](event || {}); } };
+    };
+    class XHR {
+      constructor() { Object.assign(this, events()); this.upload = events(); this.status = 0; this.responseText = ''; sends.push(this); }
+      open() {}
+      setRequestHeader() {}
+      send(data) { posts.push(data.fields); }
+      abort() { this.aborted = true; this.fire('abort'); }
+      reply(body, status = 200) { this.status = status; this.responseText = JSON.stringify(body); this.fire('load'); }
+    }
     const api = loadSharedHandler((url, init) => {
-      if (!init || init.method !== 'POST') return Promise.resolve({ ok: true, json: () => Promise.resolve({ turnstile_site_key: 'site-key' }) });
-      posts.push(init.body);
-      if (scenario === 'slow') return new Promise((_, no) => init.signal.addEventListener('abort', () => { aborted.push(1); no(new Error('aborted')); }));
+      if (!init || init.method !== 'POST') return Promise.resolve({ ok: true, json: () => Promise.resolve(scenario === 'nokey' ? {} : { turnstile_site_key: 'site-key' }) });
+      posts.push(init.body.fields);
       return Promise.resolve({ ok: true, json: () => Promise.resolve({ ok: true }) });
-    }, { head, turnstile, clock });
+    }, { head, turnstile, clock, XHR });
     const form = makeFormStub('Thanks, it reached us.');
     form.attrs['data-bot-check'] = 'turnstile';
+    form.status.scrollIntoView = () => { scrolls += 1; };
     const file = makeUrlInputStub();
     file.name = 'deck_file';
     file.files = [];
@@ -722,44 +744,129 @@ async function checkDeckFile() {
     const find = form.querySelector;
     form.querySelector = (sel) => (sel === 'input[type="file"]' ? file : find(sel));
     api.wire(form);
-    const settle = async () => { for (let i = 0; i < 6; i += 1) await tick(); };
+    const settle = async () => { for (let i = 0; i < 8; i += 1) await tick(); };
     await settle();
-    return { form, file, posts, clock, aborted, settle, pick: (size) => { file.files = [{ size }]; file.fire('change'); } };
+    const pdf = (size = 1024, head_ = '%PDF-') => ({ size, slice: () => ({ text: () => (head_ === null ? Promise.reject(new Error('unreadable')) : Promise.resolve(head_)) }) });
+    const t = {
+      form, file, posts, sends, clock, settle, pdf,
+      text: () => form.status.text(),
+      scrolls: () => scrolls,
+      pick: async (f) => { file.files = [f]; file.fire('change'); await settle(); },
+      press: async () => { form.submit(); await settle(); },
+      wait: async (ms) => { clock.advance(ms); await settle(); }
+    };
+    return t;
   };
   const check = (ok, what) => (ok ? pass() : fail('FORM-15', where, what));
+  const note = /did not come through with it, so please email it to info@westpeek\.ventures/;
+  const notSent = /nothing was sent/i;
 
-  const big = await open('ok');
-  big.pick(limit + 1);
-  check(/over 10 MB/.test(big.form.status.text()) && big.file.files.length === 0 && big.posts.length === 0, `a file over the limit is refused when picked; saw "${big.form.status.text()}"`);
-  big.pick(limit);
-  check(big.form.status.text() === '' && big.file.files.length === 1, 'a file at the limit is taken and the old line goes');
-  big.form.submit();
-  await big.settle();
-  check(big.posts.length === 1 && Boolean(big.posts[0].fields.deck_file), 'and it is sent');
+  // Refused the moment they are picked, each saying nothing was sent.
+  for (const [what, made, words] of [
+    ['a file over the limit', (t) => t.pdf(limit + 1), /over 10 MB/],
+    ['an empty file', (t) => t.pdf(0), /empty/],
+    ['a file that is not a PDF', (t) => t.pdf(1024, 'PK\u0003\u0004x'), /not a PDF/],
+    ['a file the phone cannot open', (t) => t.pdf(1024, null), /could not open/]
+  ]) {
+    const t = await open();
+    await t.pick(made(t));
+    check(words.test(t.text()) && notSent.test(t.text()) && t.file.files.length === 0 && t.posts.length === 0 && t.scrolls() > 0, `${what} is refused when picked, on screen; saw "${t.text()}"`);
+    await t.pick(t.pdf(limit));
+    check(t.text() === '' && t.file.files.length === 1, `after ${what}, a good file at the limit is taken and the old line goes; saw "${t.text()}"`);
+  }
 
-  const slow = await open('slow');
-  slow.pick(9 * 1024 * 1024);
-  slow.form.submit();
-  await slow.settle();
-  slow.clock.advance(100000);
-  await slow.settle();
-  check(slow.posts.length === 1 && slow.aborted.length === 0, 'a deck still uploading after 100 seconds is not given up on');
-  slow.clock.advance(200000);
-  await slow.settle();
-  check(slow.aborted.length === 1 && /cannot confirm/.test(slow.form.status.text()), 'but it does not hang for ever');
+  // The same rules at the press, for a file that reached the input with no change event.
+  const pressed = await open();
+  pressed.file.files = [pressed.pdf(0)];
+  await pressed.press();
+  check(pressed.posts.length === 0 && /empty/.test(pressed.text()) && !pressed.form.button.disabled && !pressed.file.disabled, `a bad file is refused at the press too; posts ${pressed.posts.length}, saw "${pressed.text()}"`);
 
+  // Taken off and pressed again with no link: never a bare "Received".
+  await pressed.press();
+  check(pressed.posts.length === 1 && note.test(pressed.text()), `after a file was taken off, the success line says the deck is not there; saw "${pressed.text()}"`);
+
+  // A good deck: one send for two presses, the input locked, real progress, and no note.
+  const good = await open();
+  await good.pick(good.pdf(9 * 1024 * 1024));
+  await good.press();
+  await good.press();
+  check(good.posts.length === 1 && Boolean(good.posts[0].deck_file) && good.posts[0]['cf-turnstile-response'] === 'tok' && good.file.disabled === true, `one send, with the deck and the token, and the file box locked; posts ${good.posts.length}`);
+  check(/Sending your deck\..*keep this page open/.test(good.text()), `a deck on its way is said; saw "${good.text()}"`);
+  good.sends[0].upload.fire('progress', { lengthComputable: true, loaded: 35, total: 100 });
+  check(/30% uploaded/.test(good.text()), `the upload shows how far it is; saw "${good.text()}"`);
+  good.sends[0].upload.fire('load');
+  check(/Upload done/.test(good.text()), `a finished upload says it is waiting; saw "${good.text()}"`);
+  good.sends[0].reply({ ok: true, deck: 'attached' });
+  await good.settle();
+  check(/Thanks, it reached us/.test(good.text()) && !note.test(good.text()) && good.file.disabled === false, `an attached deck gets the plain success line; saw "${good.text()}"`);
+
+  // The server did not say the deck is attached: the note, whatever else it said.
+  for (const body of [{ ok: true, deck: 'not_attached' }, { ok: true, sheet: 'skipped' }]) {
+    const t = await open();
+    await t.pick(t.pdf());
+    await t.press();
+    t.sends[0].reply(body, 202);
+    await t.settle();
+    check(note.test(t.text()), `a reply of ${JSON.stringify(body)} to a deck names the missing deck; saw "${t.text()}"`);
+  }
+
+  // A check that is only late must not cost the founder the deck (the review's must-fix).
+  const late = await open('late');
+  await late.pick(late.pdf());
+  await late.press();
+  await late.wait(16000);
+  check(late.posts.length === 0 && notSent.test(late.text()) && /email it to info@westpeek\.ventures/.test(late.text()) && !late.form.button.disabled, `with no check answer nothing goes, and the line says so; posts ${late.posts.length}, saw "${late.text()}"`);
+  await late.wait(5000);
+  await late.press();
+  check(late.posts.length === 1 && Boolean(late.posts[0].deck_file) && late.posts[0]['cf-turnstile-response'] === 'tok', `pressed again with a token, the deck goes; posts ${late.posts.length}, fields ${Object.keys(late.posts[0] || {})}`);
+
+  // A check that never comes: told once, then the words go without the deck, and both sides hear it.
   const blocked = await open('blocked');
-  blocked.pick(1024);
-  blocked.form.submit();
-  await blocked.settle();
-  blocked.clock.advance(20000);
-  await blocked.settle();
-  check(blocked.posts.length === 0 && /cannot take the PDF/.test(blocked.form.status.text()) && !blocked.form.button.disabled, `a blocked human check is said before the deck is dropped; posts ${blocked.posts.length}, saw "${blocked.form.status.text()}"`);
-  blocked.form.submit();
-  await blocked.settle();
-  blocked.clock.advance(20000);
-  await blocked.settle();
-  check(blocked.posts.length === 1 && !blocked.posts[0].fields.deck_file, 'pressed again, the words go without it');
+  await blocked.pick(blocked.pdf());
+  await blocked.press();
+  check(blocked.posts.length === 0 && notSent.test(blocked.text()), `a blocked check is said before the deck is dropped; posts ${blocked.posts.length}, saw "${blocked.text()}"`);
+  await blocked.pick(blocked.pdf(2048));
+  check(blocked.text() === '', `swapping the file clears the old message; saw "${blocked.text()}"`);
+  await blocked.press();
+  check(blocked.posts.length === 1 && !blocked.posts[0].deck_file && Boolean(blocked.posts[0].deck_file_left_out), `the next press sends, without the deck and saying so to the reader; posts ${blocked.posts.length}`);
+  check(note.test(blocked.text()), `and the page says the deck was not included; saw "${blocked.text()}"`);
+
+  // A check script that failed once on a weak signal is asked for again.
+  const flaky = await open('flaky');
+  await flaky.pick(flaky.pdf());
+  await flaky.press();
+  check(flaky.posts.length === 1 && Boolean(flaky.posts[0].deck_file) && flaky.posts[0]['cf-turnstile-response'] === 'tok', `a check that failed to load once is loaded again; posts ${flaky.posts.length}, saw "${flaky.text()}"`);
+
+  // No check configured: nothing to wait for, the server decides.
+  const nokey = await open('nokey');
+  await nokey.pick(nokey.pdf());
+  await nokey.press();
+  check(nokey.posts.length === 1 && Boolean(nokey.posts[0].deck_file), `with no check configured the file goes; posts ${nokey.posts.length}, saw "${nokey.text()}"`);
+
+  // A broken upload, a lost answer and a very slow one each say only what is known.
+  const cut = await open();
+  await cut.pick(cut.pdf());
+  await cut.press();
+  cut.sends[0].upload.fire('progress', { lengthComputable: true, loaded: 50, total: 100 });
+  cut.sends[0].fire('error');
+  await cut.settle();
+  check(/upload stopped before your deck finished, so nothing was sent/.test(cut.text()) && !cut.form.button.disabled && !cut.file.disabled, `a connection that drops mid-upload says nothing was sent; saw "${cut.text()}"`);
+
+  const lost = await open();
+  await lost.pick(lost.pdf());
+  await lost.press();
+  lost.sends[0].upload.fire('load');
+  lost.sends[0].fire('error');
+  await lost.settle();
+  check(/cannot confirm/.test(lost.text()) && !notSent.test(lost.text()), `an upload with no answer is unconfirmed, never "nothing was sent"; saw "${lost.text()}"`);
+
+  const slow = await open();
+  await slow.pick(slow.pdf(9 * 1024 * 1024));
+  await slow.press();
+  await slow.wait(100000);
+  check(slow.sends.length === 1 && !slow.sends[0].aborted, 'a deck still uploading after 100 seconds is not given up on');
+  await slow.wait(200000);
+  check(slow.sends[0].aborted === true && /cannot confirm/.test(slow.text()), `but it does not hang for ever; saw "${slow.text()}"`);
 }
 
 /**
@@ -794,9 +901,12 @@ async function checkSlowAndOffline() {
   let calls = 0;
   const offline = loadSharedHandler(() => { calls += 1; return Promise.resolve({ ok: true, json: () => Promise.resolve({ ok: true }) }); }, { navigator: { onLine: false } });
   const f2 = makeFormStub('Received. Validator success copy.');
+  let scrolled = 0;
+  f2.status.scrollIntoView = () => { scrolled += 1; };
   offline.wire(f2);
   f2.submit();
   await tick();
+  if (scrolled) fail('FORM-14', where, 'a form with no file box was scrolled');
   if (calls !== 0 || f2.status.getAttribute('data-state') !== 'error' || !/offline/i.test(f2.status.text())) fail('FORM-14', where, `an offline phone was not told plainly (calls=${calls}, "${f2.status.text()}")`);
   else pass();
 }

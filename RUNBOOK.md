@@ -103,6 +103,10 @@ the goal's save path alone reports the TEST goal NOT TESTED (never passed), and 
     10 MB, filename cleaned) and attached;
   - no token, or siteverify unreachable/erroring → the **unchecked lane**: delivered, but any file is
     never read or attached (`deck:"not_attached"`, the email and the thank-you panel say so);
+  - **the page never uploads a deck without a token** (forms.js): the first press sends nothing and says
+    so; the next press asks for the check again and, still with no token, sends the words without the
+    PDF (field `deck_file_left_out` in the lead email) and tells the sender to email it. An empty,
+    non-PDF or over-10 MB file is taken off when picked;
   - **daily caps** (America/Chicago day) in the forms-mailer Worker's existing KV (`ALARMS`), via
     `POST /quota`: unchecked 3 per IP and 25 site-wide; any lane 150 per IP and 500 checked site-wide
     (raised 26 Dec 2026 from 10 and 60: a party shares one wifi, and the goal wall is made for one).

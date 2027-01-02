@@ -55,6 +55,11 @@
     while (el.firstChild) el.removeChild(el.firstChild);
   }
 
+  /** A form with a file box is long: its line can be off a phone's screen when it changes. */
+  function show(form, el) {
+    if (form.querySelector('input[type="file"]') && typeof el.scrollIntoView === 'function') el.scrollIntoView({ block: 'nearest' });
+  }
+
   function setPending(form, text) {
     var el = status(form);
     if (!el) return;
@@ -67,15 +72,19 @@
    * The server delivered the message but not the file (it could not confirm a person sent it, so
    * it never opened the upload). Say so, and give the address to send the deck to.
    */
-  function deckNote(form, tagName) {
+  function mailLink(form) {
     var address = form.getAttribute('data-fallback-email') || DEFAULT_FALLBACK_EMAIL;
-    var note = document.createElement(tagName);
-    note.setAttribute('data-deck-note', '');
-    note.appendChild(document.createTextNode(' Your deck did not come through with it, so please email it to '));
     var link = document.createElement('a');
     link.setAttribute('href', 'mailto:' + address);
     link.appendChild(document.createTextNode(address));
-    note.appendChild(link);
+    return link;
+  }
+
+  function deckNote(form, tagName) {
+    var note = document.createElement(tagName);
+    note.setAttribute('data-deck-note', '');
+    note.appendChild(document.createTextNode(' Your deck did not come through with it, so please email it to '));
+    note.appendChild(mailLink(form));
     note.appendChild(document.createTextNode('.'));
     return note;
   }
@@ -90,6 +99,7 @@
     );
     if (deckMissing) el.appendChild(deckNote(form, 'span'));
     showSuccessPanel(form, deckMissing);
+    show(form, el);
   }
 
   /**
@@ -183,6 +193,17 @@
     clear(el);
     el.setAttribute('data-state', words ? 'error' : '');
     el.appendChild(document.createTextNode(words));
+    if (words) show(form, el);
+  }
+
+  /** The human check gave no token, so the PDF would be dropped: nothing goes until they press again. */
+  function sayNoCheck(form) {
+    var el = status(form);
+    if (!el) return;
+    say(form, 'Nothing was sent yet: our human check did not finish, so we cannot take your PDF. Press the button again. If the check still does not finish, your answers go without the PDF and you can email it to ');
+    el.appendChild(mailLink(form));
+    el.appendChild(document.createTextNode('.'));
+    show(form, el);
   }
 
   function setError(form, lead, code) {
@@ -207,6 +228,7 @@
     el.appendChild(link);
     el.appendChild(document.createTextNode(' and we will pick it up from there.'));
     announceError(form, code);
+    show(form, el);
   }
 
   /**
@@ -253,7 +275,7 @@
       tag.src = TURNSTILE_SRC;
       tag.async = true;
       tag.onload = function () { resolve(globalThis.turnstile); };
-      tag.onerror = function () { reject(new Error('turnstile failed to load')); };
+      tag.onerror = function () { turnstileLoad = null; reject(new Error('turnstile failed to load')); };
       document.head.appendChild(tag);
     });
     return turnstileLoad;
@@ -281,15 +303,18 @@
   }
 
   function wireBotCheck(form) {
-    var state = { widget: null, api: null, waiting: null, interactive: null, ready: null, asked: false };
+    // checks: this form runs a check, until the server says it has no key for one.
+    var state = { widget: null, api: null, waiting: null, interactive: null, ready: null, load: null, failed: false, asked: false, checks: false };
     if (form.getAttribute('data-bot-check') !== 'turnstile' || typeof fetch !== 'function') return state;
     var action = form.getAttribute('action') || DEFAULT_ACTION;
     // Settles (never rejects) once the widget is drawn or known to be absent; a submit pressed
     // before then waits on it instead of sending with no check.
-    state.ready = fetch(action, { headers: { Accept: 'application/json' } })
+    state.checks = true;
+    state.load = function () {
+      return fetch(action, { headers: { Accept: 'application/json' } })
       .then(function (r) { return r.json(); })
       .then(function (body) {
-        if (!body || !body.turnstile_site_key) return null;
+        if (!body || !body.turnstile_site_key) { state.checks = false; return null; }
         state.asked = true;
         return loadTurnstile().then(function (api) {
           var holder = document.createElement('div');
@@ -315,7 +340,10 @@
           });
         });
       })
-      .catch(function () { /* no widget: the server decides, the form shows its email fallback */ });
+      // No widget: the server decides, the form shows its email fallback.
+      .catch(function () { state.failed = true; });
+    };
+    state.ready = state.load();
     return state;
   }
 
@@ -331,8 +359,61 @@
   var SEND_WAIT_WITH_FILE_MS = 240000;
   // The server's own limit (functions/api/lead.js MAX_FILE_BYTES), said before the upload, not after it.
   var MAX_FILE_BYTES = 10 * 1024 * 1024;
-  var TOO_LARGE = 'That file is over 10 MB, so we took it off. Paste a link to your deck instead, or attach a smaller PDF.';
-  var NO_CHECK = 'Your browser blocked our human check, so we cannot take the PDF. Paste a link to your deck instead, or press the button again to send without it.';
+  var TOO_LARGE = 'That file is over 10 MB, so we took it off and nothing was sent. Paste a link to your deck instead.';
+  var EMPTY_FILE = 'That file is empty, so we took it off and nothing was sent. Save your deck again and attach the new copy.';
+  var NOT_PDF = 'That file is not a PDF, so we took it off and nothing was sent. Save your deck as a PDF and attach that.';
+  var UNREADABLE = 'We could not open that file, so we took it off and nothing was sent. Save it to this device, then attach it.';
+
+  /**
+   * What is wrong with a picked file, by the server's own rules (a PDF by its first bytes, not empty,
+   * up to 10 MB), or ''. The type the phone reports is not read: Android often leaves it blank.
+   */
+  function fileFault(file) {
+    if (file.size > MAX_FILE_BYTES) return Promise.resolve(TOO_LARGE);
+    if (!file.size) return Promise.resolve(EMPTY_FILE);
+    var head = typeof file.slice === 'function' ? file.slice(0, 5) : null;
+    // A browser that cannot read it here leaves the answer to the server.
+    if (!head || typeof head.text !== 'function') return Promise.resolve('');
+    return head.text().then(function (text) { return text === '%PDF-' ? '' : NOT_PDF; }, function () { return UNREADABLE; });
+  }
+
+  /**
+   * A send with a deck: fetch cannot report upload progress, XMLHttpRequest can. Resolves like fetch.
+   * Rejects 'cut off' when the upload never finished (the server has no message), 'timeout' when all
+   * of it went and no answer came.
+   */
+  function sendDeck(url, data, progress) {
+    return new Promise(function (resolve, reject) {
+      var xhr = new XMLHttpRequest();
+      var partly = false;
+      var whole = false;
+      var gaveUp = false;
+      var timer = setTimeout(function () { gaveUp = true; xhr.abort(); }, SEND_WAIT_WITH_FILE_MS);
+      function failed() {
+        clearTimeout(timer);
+        reject(new Error(partly && !whole ? 'cut off' : (whole || gaveUp ? 'timeout' : 'network')));
+      }
+      // Listeners on xhr.upload go on before send() (MDN, XMLHttpRequest.upload).
+      xhr.upload.addEventListener('progress', function (e) {
+        if (!e.lengthComputable || e.loaded >= e.total) return;
+        partly = true;
+        progress(Math.floor((e.loaded / e.total) * 10) * 10);
+      });
+      xhr.upload.addEventListener('load', function () { whole = true; progress(100); });
+      xhr.addEventListener('load', function () {
+        clearTimeout(timer);
+        resolve({
+          ok: xhr.status >= 200 && xhr.status < 300,
+          json: function () { return new Promise(function (done) { done(JSON.parse(xhr.responseText)); }); }
+        });
+      });
+      xhr.addEventListener('error', failed);
+      xhr.addEventListener('abort', failed);
+      xhr.open('POST', url);
+      xhr.setRequestHeader('Accept', 'application/json');
+      xhr.send(data);
+    });
+  }
   var CHALLENGE_WAIT_MS = 120000;
   function tokenFor(botCheck) {
     if (botCheck.api && botCheck.widget !== null) return askWidget(botCheck);
@@ -434,47 +515,64 @@
     var button = form.querySelector('button[type="submit"], input[type="submit"]');
     var busy = false;
     var fileInput = form.querySelector('input[type="file"]');
-    var withoutFile = false;
-    var toldBig = false;
+    var told = false; // told once that the PDF cannot go without the check
+    var tookOff = false; // a picked file was refused and removed, and none has replaced it
     function attached() {
       return (fileInput && fileInput.files && fileInput.files[0]) || null;
     }
-    // Too big is said the moment it is picked. The file comes off, so the form never uploads it to be refused.
-    function refuseBig() {
-      var file = attached();
-      if (!file || file.size <= MAX_FILE_BYTES) return false;
+    /** Said when a file is picked, and again at the press. The bad file comes off, so it is never uploaded. */
+    function takeOff(words) {
       fileInput.value = '';
-      say(form, TOO_LARGE);
-      toldBig = true;
-      return true;
+      tookOff = true;
+      say(form, words);
     }
     if (fileInput && typeof fileInput.addEventListener === 'function') {
       fileInput.addEventListener('change', function () {
-        withoutFile = false;
-        if (busy || refuseBig()) return;
-        if (toldBig && attached()) { say(form, ''); toldBig = false; }
+        var file = attached();
+        var el = status(form);
+        if (busy || !file) return;
+        tookOff = false;
+        if (el && el.getAttribute('data-state') === 'error') say(form, '');
+        fileFault(file).then(function (fault) {
+          if (fault && !busy && attached() === file) takeOff(fault);
+        });
       });
     }
 
     form.addEventListener('submit', function (event) {
       event.preventDefault();
       if (busy) return;
-      if (refuseBig()) return;
       busy = true;
+      var picked = attached();
+      var step = -1;
 
       var restore = button ? button.textContent : '';
       if (button) {
         button.disabled = true;
         button.textContent = 'Sending…';
       }
-      setPending(form, 'Sending…');
+      setPending(form, picked ? 'Sending… keep this page open.' : 'Sending…');
+      if (picked) {
+        // Locked while it goes, so what is on screen is what is being sent.
+        fileInput.disabled = true;
+        show(form, status(form));
+      }
 
       function release() {
         busy = false;
+        if (picked) fileInput.disabled = false;
         if (button) {
           button.disabled = false;
           button.textContent = restore;
         }
+      }
+
+      function progress(percent) {
+        if (percent === step) return;
+        step = percent;
+        setPending(form, percent === 100
+          ? 'Upload done. Waiting for confirmation, so keep this page open.'
+          : 'Sending your deck: ' + percent + '% uploaded. Keep this page open.');
       }
 
       // A phone on a weak signal can hang a request for minutes. After SEND_WAIT_MS the visitor is
@@ -482,22 +580,42 @@
       // forever.
       function send(token) {
         var data = new FormData(form);
-        var file = attached();
-        if (file && !token && botCheck.asked && !withoutFile) {
+        var file = picked;
+        if (file && !token && botCheck.checks) {
           // Said before it goes: unchecked, the server would take the words and drop the deck.
-          withoutFile = true;
-          throw new Error('no check');
+          if (!told) {
+            told = true;
+            throw new Error('no check');
+          }
+          file = null;
+          data.delete(fileInput.name);
+          data.set('deck_file_left_out', 'A PDF was picked but the human check did not finish, so it was not uploaded. The sender was asked to email it.');
+          setPending(form, 'Sending without your PDF…');
+        } else if (file) {
+          data.set(fileInput.name, file); // a locked input is left out of FormData
+          setPending(form, 'Sending your deck. On a slow connection this can take a few minutes, so keep this page open.');
         }
-        if (file && withoutFile) { data.delete(fileInput.name); file = null; }
         if (token) data.set('cf-turnstile-response', token);
+        var url = form.getAttribute('action') || DEFAULT_ACTION;
+        if (file && typeof XMLHttpRequest === 'function') return sendDeck(url, data, progress);
         var controller = typeof AbortController === 'function' ? new AbortController() : null;
         var timer = controller ? setTimeout(function () { controller.abort(); }, file ? SEND_WAIT_WITH_FILE_MS : SEND_WAIT_MS) : null;
         var options = { method: 'POST', body: data, headers: { Accept: 'application/json' } };
         if (controller) options.signal = controller.signal;
-        return fetch(form.getAttribute('action') || DEFAULT_ACTION, options).then(
+        return fetch(url, options).then(
           function (response) { clearTimeout(timer); return response; },
           function (err) { clearTimeout(timer); throw (controller && controller.signal.aborted) ? new Error('timeout') : err; }
         );
+      }
+
+      // With a bot check (widget drawn or still loading), wait for its token first; without one,
+      // send at once.
+      function check() {
+        if (picked && botCheck.failed) {
+          botCheck.failed = false;
+          botCheck.ready = botCheck.load();
+        }
+        return botCheck.ready ? tokenFor(botCheck).then(send) : send('');
       }
 
       if (typeof navigator !== 'undefined' && navigator.onLine === false) {
@@ -506,16 +624,20 @@
         return;
       }
 
-      // With a bot check (widget drawn or still loading), wait for its token first; without one,
-      // send at once.
       var request;
-      if (botCheck.ready) request = tokenFor(botCheck).then(send);
-      else {
-        try { request = send(''); } catch (err) { request = Promise.reject(err); }
+      if (picked) {
+        request = fileFault(picked).then(function (fault) {
+          if (!fault) return check();
+          takeOff(fault);
+          return null;
+        });
+      } else {
+        try { request = Promise.resolve(check()); } catch (err) { request = Promise.reject(err); }
       }
 
       request
         .then(function (response) {
+          if (!response) return null; // the file was refused, and said so
           return response
             .json()
             .catch(function () {
@@ -524,17 +646,22 @@
             .then(function (body) {
               // The single guard. Everything above this line is presentation.
               if (response.ok && body && body.ok === true) {
-                setSuccess(form, body.deck === 'not_attached');
+                // Never a bare "Received" for someone who attached a deck the server does not have.
+                var link = form.querySelector('input[name="deck"]');
+                var noDeck = body.deck === 'not_attached' || (Boolean(picked) && body.deck !== 'attached') || (tookOff && !(link && link.value));
+                setSuccess(form, noDeck);
                 announceSuccess(form, body);
                 form.reset();
-                withoutFile = false;
+                told = false;
+                tookOff = false;
               } else {
                 setError(form, errorLead(body), body && body.error);
               }
             });
         })
         .catch(function (err) {
-          if (err && err.message === 'no check') say(form, NO_CHECK);
+          if (err && err.message === 'no check') sayNoCheck(form);
+          else if (err && err.message === 'cut off') setError(form, 'The upload stopped before your deck finished, so nothing was sent.');
           else if (err && err.message === 'timeout') setError(form, 'We did not hear back in time, so we cannot confirm it was sent.');
           else setError(form, 'We could not reach the server.');
         })
